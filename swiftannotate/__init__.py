@@ -30,6 +30,9 @@ from swiftannotate.labeler import (
     Rejected,
     Unvalidated,
 )
+from swiftannotate.runner import RunSummary, label_dataset, label_dataset_sync
+from swiftannotate.sources import ItemSource, JsonlSource
+from swiftannotate.stores import RecordStore, RunDirectory
 from swiftannotate.types import (
     Item,
     JsonDict,
@@ -55,8 +58,10 @@ __all__ = [
     "InMemoryJournal",
     "Item",
     "ItemError",
+    "ItemSource",
     "Journal",
     "JsonDict",
+    "JsonlSource",
     "Judge",
     "LLMAnnotator",
     "LLMValidator",
@@ -68,10 +73,13 @@ __all__ = [
     "OutputParseError",
     "PromptResponse",
     "Provider",
+    "RecordStore",
     "Rejected",
     "ResumeConflictError",
     "RetryPolicy",
     "RunContext",
+    "RunDirectory",
+    "RunSummary",
     "Score",
     "StructuredOutput",
     "SwiftAnnotateError",
@@ -84,4 +92,6 @@ __all__ = [
     "__version__",
     "build",
     "code_judge",
+    "label_dataset",
+    "label_dataset_sync",
 ]

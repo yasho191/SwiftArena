@@ -21,6 +21,8 @@ ModelT = TypeVar("ModelT", bound=BaseModel)
 BUILTINS: Mapping[str, str] = MappingProxyType(
     {
         "code_judge": "swiftannotate.judges:load_code_judge",
+        "import": "swiftannotate.components:resolve",
+        "jsonl": "swiftannotate.sources:JsonlSource",
         "labeler": "swiftannotate.labeler:Labeler",
         "openai": "swiftannotate.backends.openai:OpenAIBackend",
         "provider": "swiftannotate.backends.providers:Provider",
@@ -81,6 +83,8 @@ def resolve(path: str) -> Any:
 
 
 def _encode(value: object) -> JsonValue:
+    if isinstance(value, type):
+        return {"type": "import", "params": {"path": f"{value.__module__}:{value.__qualname__}"}}
     if isinstance(value, Component):
         return value.spec().model_dump(mode="json")
     if isinstance(value, Mapping):

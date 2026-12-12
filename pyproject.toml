@@ -62,7 +62,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
 [tool.mypy]
 strict = true
 python_version = "3.11"
-files = ["swiftannotate", "tests"]
+files = ["swiftannotate", "tests", "scripts"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

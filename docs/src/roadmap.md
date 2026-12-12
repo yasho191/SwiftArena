@@ -74,12 +74,12 @@ each other. Each PR touches only its own files, so parallel PRs don't conflict.
 - [ ] Live: covered by 0.6. Perf: n/a.
 
 ### 0.5 Runner
-- [ ] Files: `swiftannotate/{sources,stores,runner}.py`, tests.
+- [ ] Files: `swiftannotate/{sources,stores,runner}.py`, `scripts/bench_runner.py`, tests.
 - [ ] Change: `ItemSource`, `JsonlSource`, `RecordStore`, `RunDirectory`, `label_dataset`, `label_dataset_sync`, `RunSummary`.
 - [ ] Result: crash, rerun, and get each item labeled exactly once (failed items retried).
 - [ ] Unit: resume skips done ids and retries failed ones; truncated last line repaired; `ResumeConflictError` on a changed config; in-flight items never exceed `concurrency`.
 - [ ] Live: kill a 1,000-item scripted run midway, rerun, and check the record count equals 1,000 with no duplicate ids.
-- [ ] Perf: scripted backend with 100 ms latency at `concurrency=32` on 10,000 items. Baseline is the ideal of 320 items/s. Fail below 250 items/s or if peak RSS grows with item count between 10k and 100k items.
+- [ ] Perf: scripted backend with 100 ms latency at `concurrency=32` on 10,000 items (`scripts/bench_runner.py`). Baseline is the ideal of 320 items/s. Fail below 250 items/s, or if peak RSS between 10k and 100k items grows by more than the set of seen ids (about 130 bytes per id), which resume and duplicate detection need.
 
 ### 0.6 Text tasks
 - [ ] Files: `swiftannotate/tasks/{__init__,text}.py`, tests.

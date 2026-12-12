@@ -554,12 +554,23 @@ class RecordStore(Protocol):
     def open(self, fingerprint: str, spec: ComponentSpec) -> None: ...   # raises ResumeConflictError on mismatch
     def existing(self) -> Iterator[LabelRecord]: ...
     def append(self, record: LabelRecord) -> None: ...
+    def close(self) -> None: ...
 ```
+
+`label_dataset` calls `close()` when the run ends, even on error. `RunDirectory`
+keeps one append handle open between `open` and `close` and flushes after every
+record, because opening the file per record cost more CPU than the rest of the
+runner per item.
 
 Phase 0 ships `JsonlSource(path, item_type)` and `RunDirectory(path)`. The
 platform adds object-store sources and a Postgres store behind the same
 protocols. `label_dataset(labeler, items, store)` accepts any iterable for
 `items`.
+
+- `JsonlSource` reads lazily, skips blank lines, and raises `ValueError` naming
+  `path:line` for a line that doesn't parse as `item_type`.
+- A class in a spec, such as `item_type`, encodes as
+  `{"type": "import", "params": {"path": "module:Name"}}`, and `build` imports it.
 
 ## Dataset runs (`swiftannotate.runner`)
 
@@ -571,8 +582,9 @@ def label_dataset_sync(...) -> RunSummary
 class RunSummary:  counts: Counter[str]; skipped: int; usage: Usage
 ```
 
-`RunDirectory` holds `labeler.json` (fingerprint and spec) and
-`records.jsonl` (one record per line, append-only).
+`RunDirectory` holds `labeler.json` (fingerprint, spec, and the SwiftAnnotate
+version that created it) and `records.jsonl` (one record per line,
+append-only).
 
 - **Concurrency.** A semaphore caps items in flight. The producer waits on it
   before it starts a task, so memory doesn't grow with the size of the dataset.
@@ -581,7 +593,14 @@ class RunSummary:  counts: Counter[str]; skipped: int; usage: Usage
   is written atomically (temp file and rename). A partially written last line in
   `records.jsonl` is truncated. Items whose latest record is not `Failed` are
   skipped. Failed items are retried, and their new record is appended.
-- **Duplicates.** An id seen earlier in the same run is skipped with a warning.
+- **Duplicates.** An id seen earlier in the same run is skipped with a warning on
+  the `swiftannotate` logger. `RunSummary.skipped` counts duplicates and items
+  that were already done.
+- **Memory.** Items stream and at most `concurrency` are in flight. The one
+  structure that grows is the set of item ids, which resume and duplicate
+  detection need.
+- **Bugs.** An exception other than `ItemError` cancels the items in flight and
+  leaves the run as an `ExceptionGroup`. Rerunning labels the cancelled items.
 - **Scale-out (Phase 1).** `shard(items, index, count)` partitions by a hash of
   the id, so N processes can label one dataset into N run directories.
 
