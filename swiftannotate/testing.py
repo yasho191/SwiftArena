@@ -1,14 +1,19 @@
-"""Offline test doubles for components."""
+"""Offline test doubles and checks for components."""
 
 import asyncio
 import json
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from typing import TypeVar
 
 from pydantic import BaseModel, JsonValue
 
+from swiftannotate.annotators import Annotator
 from swiftannotate.backends.base import Backend, RetryPolicy
-from swiftannotate.components import ComponentSpec, spec_of
-from swiftannotate.types import Message, Output, Usage
+from swiftannotate.components import ComponentSpec, RunContext, spec_of
+from swiftannotate.types import Item, Message, Output, Usage
+
+ItemT = TypeVar("ItemT", bound=Item)
+LabelT = TypeVar("LabelT", bound=BaseModel)
 
 NO_DELAY = RetryPolicy(base_delay=0.0)
 
@@ -51,3 +56,15 @@ class ScriptedBackend(Backend):
             output_tokens=self.usage_per_call.output_tokens,
             retry=self.retry,
         )
+
+
+async def assert_deterministic(judge: Annotator[ItemT, LabelT], items: Iterable[ItemT]) -> None:
+    """Annotate every item twice and fail if any label differs."""
+    differing = []
+    for item in items:
+        first = await judge.annotate(item, RunContext(item.id))
+        second = await judge.annotate(item, RunContext(item.id))
+        if first.value != second.value:
+            differing.append(item.id)
+    if differing:
+        raise AssertionError(f"{type(judge).__name__} changed its label for items {differing}")

@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Generic, Literal, Self, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic.json_schema import SkipJsonSchema
 
 T = TypeVar("T")
 
@@ -85,3 +86,14 @@ class Output(Generic[T]):
 
     value: T
     usage: Usage = field(default_factory=Usage)
+
+
+class Score(BaseModel):
+    """A value in [0, 1] with a reason: both a judge's reward and a validator's verdict."""
+
+    model_config = ConfigDict(frozen=True)
+
+    value: float = Field(ge=0.0, le=1.0)
+    reason: str
+    # A breakdown by sub-judge or criterion, filled by code and never asked of a model.
+    parts: SkipJsonSchema[dict[str, float]] = {}

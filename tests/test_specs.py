@@ -1,8 +1,38 @@
 import pytest
+from pydantic import BaseModel
 
+from swiftannotate.annotators import LLMAnnotator, LLMValidator
 from swiftannotate.backends import OpenAIBackend, Provider, RetryPolicy
 from swiftannotate.components import Component, ComponentSpec, build
+from swiftannotate.judges import code_judge
+from swiftannotate.labeler import Labeler
 from swiftannotate.testing import ScriptedBackend
+from swiftannotate.types import Message, PromptResponse, Score
+
+
+class Topic(BaseModel):
+    topic: str
+
+
+class Tagger(LLMAnnotator[PromptResponse, Topic]):
+    label_type = Topic
+    default_instructions = "Name the topic."
+
+    def build_prompt(self, item: PromptResponse) -> list[Message]:
+        return [Message.user(item.response)]
+
+
+class TopicCheck(LLMValidator[PromptResponse, Topic]):
+    default_instructions = "Is the topic right?"
+
+    def build_prompt(self, item: PromptResponse, label: Topic) -> list[Message]:
+        return [Message.user(label.topic)]
+
+
+@code_judge(version="3")
+def nonempty(item: PromptResponse, *, minimum: int = 1) -> Score:
+    return Score(value=float(len(item.response) >= minimum), reason="length")
+
 
 LOCAL = Provider("vllm-local", "http://127.0.0.1:8000/v1", None, "json_object")
 
@@ -11,6 +41,15 @@ BUILT_INS: list[Component] = [
     LOCAL,
     OpenAIBackend("qwen", provider=LOCAL, params={"temperature": 0.2}, timeout=30),
     OpenAIBackend("qwen", provider=LOCAL, base_url="http://127.0.0.1:9000/v1"),
+    nonempty.with_options(minimum=10),
+    Tagger(ScriptedBackend([{"topic": "tides"}]), instructions="Name the topic in one word."),
+    Labeler(
+        Tagger(OpenAIBackend("qwen", provider=LOCAL)),
+        TopicCheck(ScriptedBackend([{"value": 1, "reason": "ok"}])),
+        threshold=0.7,
+        max_attempts=2,
+    ),
+    Labeler(nonempty),
     ScriptedBackend(
         [{"value": 1}, "raw"], latency=0.1, input_tokens=3, retry=RetryPolicy(max_attempts=1)
     ),

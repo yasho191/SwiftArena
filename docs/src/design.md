@@ -264,10 +264,10 @@ Two roles and two kinds of execution give four cases. One interface covers each 
 A **judge** is an annotator whose label is a `Score`. RL rewards come from judges.
 
 ```python
-class Score(BaseModel):
-    value: float                       # [0, 1]
+class Score(BaseModel):              # frozen, in swiftannotate.types
+    value: float                       # [0, 1], enforced on parse
     reason: str
-    parts: dict[str, float] = {}       # breakdown by sub-judge or criterion
+    parts: dict[str, float] = {}       # breakdown by sub-judge or criterion; left out of the JSON schema
 
 class Annotator(Protocol[ItemT, LabelT]):
     label_type: type[LabelT]
@@ -287,7 +287,10 @@ class Feedback(Generic[LabelT]):  previous: LabelT; critique: str
 ```
 
 `Score` is both a judge's reward and a validator's verdict, so there is one
-scoring type everywhere.
+scoring type everywhere. It lives in `swiftannotate.types` because the run
+context rebuilds it from the journal. `parts` is filled by code, so a model asked
+for a `Score` sees only `value` and `reason`, which keeps the schema strict-mode
+compatible.
 
 ### `deterministic` is a contract
 
@@ -295,12 +298,14 @@ scoring type everywhere.
   same `spec()`. Code judges set it to true. LLM components always set it to
   false, even at temperature 0, because providers don't guarantee it.
 - The Labeler rejects a configuration that can't help. A deterministic annotator
-  with `max_attempts > 1` raises `ValueError`, because a retry returns the same
-  label.
+  with a validator and `max_attempts > 1` raises `ValueError`, because a retry
+  returns the same label. Without a validator nothing retries, so the default
+  `max_attempts` stays valid for `Labeler(code_judge)`.
 - `Vote` rejects a deterministic judge for the same reason.
 - Deterministic results can be cached by `(fingerprint, item id)` forever (Phase 3).
-- `swiftannotate.testing.assert_deterministic(judge, items)` runs a judge twice
-  and compares, which catches a judge that quietly reads the clock or randomness.
+- `await swiftannotate.testing.assert_deterministic(judge, items)` runs a judge
+  twice and compares, which catches a judge that quietly reads the clock or
+  randomness.
 
 ### Code judges
 
@@ -310,6 +315,11 @@ def exact_match(item: QAItem) -> Score: ...
 
 @code_judge(version="2", run_in="process")
 def tests_pass(item: Trajectory) -> Score: ...
+
+@code_judge(version="1")
+def longer_than(item: PromptResponse, *, words: int = 50) -> Score: ...
+
+longer_than.with_options(words=200)    # options reach the function as keyword arguments
 ```
 
 - `code_judge` wraps a plain function in `CodeJudge`, with `deterministic = True`
@@ -317,7 +327,10 @@ def tests_pass(item: Trajectory) -> Score: ...
   goes into `spec()`, so changing judge logic changes the fingerprint.
 - Code runs off the event loop so it never stalls model calls. `run_in="thread"`
   (default) suits light checks. `run_in="process"` suits CPU-heavy checks and
-  needs a module-level function.
+  needs a module-level function. Process judges run in a shared spawn-based
+  process pool and pickle by import path.
+- `with_options(**options)` returns a configured copy. Options are JSON values,
+  are checked against the function's signature when set, and go into `spec()`.
 - Untrusted code, such as a patch the agent wrote, never runs in-process. Judges
   that execute it use a `Sandbox` (Phase 1): `DockerSandbox` with no network, a
   read-only root, and CPU, memory, and time limits.
@@ -422,19 +435,27 @@ right verdict on each one, and new exploits are added as they are found:
 `default_instructions` and `label_type`, then implements `build_prompt`. The base
 class sends the system instructions. On a retry it appends the previous answer as
 an assistant turn and the critique as a user turn. No task re-implements the
-retry dialog. `RubricJudge` (Phase 1) is an `LLMAnnotator` whose output is a
-`Score`, and whose overall value is a weighted sum computed in code from the
-per-criterion scores.
+retry dialog. `LLMAnnotator.messages(item, feedback)` builds that dialog, so a
+task whose model output differs from its label (such as `RubricJudge`) overrides
+`annotate` and still reuses it. `spec()` records the backend and the
+instructions, so editing a prompt changes the fingerprint. `RubricJudge` (Phase 1)
+is an `LLMAnnotator` whose output is a `Score`, and whose overall value is a weighted
+sum computed in code from the per-criterion scores.
 
 ### Labeler (`swiftannotate.labeler`)
 
 ```python
 class Labeler(Generic[ItemT, LabelT]):
     def __init__(self, annotator, validator=None, *, threshold=0.5, max_attempts=3): ...
-    async def label(self, item: ItemT) -> LabelRecord: ...
-    spec: ComponentSpec   # annotator, validator, threshold, max_attempts, version
-    fingerprint: str      # stable hash of spec
+    async def label(self, item: ItemT, journal: Journal | None = None) -> LabelRecord: ...
+    def spec(self) -> ComponentSpec: ...   # annotator, validator, threshold, max_attempts
+    fingerprint: str                       # property: spec().fingerprint()
 ```
+
+The Labeler is a component like any other, so `build(labeler.spec())` rebuilds
+it. The spec leaves out the SwiftAnnotate version so that upgrading the package
+doesn't orphan a run directory. `RunDirectory` records the version in
+`labeler.json` for provenance instead.
 
 ```python
 class Attempt(BaseModel):      label: JsonDict; validation: Score
@@ -488,8 +509,9 @@ def spec_of(component, **params) -> ComponentSpec   # what every spec() calls
   reconstruction are the same data.
 - Secrets never appear in a spec. Backends store the name of the environment
   variable that holds the key.
-- Code judges serialize as `type: "code_judge"` with the function's import path
-  and `version`.
+- Code judges serialize as `type: "code_judge"` with the function's import path,
+  `version`, and `options`. `build` imports the `@code_judge` at that path and
+  raises `ValueError` when its version differs from the spec's.
 - Phase 0 resolves built-in names and import paths. Plugin discovery through the
   `swiftannotate.components` entry-point group arrives with the CLI (P.1).
 
@@ -497,7 +519,7 @@ def spec_of(component, **params) -> ComponentSpec   # what every spec() calls
 
 ```python
 class RunContext:
-    item_id: str
+    def __init__(self, item_id: str, journal: Journal | None = None, *, path: str = ""): ...
     async def annotate(self, key: str, annotator, item, feedback=None) -> Output[L]: ...
     async def validate(self, key: str, validator, item, label) -> Output[Score]: ...
 
@@ -509,7 +531,8 @@ class Journal(Protocol):
 - The Labeler and every combinator call their children only through `ctx`, with a
   `key` that names the child's position (`"attempt-2/validate"`,
   `"gate/then/vote/sample-3"`). The context records each result in the journal
-  under that path.
+  under that path as `{"value": ..., "usage": ...}`. A child gets a context whose
+  `path` is its own, so its children's keys nest under it.
 - Replaying an item with the same journal returns recorded results without
   calling the component again. Phase 0 uses an in-memory journal per item, so
   this costs nothing.
@@ -592,11 +615,11 @@ swiftannotate/
   __init__.py      public API
   _version.py
   errors.py
-  types.py         Usage, Item, TextPart, Message, PromptResponse, JsonDict, Output (ImagePart in M.1)
+  types.py         Usage, Item, TextPart, Message, PromptResponse, JsonDict, Output, Score (ImagePart in M.1)
   backends/        Backend, RetryPolicy, Provider, PROVIDERS, OpenAIBackend,
                    AnthropicBackend, BedrockBackend
   components.py    ComponentSpec, build, spec_of, BUILTINS, RunContext, Journal, InMemoryJournal
-  annotators.py    Annotator, Validator, Feedback, Score, LLMAnnotator, LLMValidator
+  annotators.py    Annotator, Validator, Feedback, LLMAnnotator, LLMValidator
   judges.py        Judge, CodeJudge, code_judge; Gate, Weighted, Vote, Fallback (Phase 1)
   lean/            LeanProject, LeanProblem, LeanAttempt, REPL pool, comparator, Lean judges
   labeler.py       Labeler, LabelRecord and its variants, Attempt
