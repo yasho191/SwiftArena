@@ -11,6 +11,8 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 
 BUILTINS: Mapping[str, str] = MappingProxyType(
     {
+        "openai": "swiftannotate.backends.openai:OpenAIBackend",
+        "provider": "swiftannotate.backends.providers:Provider",
         "retry_policy": "swiftannotate.backends.base:RetryPolicy",
         "scripted": "swiftannotate.testing:ScriptedBackend",
     }

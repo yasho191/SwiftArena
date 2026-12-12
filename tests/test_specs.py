@@ -1,11 +1,16 @@
 import pytest
 
-from swiftannotate.backends import RetryPolicy
+from swiftannotate.backends import OpenAIBackend, Provider, RetryPolicy
 from swiftannotate.components import Component, ComponentSpec, build
 from swiftannotate.testing import ScriptedBackend
 
+LOCAL = Provider("vllm-local", "http://127.0.0.1:8000/v1", None, "json_object")
+
 BUILT_INS: list[Component] = [
     RetryPolicy(max_attempts=2, base_delay=0.5, max_delay=4),
+    LOCAL,
+    OpenAIBackend("qwen", provider=LOCAL, params={"temperature": 0.2}, timeout=30),
+    OpenAIBackend("qwen", provider=LOCAL, base_url="http://127.0.0.1:9000/v1"),
     ScriptedBackend(
         [{"value": 1}, "raw"], latency=0.1, input_tokens=3, retry=RetryPolicy(max_attempts=1)
     ),

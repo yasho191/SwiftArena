@@ -1,0 +1,316 @@
+import asyncio
+import json
+import threading
+from collections.abc import AsyncIterator, Iterator
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import httpx2
+import pytest
+from pydantic import BaseModel, Field
+
+from swiftannotate.backends import OpenAIBackend, Provider, RetryPolicy, StructuredOutput
+from swiftannotate.components import build
+from swiftannotate.errors import BackendError, OutputParseError, TransientBackendError
+from swiftannotate.types import Message, Output, Usage
+
+PROMPT = [Message.system("You grade answers."), Message.user("Grade: 2 + 2 = 4")]
+NO_DELAY = RetryPolicy(max_attempts=3, base_delay=0.0)
+
+
+class Verdict(BaseModel):
+    value: float = Field(ge=0.0, le=1.0)
+    reason: str
+
+
+class Server:
+    """Replays scripted HTTP responses and records each request the SDK sends."""
+
+    def __init__(self) -> None:
+        self.responses: list[httpx2.Response | Exception] = []
+        self.requests: list[httpx2.Request] = []
+        self.client = httpx2.AsyncClient(transport=httpx2.MockTransport(self.handle))
+
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
+        self.requests.append(request)
+        response = self.responses[min(len(self.requests), len(self.responses)) - 1]
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    @property
+    def bodies(self) -> list[dict[str, object]]:
+        return [json.loads(request.content) for request in self.requests]
+
+
+@pytest.fixture
+async def server() -> AsyncIterator[Server]:
+    server = Server()
+    yield server
+    await server.client.aclose()
+
+
+def completion(
+    content: str | None = None, arguments: str | None = None, usage: bool = True
+) -> httpx2.Response:
+    message: dict[str, object] = {"role": "assistant", "content": content}
+    if arguments is not None:
+        message["tool_calls"] = [
+            {
+                "id": "call_1",
+                "type": "function",
+                "function": {"name": "Verdict", "arguments": arguments},
+            }
+        ]
+    body: dict[str, object] = {
+        "id": "chatcmpl-1",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "judge-model",
+        "choices": [{"index": 0, "finish_reason": "stop", "message": message}],
+    }
+    if usage:
+        body["usage"] = {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}
+    return httpx2.Response(200, json=body)
+
+
+def error(status: int) -> httpx2.Response:
+    return httpx2.Response(status, json={"error": {"message": f"status {status}"}})
+
+
+def backend(server: Server, strategy: StructuredOutput = "json_schema") -> OpenAIBackend:
+    return OpenAIBackend(
+        "judge-model",
+        provider=Provider("local", "http://inference.test/v1", None, strategy),
+        params={"temperature": 0, "max_tokens": 256},
+        http_client=server.client,
+        retry=NO_DELAY,
+    )
+
+
+VERDICT_SCHEMA = {
+    "properties": {
+        "value": {"title": "Value", "type": "number"},
+        "reason": {"title": "Reason", "type": "string"},
+    },
+    "required": ["value", "reason"],
+    "title": "Verdict",
+    "type": "object",
+}
+WIRE_PROMPT = [
+    {"role": "system", "content": "You grade answers."},
+    {"role": "user", "content": "Grade: 2 + 2 = 4"},
+]
+VERDICT_JSON = '{"value": 1.0, "reason": "correct"}'
+
+
+async def test_json_schema_sends_a_strict_schema_and_reads_content(server: Server) -> None:
+    server.responses = [completion(VERDICT_JSON)]
+
+    output = await backend(server, "json_schema").complete(PROMPT, Verdict)
+
+    assert output == Output(
+        Verdict(value=1.0, reason="correct"), Usage(input_tokens=11, output_tokens=7)
+    )
+    assert server.requests[0].url == "http://inference.test/v1/chat/completions"
+    assert server.bodies == [
+        {
+            "temperature": 0,
+            "max_tokens": 256,
+            "model": "judge-model",
+            "messages": WIRE_PROMPT,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "Verdict",
+                    "schema": {**VERDICT_SCHEMA, "additionalProperties": False},
+                    "strict": True,
+                },
+            },
+        }
+    ]
+
+
+async def test_json_object_puts_the_schema_in_the_system_prompt(server: Server) -> None:
+    server.responses = [completion(VERDICT_JSON)]
+
+    output = await backend(server, "json_object").complete(PROMPT, Verdict)
+
+    assert output.value == Verdict(value=1.0, reason="correct")
+    [body] = server.bodies
+    assert body["response_format"] == {"type": "json_object"}
+    assert body["messages"] == [
+        {
+            "role": "system",
+            "content": "You grade answers.\n\nReply with one JSON object that matches this "
+            f"JSON schema:\n{json.dumps(VERDICT_SCHEMA)}",
+        },
+        WIRE_PROMPT[1],
+    ]
+
+
+async def test_json_object_adds_a_system_turn_when_there_is_none(server: Server) -> None:
+    server.responses = [completion(VERDICT_JSON)]
+
+    await backend(server, "json_object").complete(PROMPT[1:], Verdict)
+
+    [body] = server.bodies
+    assert isinstance(body["messages"], list)
+    assert [message["role"] for message in body["messages"]] == ["system", "user"]
+
+
+async def test_tool_call_forces_one_function_and_reads_its_arguments(server: Server) -> None:
+    server.responses = [completion(arguments=VERDICT_JSON)]
+
+    output = await backend(server, "tool_call").complete(PROMPT, Verdict)
+
+    assert output.value == Verdict(value=1.0, reason="correct")
+    [body] = server.bodies
+    assert body["messages"] == WIRE_PROMPT
+    assert body["tools"] == [
+        {"type": "function", "function": {"name": "Verdict", "parameters": VERDICT_SCHEMA}}
+    ]
+    assert body["tool_choice"] == {"type": "function", "function": {"name": "Verdict"}}
+
+
+async def test_tool_call_without_a_call_raises_output_parse_error(server: Server) -> None:
+    server.responses = [completion(content="I think it is right.")]
+
+    with pytest.raises(OutputParseError):
+        await backend(server, "tool_call").complete(PROMPT, Verdict)
+
+
+async def test_429_is_retried(server: Server) -> None:
+    server.responses = [error(429), completion(VERDICT_JSON)]
+
+    output = await backend(server).complete(PROMPT, Verdict)
+
+    assert output.value.reason == "correct"
+    assert len(server.requests) == 2
+
+
+@pytest.mark.parametrize(
+    "failure", [error(500), error(503), error(408), httpx2.ConnectError("refused")]
+)
+async def test_server_and_network_errors_are_transient(
+    server: Server, failure: httpx2.Response | Exception
+) -> None:
+    server.responses = [failure]
+
+    with pytest.raises(TransientBackendError):
+        await backend(server).complete(PROMPT, Verdict)
+    assert len(server.requests) == NO_DELAY.max_attempts
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404])
+async def test_client_errors_are_not_retried(server: Server, status: int) -> None:
+    server.responses = [error(status)]
+
+    with pytest.raises(BackendError) as raised:
+        await backend(server).complete(PROMPT, Verdict)
+    assert not raised.value.retryable
+    assert len(server.requests) == 1
+
+
+@pytest.mark.parametrize("content", ["{not json", '{"value": 3, "reason": "out of range"}'])
+async def test_bad_output_raises_output_parse_error(server: Server, content: str) -> None:
+    server.responses = [completion(content)]
+
+    with pytest.raises(OutputParseError):
+        await backend(server).complete(PROMPT, Verdict)
+    assert len(server.requests) == NO_DELAY.max_attempts
+
+
+async def test_missing_usage_reports_zero(server: Server) -> None:
+    server.responses = [completion(VERDICT_JSON, usage=False)]
+
+    output = await backend(server).complete(PROMPT, Verdict)
+
+    assert output.usage == Usage()
+
+
+async def test_keyless_provider_never_sends_the_openai_key(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-secret")
+    server.responses = [completion(VERDICT_JSON)]
+
+    await backend(server).complete(PROMPT, Verdict)
+
+    assert "sk-openai-secret" not in server.requests[0].headers["authorization"]
+
+
+async def test_key_is_read_from_the_provider_env_var(
+    server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TOGETHER_KEY", "tg-123")
+    server.responses = [completion(VERDICT_JSON)]
+    hosted = OpenAIBackend(
+        "m",
+        provider=Provider("together", "http://together.test/v1", "TOGETHER_KEY", "json_object"),
+        http_client=server.client,
+    )
+
+    await hosted.complete(PROMPT, Verdict)
+
+    assert server.requests[0].headers["authorization"] == "Bearer tg-123"
+
+
+def test_missing_key_fails_at_construction(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    with pytest.raises(ValueError, match="OPENAI_API_KEY"):
+        OpenAIBackend("gpt-4o-mini")
+
+
+def test_unknown_provider_name_fails_at_construction() -> None:
+    with pytest.raises(ValueError, match="no-such-provider"):
+        OpenAIBackend("m", provider="no-such-provider")
+
+
+def test_spec_round_trips_and_holds_no_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-from-env")
+    original = OpenAIBackend("gpt-4o-mini", api_key="sk-passed-in", params={"seed": 7})
+
+    spec = original.spec()
+
+    assert "sk-" not in spec.model_dump_json()
+    assert spec.params["provider"] == "openai"
+    assert build(spec).spec() == spec
+
+
+@contextmanager
+def loopback_server(reply: bytes) -> Iterator[str]:
+    """A keep-alive HTTP server on 127.0.0.1 that answers every POST with `reply`."""
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(reply)))
+            self.end_headers()
+            self.wfile.write(reply)
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}/v1"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_one_backend_serves_successive_event_loops() -> None:
+    with loopback_server(completion(VERDICT_JSON).content) as base_url:
+        local = OpenAIBackend("m", provider=Provider("local", base_url, None, "json_schema"))
+
+        outputs = [asyncio.run(local.complete(PROMPT, Verdict)) for _ in range(2)]
+
+    assert [output.value.reason for output in outputs] == ["correct", "correct"]

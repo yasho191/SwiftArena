@@ -149,29 +149,46 @@ StructuredOutput = Literal["json_schema", "json_object", "tool_call"]
 @dataclass(frozen=True)
 class Provider:
     name: str
-    base_url: str | None              # None means the SDK default
+    base_url: str                     # always explicit, so OPENAI_BASE_URL can't redirect a run
     api_key_env: str | None           # None for keyless local servers
     structured_output: StructuredOutput
 
 PROVIDERS: Mapping[str, Provider]     # "openai", "vllm", "sglang", "ollama", "together", ...
 
 OpenAIBackend(model, *, provider: str | Provider = "openai", base_url=None, api_key=None,
-              params={}, timeout=120, client=None, retry=...)
+              params=None, timeout=120, http_client=None, retry=...)
 ```
 
 - **Structured output is a strategy table.** `json_schema` sends strict
   `response_format` and reads `content`. `json_object` sends JSON mode, puts the
   schema in the system prompt, and reads `content`. `tool_call` forces one
   function call whose parameters are the schema and reads its arguments. Each
-  strategy is a request builder plus a response reader, keyed by name. Adding a
-  strategy never adds a branch elsewhere.
+  strategy is a request builder plus a response reader, keyed by name in
+  `STRATEGIES`. Adding a strategy never adds a branch elsewhere.
+- `json_schema` makes the schema strict with the SDK's own transform, the one
+  `chat.completions.parse` uses. Strict mode needs closed objects, so an output
+  type with a `dict` field needs `json_object` or `tool_call`.
 - **Registry entries are earned.** A provider enters `PROVIDERS` only together
   with a passing contract test (below). Its `structured_output` is the strategy
   that test proved. Unlisted servers still work by passing `Provider(...)` or
   `base_url` directly.
-- `params` goes straight to the provider call and is part of `spec()`, so
+- `params` goes straight into the request body and is part of `spec()`, so
   generation settings are fixed per backend and recorded. Provider-specific
-  names such as `max_tokens` vs `max_completion_tokens` stay the caller's choice.
+  names such as `max_tokens` vs `max_completion_tokens`, or vLLM's `top_k`, stay
+  the caller's choice. `params` can't override `model`, `messages`, or the
+  strategy's fields.
+- **Keys.** An explicit `api_key` wins. Otherwise the key comes from the
+  provider's `api_key_env`, and construction raises `ValueError` when that
+  variable is unset. A keyless provider gets a placeholder key, so the SDK never
+  falls back to `OPENAI_API_KEY` and sends it to a local server. The spec records
+  the provider, never the key.
+- `http_client` takes an `httpx2.AsyncClient` for proxies, custom TLS, or a
+  mock transport in tests. The backend still owns the URL, key, timeout, and
+  retries (SDK retries off). The caller owns the client and closes it.
+- Each event loop gets its own SDK client, because pooled connections belong to
+  the loop that opened them. The backend closes a loop's client when
+  `asyncio.run` shuts that loop down, so one backend serves successive
+  `label_dataset_sync` calls.
 - Native backends map their own errors into the same `BackendError` tree and
   share `RetryPolicy`.
 - Rejected alternative: LiteLLM as the only backend. It covers more providers,

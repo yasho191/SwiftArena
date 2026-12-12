@@ -7,13 +7,33 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TypeVar
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, JsonValue, ValidationError
 
 from swiftannotate.components import ComponentSpec, spec_of
 from swiftannotate.errors import BackendError, OutputParseError
-from swiftannotate.types import Message, Output, Usage
+from swiftannotate.types import JsonDict, Message, Output, Usage
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
+
+_CONSTRAINT_KEYWORDS = frozenset(
+    {
+        "exclusiveMaximum",
+        "exclusiveMinimum",
+        "format",
+        "maxItems",
+        "maxLength",
+        "maxProperties",
+        "maximum",
+        "minItems",
+        "minLength",
+        "minProperties",
+        "minimum",
+        "multipleOf",
+        "pattern",
+        "uniqueItems",
+    }
+)
+_NAME_MAPS = frozenset({"$defs", "definitions", "properties"})
 
 
 @dataclass(frozen=True)
@@ -75,6 +95,29 @@ class Backend(ABC):
 
     @abstractmethod
     def spec(self) -> ComponentSpec: ...
+
+
+def strip_constraints(schema: JsonDict) -> JsonDict:
+    """Drop constraint keywords, which providers support unevenly; pydantic still enforces them."""
+    return {
+        key: _strip_names(value) if key in _NAME_MAPS else _strip(value)
+        for key, value in schema.items()
+        if key not in _CONSTRAINT_KEYWORDS
+    }
+
+
+def _strip(node: JsonValue) -> JsonValue:
+    if isinstance(node, dict):
+        return strip_constraints(node)
+    if isinstance(node, list):
+        return [_strip(item) for item in node]
+    return node
+
+
+def _strip_names(node: JsonValue) -> JsonValue:
+    if isinstance(node, dict):
+        return {name: _strip(schema) for name, schema in node.items()}
+    return node
 
 
 def _parse(text: str, output_type: type[ModelT]) -> ModelT:
