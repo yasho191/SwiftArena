@@ -31,8 +31,6 @@ class Grader(LLMAnnotator[PromptResponse, Verdict]):
 
 
 class UnloggedBackend(ScriptedBackend):
-    """A scripted backend that drops its call log, so memory measures the runner alone."""
-
     async def _complete(
         self, messages: Sequence[Message], output_type: type[BaseModel]
     ) -> Output[str]:

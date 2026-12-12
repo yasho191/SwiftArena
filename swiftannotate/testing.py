@@ -1,5 +1,3 @@
-"""Offline test doubles and checks for components."""
-
 import asyncio
 import json
 from collections.abc import Iterable, Sequence

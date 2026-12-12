@@ -1,5 +1,3 @@
-"""Dataset runs: bounded concurrency, constant memory, and resume that converges."""
-
 import asyncio
 import logging
 from collections import Counter

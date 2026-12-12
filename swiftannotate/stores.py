@@ -1,5 +1,3 @@
-"""Record stores: where a run writes its records and finds them again on resume."""
-
 import json
 import logging
 import os

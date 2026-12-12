@@ -35,8 +35,6 @@ class Verdict(BaseModel):
 
 
 class ScriptedTransport:
-    """Replays scripted HTTP responses and records each request the SDK sends."""
-
     def __init__(self) -> None:
         self.responses: list[httpx2.Response | Exception] = []
         self.requests: list[httpx2.Request] = []
@@ -357,7 +355,6 @@ async def test_a_model_change_conflicts_with_the_run(
 
 @contextmanager
 def loopback_server(reply: bytes) -> Iterator[str]:
-    """A keep-alive HTTP server on 127.0.0.1 that answers every POST with `reply`."""
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"

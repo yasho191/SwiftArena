@@ -20,8 +20,6 @@ ITEMS = [Item(id=f"item-{n}") for n in range(10)]
 
 
 class Recorder:
-    """A judge that fails the ids in `failing`, records what it labeled, and tracks overlap."""
-
     label_type = Score
     deterministic = True
 

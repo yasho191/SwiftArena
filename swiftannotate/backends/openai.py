@@ -1,5 +1,3 @@
-"""`OpenAIBackend`: one class for OpenAI and every OpenAI-compatible chat completions API."""
-
 import asyncio
 import json
 import os
@@ -28,8 +26,6 @@ _TRANSIENT_STATUS = frozenset({408, 409, 429})
 
 @dataclass(frozen=True)
 class Strategy:
-    """How to ask a provider for structured output and where to read it from the reply."""
-
     build_request: Callable[[list[JsonDict], type[BaseModel]], dict[str, object]]
     read_reply: Callable[[ChatCompletionMessage], str]
 
@@ -37,7 +33,6 @@ class Strategy:
 def _json_schema_request(
     messages: list[JsonDict], output_type: type[BaseModel]
 ) -> dict[str, object]:
-    # The SDK's own strict-mode transform, the one `chat.completions.parse` applies.
     schema = strip_constraints(to_strict_json_schema(output_type))
     return {
         "messages": messages,
@@ -146,8 +141,7 @@ class OpenAIBackend(Backend):
 
     async def _close_at_loop_shutdown(self, client: openai.AsyncOpenAI) -> AsyncGenerator[None]:
         # `asyncio.run` finalizes live async generators before it closes the loop, so this
-        # `finally` closes the loop's connections while the loop can still run. A caller's
-        # `http_client` stays open because the caller owns it.
+        # `finally` closes the loop's connections while the loop can still run.
         try:
             yield
         finally:

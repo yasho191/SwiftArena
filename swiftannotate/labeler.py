@@ -1,5 +1,3 @@
-"""The Labeler: per-item policy that annotates, validates, and retries with the critique."""
-
 from typing import Annotated, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter

@@ -1,5 +1,3 @@
-"""Judges are annotators whose label is a `Score`. Code judges wrap plain functions."""
-
 import asyncio
 import inspect
 import multiprocessing

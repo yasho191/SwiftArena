@@ -1,5 +1,3 @@
-"""Data types shared by every component."""
-
 from dataclasses import dataclass, field
 from typing import Generic, Literal, Self, TypeVar
 
@@ -12,8 +10,6 @@ JsonDict = dict[str, JsonValue]
 
 
 class Usage(BaseModel):
-    """Tokens spent by model calls."""
-
     model_config = ConfigDict(frozen=True)
 
     input_tokens: int = 0
@@ -35,8 +31,6 @@ class Item(BaseModel):
 
 
 class TextPart(BaseModel):
-    """Text content of a message."""
-
     model_config = ConfigDict(frozen=True)
 
     type: Literal["text"] = "text"
@@ -44,8 +38,6 @@ class TextPart(BaseModel):
 
 
 class Message(BaseModel):
-    """One conversation turn."""
-
     model_config = ConfigDict(frozen=True)
 
     role: Literal["system", "user", "assistant"]
@@ -53,7 +45,6 @@ class Message(BaseModel):
 
     @classmethod
     def system(cls, text: str) -> Self:
-        """A system turn."""
         return cls(role="system", content=text)
 
     @classmethod
@@ -68,13 +59,10 @@ class Message(BaseModel):
 
     @classmethod
     def assistant(cls, text: str) -> Self:
-        """An assistant turn."""
         return cls(role="assistant", content=text)
 
 
 class PromptResponse(Item):
-    """One prompt, one response, and an optional gold reference."""
-
     prompt: list[Message]
     response: str
     reference: str | None = None
@@ -82,8 +70,6 @@ class PromptResponse(Item):
 
 @dataclass(frozen=True)
 class Output(Generic[T]):
-    """A component's result and the tokens spent producing it."""
-
     value: T
     usage: Usage = field(default_factory=Usage)
 
@@ -95,5 +81,4 @@ class Score(BaseModel):
 
     value: float = Field(ge=0.0, le=1.0)
     reason: str
-    # A breakdown by sub-judge or criterion, filled by code and never asked of a model.
     breakdown: SkipJsonSchema[dict[str, float]] = {}

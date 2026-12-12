@@ -1,5 +1,3 @@
-"""Inference providers as data: where to send requests and how to get structured output."""
-
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType

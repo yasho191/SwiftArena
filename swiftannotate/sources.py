@@ -1,5 +1,3 @@
-"""Item sources: any iterable of items that can describe itself as a spec."""
-
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Generic, Protocol, TypeVar
@@ -14,8 +12,6 @@ ItemT_co = TypeVar("ItemT_co", bound=Item, covariant=True)
 
 
 class ItemSource(Protocol[ItemT_co]):
-    """Any iterable of items with a spec."""
-
     def __iter__(self) -> Iterator[ItemT_co]: ...
     def spec(self) -> ComponentSpec: ...
 

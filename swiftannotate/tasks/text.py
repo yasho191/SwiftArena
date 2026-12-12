@@ -1,5 +1,3 @@
-"""Text tasks over prompt and response pairs: classification, rubric judging, and code judges."""
-
 import json
 import re
 from collections.abc import Mapping, Sequence
@@ -18,13 +16,10 @@ from swiftannotate.types import Message, Output, PromptResponse, Score
 
 
 def prompt_responses(path: str | Path) -> JsonlSource[PromptResponse]:
-    """`PromptResponse` items from a JSON Lines file."""
     return JsonlSource(path, PromptResponse)
 
 
 class Classification(BaseModel):
-    """One label from a fixed set."""
-
     label: str
 
 
@@ -68,8 +63,6 @@ class ClassificationValidator(LLMValidator[PromptResponse, Classification]):
 
 
 class CriterionScore(BaseModel):
-    """A model's verdict on one rubric criterion."""
-
     reason: str
     score: float = Field(ge=0.0, le=1.0)
 
@@ -160,7 +153,6 @@ def regex_answer(item: PromptResponse, *, pattern: str = r"(?i)\banswer\s*[:=]\s
 
 @code_judge(version="1")
 def json_valid(item: PromptResponse) -> Score:
-    """1 when the response parses as JSON."""
     try:
         json.loads(item.response)
     except json.JSONDecodeError as error:

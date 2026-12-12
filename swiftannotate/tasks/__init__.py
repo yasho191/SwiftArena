@@ -1,5 +1,3 @@
-"""Ready-made tasks built from the core components."""
-
 from swiftannotate.tasks.text import (
     Classification,
     ClassificationValidator,

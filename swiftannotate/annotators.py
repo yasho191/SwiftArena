@@ -1,5 +1,3 @@
-"""Annotators turn items into labels; validators score labels. Each comes as code or model."""
-
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import ClassVar, Generic, Protocol, TypeVar

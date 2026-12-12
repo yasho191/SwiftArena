@@ -17,8 +17,6 @@ class Answer(BaseModel):
 
 
 class FailingBackend(Backend):
-    """Raises `error` for the first `failures` calls, then answers 4."""
-
     def __init__(self, error: Exception, failures: int) -> None:
         super().__init__(retry=RetryPolicy(max_attempts=4, base_delay=0.0))
         self.error = error

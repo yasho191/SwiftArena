@@ -1,5 +1,3 @@
-"""Rewards, labels, and validation for RL on LLMs, from code judges and LLM judges."""
-
 from swiftannotate._version import __version__
 from swiftannotate.annotators import Annotator, Feedback, LLMAnnotator, LLMValidator, Validator
 from swiftannotate.backends import (

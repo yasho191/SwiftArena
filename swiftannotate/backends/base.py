@@ -1,5 +1,3 @@
-"""The backend contract: one model call that returns validated structured output."""
-
 import asyncio
 import random
 from abc import ABC, abstractmethod

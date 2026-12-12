@@ -1,5 +1,3 @@
-"""Component specs: the serializable description that every component round-trips through."""
-
 import hashlib
 import importlib
 import json
@@ -58,8 +56,6 @@ _SPEC_KEYS = frozenset(ComponentSpec.model_fields)
 
 @runtime_checkable
 class Component(Protocol):
-    """Anything that describes itself as a spec."""
-
     def spec(self) -> ComponentSpec: ...
 
 
@@ -88,18 +84,15 @@ def build(spec: ComponentSpec) -> Any:
 
 
 def type_name(cls: type) -> str:
-    """Registry name of a built-in class, otherwise its import path."""
     path = import_path(cls)
     return _BUILTIN_NAMES.get(path, path)
 
 
 def import_path(target: Any) -> str:
-    """The `module:qualname` path of a class or function."""
     return f"{target.__module__}:{target.__qualname__}"
 
 
 def resolve(path: str) -> Any:
-    """Import the object at a `module:attribute` path."""
     module, colon, qualname = path.partition(":")
     if not colon:
         raise ValueError(f"{path!r} is neither a built-in component nor a 'module:attribute' path")
@@ -155,8 +148,6 @@ class Journal(Protocol):
 
 
 class InMemoryJournal:
-    """A journal held in memory."""
-
     def __init__(self) -> None:
         self._entries: dict[tuple[str, str], JsonDict] = {}
 
