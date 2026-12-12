@@ -176,7 +176,7 @@ async def test_a_judge_without_validator_gives_unvalidated_with_zero_usage() -> 
 
     assert record == Unvalidated(
         item_id="tides-1",
-        label={"value": 1.0, "reason": "mentions the moon", "parts": {}},
+        label={"value": 1.0, "reason": "mentions the moon", "breakdown": {}},
         usage=Usage(),
     )
 

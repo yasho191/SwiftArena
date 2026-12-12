@@ -107,7 +107,7 @@ async def test_rubric_overall_is_the_weighted_mean_of_its_criteria() -> None:
     output = await judge.annotate(pair("Paris, a lovely city..."), RunContext("p1"))
 
     assert output.value.value == pytest.approx((3.0 * 1.0 + 1.0 * 0.2) / 4.0)
-    assert output.value.parts == {"accuracy": 1.0, "concision": 0.2}
+    assert output.value.breakdown == {"accuracy": 1.0, "concision": 0.2}
     assert "Too long." in output.value.reason
     assert output.usage.input_tokens == 40
 
@@ -169,7 +169,7 @@ def test_follows_constraints_scores_each_constraint() -> None:
 
     score = judge(pair("I think it is Paris."))
 
-    assert score.parts == {"max_words": 1.0, "include:Paris": 1.0, "exclude:I think": 0.0}
+    assert score.breakdown == {"max_words": 1.0, "include:Paris": 1.0, "exclude:I think": 0.0}
     assert score.value == pytest.approx(2 / 3)
 
 

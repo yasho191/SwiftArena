@@ -34,7 +34,7 @@ class Verdict(BaseModel):
     reason: str
 
 
-class Server:
+class ScriptedTransport:
     """Replays scripted HTTP responses and records each request the SDK sends."""
 
     def __init__(self) -> None:
@@ -55,10 +55,10 @@ class Server:
 
 
 @pytest.fixture
-async def server() -> AsyncIterator[Server]:
-    server = Server()
-    yield server
-    await server.client.aclose()
+async def transport() -> AsyncIterator[ScriptedTransport]:
+    transport = ScriptedTransport()
+    yield transport
+    await transport.client.aclose()
 
 
 def completion(
@@ -89,12 +89,14 @@ def error(status: int) -> httpx2.Response:
     return httpx2.Response(status, json={"error": {"message": f"status {status}"}})
 
 
-def backend(server: Server, strategy: StructuredOutput = "json_schema") -> OpenAIBackend:
+def backend(
+    transport: ScriptedTransport, strategy: StructuredOutput = "json_schema"
+) -> OpenAIBackend:
     return OpenAIBackend(
         "judge-model",
         provider=Provider("local", "http://inference.test/v1", None, strategy),
         params={"temperature": 0, "max_tokens": 256},
-        http_client=server.client,
+        http_client=transport.client,
         retry=NO_DELAY,
     )
 
@@ -115,16 +117,18 @@ WIRE_PROMPT = [
 VERDICT_JSON = '{"value": 1.0, "reason": "correct"}'
 
 
-async def test_json_schema_sends_a_strict_schema_and_reads_content(server: Server) -> None:
-    server.responses = [completion(VERDICT_JSON)]
+async def test_json_schema_sends_a_strict_schema_and_reads_content(
+    transport: ScriptedTransport,
+) -> None:
+    transport.responses = [completion(VERDICT_JSON)]
 
-    output = await backend(server, "json_schema").complete(PROMPT, Verdict)
+    output = await backend(transport, "json_schema").complete(PROMPT, Verdict)
 
     assert output == Output(
         Verdict(value=1.0, reason="correct"), Usage(input_tokens=11, output_tokens=7)
     )
-    assert server.requests[0].url == "http://inference.test/v1/chat/completions"
-    assert server.bodies == [
+    assert transport.requests[0].url == "http://inference.test/v1/chat/completions"
+    assert transport.bodies == [
         {
             "temperature": 0,
             "max_tokens": 256,
@@ -142,13 +146,15 @@ async def test_json_schema_sends_a_strict_schema_and_reads_content(server: Serve
     ]
 
 
-async def test_json_object_puts_the_schema_in_the_system_prompt(server: Server) -> None:
-    server.responses = [completion(VERDICT_JSON)]
+async def test_json_object_puts_the_schema_in_the_system_prompt(
+    transport: ScriptedTransport,
+) -> None:
+    transport.responses = [completion(VERDICT_JSON)]
 
-    output = await backend(server, "json_object").complete(PROMPT, Verdict)
+    output = await backend(transport, "json_object").complete(PROMPT, Verdict)
 
     assert output.value == Verdict(value=1.0, reason="correct")
-    [body] = server.bodies
+    [body] = transport.bodies
     assert body["response_format"] == {"type": "json_object"}
     assert body["messages"] == [
         {
@@ -160,23 +166,27 @@ async def test_json_object_puts_the_schema_in_the_system_prompt(server: Server) 
     ]
 
 
-async def test_json_object_adds_a_system_turn_when_there_is_none(server: Server) -> None:
-    server.responses = [completion(VERDICT_JSON)]
+async def test_json_object_adds_a_system_turn_when_there_is_none(
+    transport: ScriptedTransport,
+) -> None:
+    transport.responses = [completion(VERDICT_JSON)]
 
-    await backend(server, "json_object").complete(PROMPT[1:], Verdict)
+    await backend(transport, "json_object").complete(PROMPT[1:], Verdict)
 
-    [body] = server.bodies
+    [body] = transport.bodies
     assert isinstance(body["messages"], list)
     assert [message["role"] for message in body["messages"]] == ["system", "user"]
 
 
-async def test_tool_call_forces_one_function_and_reads_its_arguments(server: Server) -> None:
-    server.responses = [completion(arguments=VERDICT_JSON)]
+async def test_tool_call_forces_one_function_and_reads_its_arguments(
+    transport: ScriptedTransport,
+) -> None:
+    transport.responses = [completion(arguments=VERDICT_JSON)]
 
-    output = await backend(server, "tool_call").complete(PROMPT, Verdict)
+    output = await backend(transport, "tool_call").complete(PROMPT, Verdict)
 
     assert output.value == Verdict(value=1.0, reason="correct")
-    [body] = server.bodies
+    [body] = transport.bodies
     assert body["messages"] == WIRE_PROMPT
     assert body["tools"] == [
         {"type": "function", "function": {"name": "Verdict", "parameters": VERDICT_SCHEMA}}
@@ -184,87 +194,91 @@ async def test_tool_call_forces_one_function_and_reads_its_arguments(server: Ser
     assert body["tool_choice"] == {"type": "function", "function": {"name": "Verdict"}}
 
 
-async def test_tool_call_without_a_call_raises_output_parse_error(server: Server) -> None:
-    server.responses = [completion(content="I think it is right.")]
+async def test_tool_call_without_a_call_raises_output_parse_error(
+    transport: ScriptedTransport,
+) -> None:
+    transport.responses = [completion(content="I think it is right.")]
 
     with pytest.raises(OutputParseError):
-        await backend(server, "tool_call").complete(PROMPT, Verdict)
+        await backend(transport, "tool_call").complete(PROMPT, Verdict)
 
 
-async def test_429_is_retried(server: Server) -> None:
-    server.responses = [error(429), completion(VERDICT_JSON)]
+async def test_429_is_retried(transport: ScriptedTransport) -> None:
+    transport.responses = [error(429), completion(VERDICT_JSON)]
 
-    output = await backend(server).complete(PROMPT, Verdict)
+    output = await backend(transport).complete(PROMPT, Verdict)
 
     assert output.value.reason == "correct"
-    assert len(server.requests) == 2
+    assert len(transport.requests) == 2
 
 
 @pytest.mark.parametrize(
     "failure", [error(500), error(503), error(408), httpx2.ConnectError("refused")]
 )
 async def test_server_and_network_errors_are_transient(
-    server: Server, failure: httpx2.Response | Exception
+    transport: ScriptedTransport, failure: httpx2.Response | Exception
 ) -> None:
-    server.responses = [failure]
+    transport.responses = [failure]
 
     with pytest.raises(TransientBackendError):
-        await backend(server).complete(PROMPT, Verdict)
-    assert len(server.requests) == NO_DELAY.max_attempts
+        await backend(transport).complete(PROMPT, Verdict)
+    assert len(transport.requests) == NO_DELAY.max_attempts
 
 
 @pytest.mark.parametrize("status", [400, 401, 403, 404])
-async def test_client_errors_are_not_retried(server: Server, status: int) -> None:
-    server.responses = [error(status)]
+async def test_client_errors_are_not_retried(transport: ScriptedTransport, status: int) -> None:
+    transport.responses = [error(status)]
 
     with pytest.raises(BackendError) as raised:
-        await backend(server).complete(PROMPT, Verdict)
+        await backend(transport).complete(PROMPT, Verdict)
     assert not raised.value.retryable
-    assert len(server.requests) == 1
+    assert len(transport.requests) == 1
 
 
 @pytest.mark.parametrize("content", ["{not json", '{"value": 3, "reason": "out of range"}'])
-async def test_bad_output_raises_output_parse_error(server: Server, content: str) -> None:
-    server.responses = [completion(content)]
+async def test_bad_output_raises_output_parse_error(
+    transport: ScriptedTransport, content: str
+) -> None:
+    transport.responses = [completion(content)]
 
     with pytest.raises(OutputParseError):
-        await backend(server).complete(PROMPT, Verdict)
-    assert len(server.requests) == NO_DELAY.max_attempts
+        await backend(transport).complete(PROMPT, Verdict)
+    assert len(transport.requests) == NO_DELAY.max_attempts
 
 
-async def test_missing_usage_reports_zero(server: Server) -> None:
-    server.responses = [completion(VERDICT_JSON, usage=False)]
+async def test_missing_usage_reports_zero(transport: ScriptedTransport) -> None:
+    transport.responses = [completion(VERDICT_JSON, usage=False)]
 
-    output = await backend(server).complete(PROMPT, Verdict)
+    output = await backend(transport).complete(PROMPT, Verdict)
 
     assert output.usage == Usage()
 
 
 async def test_keyless_provider_never_sends_the_openai_key(
-    server: Server, monkeypatch: pytest.MonkeyPatch
+    transport: ScriptedTransport, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-secret")
-    server.responses = [completion(VERDICT_JSON)]
+    transport.responses = [completion(VERDICT_JSON)]
 
-    await backend(server).complete(PROMPT, Verdict)
+    await backend(transport).complete(PROMPT, Verdict)
 
-    assert "sk-openai-secret" not in server.requests[0].headers["authorization"]
+    assert "sk-openai-secret" not in transport.requests[0].headers["authorization"]
 
 
 async def test_key_is_read_from_the_provider_env_var(
-    server: Server, monkeypatch: pytest.MonkeyPatch
+    transport: ScriptedTransport, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("TOGETHER_KEY", "tg-123")
-    server.responses = [completion(VERDICT_JSON)]
+    transport.responses = [completion(VERDICT_JSON)]
     hosted = OpenAIBackend(
         "m",
         provider=Provider("together", "http://together.test/v1", "TOGETHER_KEY", "json_object"),
-        http_client=server.client,
+        http_client=transport.client,
     )
 
     await hosted.complete(PROMPT, Verdict)
 
-    assert server.requests[0].headers["authorization"] == "Bearer tg-123"
+    assert transport.requests[0].headers["authorization"] == "Bearer tg-123"
 
 
 def test_missing_key_fails_at_construction(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -297,12 +311,12 @@ PAIRS = [
 
 
 def classifier(
-    server: Server, model: str = "judge-model", **runtime: Any
+    transport: ScriptedTransport, model: str = "judge-model", **runtime: Any
 ) -> Labeler[PromptResponse, Classification]:
     backend = OpenAIBackend(
         model,
         provider=Provider("local", "http://inference.test/v1", None, "json_schema"),
-        http_client=server.client,
+        http_client=transport.client,
         **runtime,
     )
     return Labeler(TextClassifier(backend, ["right", "wrong"]))
@@ -310,29 +324,34 @@ def classifier(
 
 @pytest.mark.parametrize("change", [{"timeout": 5.0}, {"retry": RetryPolicy(max_attempts=1)}])
 async def test_a_run_resumes_after_a_runtime_change(
-    server: Server, tmp_path: Path, change: dict[str, Any]
+    transport: ScriptedTransport, tmp_path: Path, change: dict[str, Any]
 ) -> None:
-    server.responses = [completion('{"label": "right"}')]
-    first = classifier(server)
+    transport.responses = [completion('{"label": "right"}')]
+    first = classifier(transport)
     await label_dataset(first, PAIRS, RunDirectory(tmp_path), progress=False)
 
     resumed = await label_dataset(
-        classifier(server, **change), PAIRS, RunDirectory(tmp_path), progress=False
+        classifier(transport, **change), PAIRS, RunDirectory(tmp_path), progress=False
     )
 
     assert resumed == RunSummary(skipped=len(PAIRS))
-    assert len(server.requests) == len(PAIRS)
+    assert len(transport.requests) == len(PAIRS)
     written = json.loads((tmp_path / "labeler.json").read_text())
     assert ComponentSpec.model_validate(written["spec"]) == first.spec()
 
 
-async def test_a_model_change_conflicts_with_the_run(server: Server, tmp_path: Path) -> None:
-    server.responses = [completion('{"label": "right"}')]
-    await label_dataset(classifier(server), PAIRS, RunDirectory(tmp_path), progress=False)
+async def test_a_model_change_conflicts_with_the_run(
+    transport: ScriptedTransport, tmp_path: Path
+) -> None:
+    transport.responses = [completion('{"label": "right"}')]
+    await label_dataset(classifier(transport), PAIRS, RunDirectory(tmp_path), progress=False)
 
     with pytest.raises(ResumeConflictError):
         await label_dataset(
-            classifier(server, model="other-model"), PAIRS, RunDirectory(tmp_path), progress=False
+            classifier(transport, model="other-model"),
+            PAIRS,
+            RunDirectory(tmp_path),
+            progress=False,
         )
 
 

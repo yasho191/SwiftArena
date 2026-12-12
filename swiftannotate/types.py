@@ -96,4 +96,4 @@ class Score(BaseModel):
     value: float = Field(ge=0.0, le=1.0)
     reason: str
     # A breakdown by sub-judge or criterion, filled by code and never asked of a model.
-    parts: SkipJsonSchema[dict[str, float]] = {}
+    breakdown: SkipJsonSchema[dict[str, float]] = {}

@@ -30,8 +30,8 @@ _TRANSIENT_STATUS = frozenset({408, 409, 429})
 class Strategy:
     """How to ask a provider for structured output and where to read it from the reply."""
 
-    request: Callable[[list[JsonDict], type[BaseModel]], dict[str, object]]
-    read: Callable[[ChatCompletionMessage], str]
+    build_request: Callable[[list[JsonDict], type[BaseModel]], dict[str, object]]
+    read_reply: Callable[[ChatCompletionMessage], str]
 
 
 def _json_schema_request(
@@ -161,7 +161,7 @@ class OpenAIBackend(Backend):
         body = {
             **self.params,
             "model": self.model,
-            **self._strategy.request(wire_messages, output_type),
+            **self._strategy.build_request(wire_messages, output_type),
         }
         try:
             client = await self._client()
@@ -178,7 +178,7 @@ class OpenAIBackend(Backend):
             if completion.usage
             else Usage()
         )
-        return Output(self._strategy.read(completion.choices[0].message), usage)
+        return Output(self._strategy.read_reply(completion.choices[0].message), usage)
 
     def spec(self) -> ComponentSpec:
         registered = PROVIDERS.get(self.provider.name) == self.provider

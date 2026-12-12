@@ -163,8 +163,8 @@ OpenAIBackend(model, *, provider: str | Provider = "openai", base_url=None, api_
   `response_format` and reads `content`. `json_object` sends JSON mode, puts the
   schema in the system prompt, and reads `content`. `tool_call` forces one
   function call whose parameters are the schema and reads its arguments. Each
-  strategy is a request builder plus a response reader, keyed by name in
-  `STRATEGIES`. Adding a strategy never adds a branch elsewhere.
+  `Strategy` pairs a `build_request` function with a `read_reply` function, keyed
+  by name in `STRATEGIES`. Adding a strategy never adds a branch elsewhere.
 - `json_schema` makes the schema strict with the SDK's own transform, the one
   `chat.completions.parse` uses. Strict mode needs closed objects, so an output
   type with a `dict` field needs `json_object` or `tool_call`.
@@ -269,7 +269,7 @@ A **judge** is an annotator whose label is a `Score`. RL rewards come from judge
 class Score(BaseModel):              # frozen, in swiftannotate.types
     value: float                       # [0, 1], enforced on parse
     reason: str
-    parts: dict[str, float] = {}       # breakdown by sub-judge or criterion; left out of the JSON schema
+    breakdown: dict[str, float] = {}   # scores by sub-judge or criterion; left out of the JSON schema
 
 class Annotator(Protocol[ItemT, LabelT]):
     label_type: type[LabelT]
@@ -290,9 +290,9 @@ class Feedback(Generic[LabelT]):  previous: LabelT; critique: str
 
 `Score` is both a judge's reward and a validator's verdict, so there is one
 scoring type everywhere. It lives in `swiftannotate.types` because the run
-context rebuilds it from the journal. `parts` is filled by code, so a model asked
-for a `Score` sees only `value` and `reason`, which keeps the schema strict-mode
-compatible.
+context rebuilds it from the journal. `breakdown` is filled by code, so a model
+asked for a `Score` sees only `value` and `reason`, which keeps the schema
+strict-mode compatible.
 
 ### `deterministic` is a contract
 
@@ -348,12 +348,13 @@ deterministic exactly when all its children are.
 | Combinator | Does | Typical use |
 |---|---|---|
 | `Gate(check, then, pass_at=1.0)` | Runs `then` only when `check` scores at least `pass_at`, otherwise returns the check's score | Tests must pass before a model grades code quality, which saves model cost |
-| `Weighted({"tests": (j1, 0.7), "rubric": (j2, 0.3)})` | Weighted mean. Each child's value lands in `parts` | Blend verifiable and judged signal |
-| `Vote(judge, samples=3, aggregate="median")` | Samples a non-deterministic judge n times. The spread lands in `parts` | Reduce LLM judge variance |
+| `Weighted({"tests": (j1, 0.7), "rubric": (j2, 0.3)})` | Weighted mean. Each child's value lands in `breakdown` | Blend verifiable and judged signal |
+| `Vote(judge, samples=3, aggregate="median")` | Samples a non-deterministic judge n times. The spread lands in `breakdown` | Reduce LLM judge variance |
 | `Fallback(primary, secondary)` | Uses `secondary` when `primary` raises `Undecidable` | Math answer check, with model equivalence when parsing fails |
 
-`parts` keeps every sub-score in the record. That is what Phase 4 reward-hacking
-detection compares, for example a judge that disagrees with the tests.
+`breakdown` keeps every sub-score in the record. That is what Phase 4
+reward-hacking detection compares, for example a judge that disagrees with the
+tests.
 
 ### Lean formal verification (`swiftannotate.lean`)
 
@@ -387,7 +388,7 @@ class LeanProblem(Item):            # formal statement, optional informal text
 class LeanAttempt(LeanProblem):     # a candidate proof; from_trajectory() extracts it from an agent transcript
     proof: str
 
-lean_compiles(project) -> Judge[LeanAttempt]     # fast tier; parts: errors, sorries
+lean_compiles(project) -> Judge[LeanAttempt]     # fast tier; breakdown: errors, sorries
 lean_proves(project)   -> Judge[LeanAttempt]     # trusted tier
 lean_reward(project) = Gate(lean_compiles(project), lean_proves(project))
 LeanValidator(project)                           # validator whose critique is the error and goal state at the failure point
@@ -454,11 +455,11 @@ sum computed in code from the per-criterion scores.
 |---|---|---|
 | `TextClassifier(backend, labels)` | LLM annotator | Picks one of `labels`. Its label type is a per-instance subclass of `Classification` whose `label` is a `Literal`, so the schema sends an `enum` and any other value fails with `OutputParseError`. |
 | `ClassificationValidator(backend)` | LLM validator | Scores a proposed label 0 or 1. The critique names the right label. |
-| `RubricJudge(backend, criteria, weights=None)` | LLM judge | The model gives a reason and a score in [0, 1] for each criterion. `value` is the weighted mean, computed in code, and `parts` holds each criterion's score. Weights default to 1. |
+| `RubricJudge(backend, criteria, weights=None)` | LLM judge | The model gives a reason and a score in [0, 1] for each criterion. `value` is the weighted mean, computed in code, and `breakdown` holds each criterion's score. Weights default to 1. |
 | `exact_match` | code judge | 1 when the response equals `reference`, ignoring case, whitespace, and a final period. |
 | `regex_answer` | code judge | Compares the last match of option `pattern` (its first group) with `reference`. The default pattern reads `Answer: ...`. |
 | `json_valid` | code judge | 1 when the response parses as JSON. |
-| `follows_constraints` | code judge | The fraction of configured constraints met, one part per constraint. Options are `min_words`, `max_words`, `include`, and `exclude`. |
+| `follows_constraints` | code judge | The fraction of configured constraints met, broken down per constraint in `breakdown`. Options are `min_words`, `max_words`, `include`, and `exclude`. |
 | `prompt_responses(path)` | source | `JsonlSource(path, PromptResponse)`. |
 
 - A code judge that needs `reference` raises `Undecidable` when it is missing.

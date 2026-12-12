@@ -124,7 +124,7 @@ class RubricJudge(LLMAnnotator[PromptResponse, Score]):
             Score(
                 value=sum(self.weights[name] * s.score for name, s in scores.items()) / total,
                 reason="\n".join(f"{name}: {s.reason}" for name, s in scores.items()),
-                parts={name: s.score for name, s in scores.items()},
+                breakdown={name: s.score for name, s in scores.items()},
             ),
             output.usage,
         )
@@ -177,7 +177,7 @@ def follows_constraints(
     include: Sequence[str] = (),
     exclude: Sequence[str] = (),
 ) -> Score:
-    """The fraction of configured constraints the response meets, one part per constraint."""
+    """The fraction of configured constraints the response meets, broken down per constraint."""
     words = len(item.response.split())
     text = item.response.casefold()
     checks = {
@@ -192,7 +192,7 @@ def follows_constraints(
     return Score(
         value=sum(checks.values()) / len(checks),
         reason=f"failed {', '.join(failed)}" if failed else "meets every constraint",
-        parts={name: float(passed) for name, passed in checks.items()},
+        breakdown={name: float(passed) for name, passed in checks.items()},
     )
 
 
