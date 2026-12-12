@@ -86,7 +86,7 @@ each other. Each PR touches only its own files, so parallel PRs don't conflict.
 - [ ] Change: `TextClassifier` (labels constrained by the schema) with `ClassificationValidator`; `RubricJudge` for `PromptResponse` (per-criterion scores, overall computed in code); text code judges `exact_match`, `regex_answer`, `json_valid`, `follows_constraints`; `prompt_responses(path)` JSONL loader.
 - [ ] Result: label and reward text datasets with any provider, mixing code and model judges.
 - [ ] Unit: classifier rejects an out-of-set label through `OutputParseError`; rubric overall equals the weighted sum of its criteria; each code judge on fixtures; end-to-end run with `ScriptedBackend`.
-- [ ] Live: score 200 prompt and response pairs from a public preference dataset with `Gate(follows_constraints, RubricJudge)` through local Ollama, and read the records.
+- [ ] Live: score 200 prompt and response pairs from a public preference dataset with `follows_constraints` and with `RubricJudge` through local Ollama, and read the records. (`Gate` combines them in Phase 1.)
 - [ ] Perf: n/a.
 
 ### 0.7 Docs

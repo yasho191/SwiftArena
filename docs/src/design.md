@@ -11,8 +11,9 @@ same components later.
 
 - A small set of abstractions that every task is built from. A new task adds
   classes and never adds pipeline code.
-- Datasets of millions of items in constant memory with bounded concurrency and
-  crash-safe resume.
+- Datasets of millions of items with bounded concurrency and crash-safe resume.
+  Memory is bounded by the items in flight plus about 130 bytes per item id, for
+  resume and duplicate detection. Beyond tens of millions of items, shard the run.
 - Every label traces back to the models, prompts, and settings that produced it.
 - Tests run without network or GPUs.
 - The core knows no modality and no domain. Text tasks ship first. Other

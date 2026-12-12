@@ -128,9 +128,9 @@
     <tr><th></th><th>Code judge</th><th>Model judge</th></tr>
     <tr><td>Same item, same output</td><td>yes, guaranteed by contract</td><td>no, not even at temperature 0</td></tr>
     <tr><td>Cost per item</td><td>CPU time, zero tokens</td><td>tokens and latency</td></tr>
-    <tr><td>Do retries help?</td><td>no, so the Labeler refuses <code>max_attempts &gt; 1</code></td><td>yes, with the critique as feedback</td></tr>
+    <tr><td>Do retries help?</td><td>no, so with a validator the Labeler refuses <code>max_attempts &gt; 1</code></td><td>yes, with the critique as feedback</td></tr>
     <tr><td>Variance control</td><td>none needed</td><td><code>Vote(judge, samples=n)</code></td></tr>
-    <tr><td>Fingerprint changes when</td><td>you bump its <code>version</code></td><td>prompt, model, or params change</td></tr>
+    <tr><td>Fingerprint changes when</td><td>you bump its <code>version</code></td><td>instructions, model, params, or task <code>version</code> change (timeout and retry do not)</td></tr>
     <tr><td>Runs on</td><td>thread or process pool, sandbox for agent code</td><td>the event loop, waiting on HTTP</td></tr>
   </table>
 
@@ -148,7 +148,7 @@
 
   <div class="notice"><b>Notice</b><ul>
     <li><code>deterministic</code> is part of the interface. The library uses it to refuse configurations that can't help, such as retrying a code judge or voting over it.</li>
-    <li><code>Score.parts</code> keeps every sub-score in the record. When the rubric loves a trajectory whose tests fail, the disagreement shows up there. That is the raw material for detecting reward hacking.</li>
+    <li><code>Score.breakdown</code> keeps every sub-score in the record. When the rubric loves a trajectory whose tests fail, the disagreement shows up there. That is the raw material for detecting reward hacking.</li>
     <li>Agent-written code never runs in our process. It runs in a sandbox with no network.</li>
   </ul></div>
 </section>
@@ -251,7 +251,7 @@
   <p class="read">Run the same command after a crash and it picks up where it stopped. Every decision is derived from what is on disk.</p>
   <div class="diagram" data-src="d-resume"></div>
   <div class="notice"><b>Notice</b><ul>
-    <li>The fingerprint check stops you from mixing labels from two prompt versions in one dataset.</li>
+    <li>The fingerprint check stops you from mixing labels from two configurations in one dataset. It covers instructions, models, params, and each task's <code>version</code>, but not the Python code inside <code>build_prompt</code>, so bump the version when you change that. Runtime settings such as timeout and retry are left out, so tuning them never blocks a resume.</li>
     <li>Memory stays flat. The producer waits for a free slot before it starts the next item.</li>
   </ul></div>
 </section>
@@ -344,7 +344,7 @@ flowchart LR
     builds -- "passes" --> weighted
   end
   builds -- "fails" --> zero["Score 0<br/>no model cost"]:::bad
-  weighted --> score["Score<br/>value · reason<br/>parts: builds · tests · rubric"]:::good
+  weighted --> score["Score<br/>value · reason<br/>breakdown: builds · tests · rubric"]:::good
   classDef code fill:#e0f2f1,stroke:#00796b,color:#12312e
   classDef model fill:#ede7f6,stroke:#5e35b1,color:#241a3a
   classDef good fill:#e6f4ea,stroke:#2e7d32,color:#1f2328
@@ -538,7 +538,7 @@ classDiagram
   class Score {
     +value: 0..1
     +reason: str
-    +parts: dict
+    +breakdown: dict
   }
   class Feedback~L~ {
     +previous: L
@@ -586,9 +586,9 @@ flowchart LR
 
 <script type="text/x-mermaid" id="d-resume">
 flowchart TD
-  start(["label_dataset(labeler, items, out_dir)"]) --> has{"labeler.json exists?"}
+  start(["label_dataset(labeler, items, RunDirectory(path))"]) --> has{"labeler.json exists?"}
   has -- no --> write["write labeler.json<br/>temp file + rename"]
-  has -- yes --> same{"same fingerprint?"}
+  has -- yes --> same{"same fingerprint?<br/>runtime settings excluded"}
   same -- no --> conflict["ResumeConflictError<br/>use a new directory"]:::bad
   same -- yes --> repair
   write --> repair["truncate a partial last line"]
@@ -603,7 +603,7 @@ flowchart TD
 
 <script type="text/x-mermaid" id="d-extend">
 flowchart TB
-  task["<b>You write one small class</b><br/>class RubricJudge(LLMAnnotator)<br/>label_type = Score<br/>default_instructions = '…'<br/>build_prompt(item)"]:::you
+  task["<b>You write one small class</b><br/>class TextClassifier(LLMAnnotator)<br/>label_type = Classification<br/>version = '1'<br/>default_instructions = '…'<br/>build_prompt(item)"]:::you
   task --> f1["retry dialog<br/>with feedback"] & f2["validation and<br/>thresholds"] & f3["every<br/>provider"] & f4["retries and<br/>concurrency"] & f5["resume and<br/>provenance"]
   code["<b>Or a plain function</b><br/>@code_judge(version='1')<br/>def exact_match(item) -> Score"]:::codejudge
   code --> f2 & f3x & f4 & f5
