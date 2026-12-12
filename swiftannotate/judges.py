@@ -11,7 +11,7 @@ from typing import Any, Generic, Literal, TypeAlias, TypeVar
 from pydantic import JsonValue
 
 from swiftannotate.annotators import Annotator, Feedback
-from swiftannotate.components import ComponentSpec, RunContext, resolve
+from swiftannotate.components import ComponentSpec, RunContext, import_path, resolve
 from swiftannotate.types import Item, Output, Score
 
 ItemT = TypeVar("ItemT", bound=Item)
@@ -67,14 +67,14 @@ class CodeJudge(Generic[ItemT]):
         return ComponentSpec(
             type="code_judge",
             params={
-                "function": _path(self.function),
+                "function": import_path(self.function),
                 "version": self.version,
                 "options": self.options,
             },
         )
 
     def __reduce__(self) -> tuple[Any, ...]:
-        return load_code_judge, (_path(self.function), self.version, self.options)
+        return load_code_judge, (import_path(self.function), self.version, self.options)
 
 
 def code_judge(
@@ -98,10 +98,6 @@ def load_code_judge(
     if judge.version != version:
         raise ValueError(f"{function} is version {judge.version!r}, the spec has {version!r}")
     return judge.with_options(**options)
-
-
-def _path(function: Callable[..., Score]) -> str:
-    return f"{function.__module__}:{function.__qualname__}"
 
 
 @cache

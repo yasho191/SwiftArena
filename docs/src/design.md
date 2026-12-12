@@ -438,9 +438,29 @@ an assistant turn and the critique as a user turn. No task re-implements the
 retry dialog. `LLMAnnotator.messages(item, feedback)` builds that dialog, so a
 task whose model output differs from its label (such as `RubricJudge`) overrides
 `annotate` and still reuses it. `spec()` records the backend and the
-instructions, so editing a prompt changes the fingerprint. `RubricJudge` (Phase 1)
-is an `LLMAnnotator` whose output is a `Score`, and whose overall value is a weighted
+instructions, so editing a prompt changes the fingerprint. `RubricJudge` is an
+`LLMAnnotator` whose output is a `Score`, and whose overall value is a weighted
 sum computed in code from the per-criterion scores.
+
+### Text tasks (`swiftannotate.tasks.text`)
+
+| Component | Kind | Does |
+|---|---|---|
+| `TextClassifier(backend, labels)` | LLM annotator | Picks one of `labels`. Its label type is a per-instance subclass of `Classification` whose `label` is a `Literal`, so the schema sends an `enum` and any other value fails with `OutputParseError`. |
+| `ClassificationValidator(backend)` | LLM validator | Scores a proposed label 0 or 1. The critique names the right label. |
+| `RubricJudge(backend, criteria, weights=None)` | LLM judge | The model gives a reason and a score in [0, 1] for each criterion. `value` is the weighted mean, computed in code, and `parts` holds each criterion's score. Weights default to 1. |
+| `exact_match` | code judge | 1 when the response equals `reference`, ignoring case, whitespace, and a final period. |
+| `regex_answer` | code judge | Compares the last match of option `pattern` (its first group) with `reference`. The default pattern reads `Answer: ...`. |
+| `json_valid` | code judge | 1 when the response parses as JSON. |
+| `follows_constraints` | code judge | The fraction of configured constraints met, one part per constraint. Options are `min_words`, `max_words`, `include`, and `exclude`. |
+| `prompt_responses(path)` | source | `JsonlSource(path, PromptResponse)`. |
+
+- A code judge that needs `reference` raises `Undecidable` when it is missing.
+  `regex_answer` also raises `Undecidable` when nothing matches.
+- `follows_constraints` with no options raises `ValueError` and stops the run,
+  because a judge with no constraints would reward every response.
+- Rubric criterion names become JSON keys through field aliases, so any string
+  works as a name.
 
 ### Labeler (`swiftannotate.labeler`)
 

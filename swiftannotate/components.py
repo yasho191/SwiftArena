@@ -20,6 +20,7 @@ ModelT = TypeVar("ModelT", bound=BaseModel)
 
 BUILTINS: Mapping[str, str] = MappingProxyType(
     {
+        "classification_validator": "swiftannotate.tasks.text:ClassificationValidator",
         "code_judge": "swiftannotate.judges:load_code_judge",
         "import": "swiftannotate.components:resolve",
         "jsonl": "swiftannotate.sources:JsonlSource",
@@ -27,7 +28,9 @@ BUILTINS: Mapping[str, str] = MappingProxyType(
         "openai": "swiftannotate.backends.openai:OpenAIBackend",
         "provider": "swiftannotate.backends.providers:Provider",
         "retry_policy": "swiftannotate.backends.base:RetryPolicy",
+        "rubric_judge": "swiftannotate.tasks.text:RubricJudge",
         "scripted": "swiftannotate.testing:ScriptedBackend",
+        "text_classifier": "swiftannotate.tasks.text:TextClassifier",
     }
 )
 _BUILTIN_NAMES = {path: name for name, path in BUILTINS.items()}
@@ -49,6 +52,8 @@ class ComponentSpec(BaseModel):
 
 @runtime_checkable
 class Component(Protocol):
+    """Anything that describes itself as a spec."""
+
     def spec(self) -> ComponentSpec: ...
 
 
@@ -60,15 +65,20 @@ def spec_of(component: object, /, **params: object) -> ComponentSpec:
 
 
 def build(spec: ComponentSpec) -> Any:
-    """Construct the component a spec describes, importing the modules it names; trusted only."""
+    """Construct a spec's component, importing the modules it names; build only trusted specs."""
     target = resolve(BUILTINS.get(spec.type, spec.type))
     return target(**{key: _decode(value) for key, value in spec.params.items()})
 
 
 def type_name(cls: type) -> str:
     """Registry name of a built-in class, otherwise its import path."""
-    path = f"{cls.__module__}:{cls.__qualname__}"
+    path = import_path(cls)
     return _BUILTIN_NAMES.get(path, path)
+
+
+def import_path(target: Any) -> str:
+    """The `module:qualname` path of a class or function."""
+    return f"{target.__module__}:{target.__qualname__}"
 
 
 def resolve(path: str) -> Any:
@@ -84,7 +94,7 @@ def resolve(path: str) -> Any:
 
 def _encode(value: object) -> JsonValue:
     if isinstance(value, type):
-        return {"type": "import", "params": {"path": f"{value.__module__}:{value.__qualname__}"}}
+        return {"type": "import", "params": {"path": import_path(value)}}
     if isinstance(value, Component):
         return value.spec().model_dump(mode="json")
     if isinstance(value, Mapping):

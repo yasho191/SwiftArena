@@ -163,7 +163,7 @@ Each modality adds one content part and its tasks. The core doesn't change.
 
 - `Trajectory`, `TaskSpec`, `Outcome`, tool messages; loaders for OpenAI-chat JSONL.
 - `TrajectoryRenderer`: deterministic text with step indices and token-budget truncation of long tool outputs.
-- `RubricJudge`: per-criterion scores with reasons. The overall reward is a weighted sum computed in code, not by the model. It composes with code judges through `Gate` and `Weighted`.
+- `RubricJudge` over trajectories (0.6 ships it for `PromptResponse`): per-criterion scores with reasons. The overall reward is a weighted sum computed in code, not by the model. It composes with code judges through `Gate` and `Weighted`.
 - Deterministic judges first: `Gate`, `Weighted`, `Vote`, `Fallback`. `Undecidable` already ships with the 0.2 error tree. Reference code judges for exact match, regex answer extraction, and environment end-state checks.
 - `Sandbox` and `DockerSandbox` (no network, read-only root, CPU, memory, and time limits), and a `tests_pass` judge that runs agent-written code inside it.
 - `shard()` for multi-process runs; `swiftannotate` CLI (`label`, `summarize`).

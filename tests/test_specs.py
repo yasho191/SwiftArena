@@ -6,6 +6,15 @@ from swiftannotate.backends import OpenAIBackend, Provider, RetryPolicy
 from swiftannotate.components import Component, ComponentSpec, build
 from swiftannotate.judges import code_judge
 from swiftannotate.labeler import Labeler
+from swiftannotate.tasks import (
+    ClassificationValidator,
+    RubricJudge,
+    TextClassifier,
+    exact_match,
+    follows_constraints,
+    prompt_responses,
+    regex_answer,
+)
 from swiftannotate.testing import ScriptedBackend
 from swiftannotate.types import Message, PromptResponse, Score
 
@@ -50,6 +59,17 @@ BUILT_INS: list[Component] = [
         max_attempts=2,
     ),
     Labeler(nonempty),
+    TextClassifier(OpenAIBackend("qwen", provider=LOCAL), ["yes", "no"]),
+    ClassificationValidator(OpenAIBackend("qwen", provider=LOCAL), instructions="Be strict."),
+    RubricJudge(
+        OpenAIBackend("qwen", provider=LOCAL),
+        {"accuracy": "Correct.", "tone": "Polite."},
+        weights={"accuracy": 2},
+    ),
+    exact_match,
+    regex_answer.with_options(pattern=r"####\s*(\d+)"),
+    follows_constraints.with_options(max_words=100, include=["sources"]),
+    prompt_responses("data/pairs.jsonl"),
     ScriptedBackend(
         [{"value": 1}, "raw"], latency=0.1, input_tokens=3, retry=RetryPolicy(max_attempts=1)
     ),

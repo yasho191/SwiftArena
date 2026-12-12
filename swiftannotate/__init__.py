@@ -33,6 +33,17 @@ from swiftannotate.labeler import (
 from swiftannotate.runner import RunSummary, label_dataset, label_dataset_sync
 from swiftannotate.sources import ItemSource, JsonlSource
 from swiftannotate.stores import RecordStore, RunDirectory
+from swiftannotate.tasks import (
+    Classification,
+    ClassificationValidator,
+    RubricJudge,
+    TextClassifier,
+    exact_match,
+    follows_constraints,
+    json_valid,
+    prompt_responses,
+    regex_answer,
+)
 from swiftannotate.types import (
     Item,
     JsonDict,
@@ -51,6 +62,8 @@ __all__ = [
     "Attempt",
     "Backend",
     "BackendError",
+    "Classification",
+    "ClassificationValidator",
     "CodeJudge",
     "ComponentSpec",
     "Failed",
@@ -77,12 +90,14 @@ __all__ = [
     "Rejected",
     "ResumeConflictError",
     "RetryPolicy",
+    "RubricJudge",
     "RunContext",
     "RunDirectory",
     "RunSummary",
     "Score",
     "StructuredOutput",
     "SwiftAnnotateError",
+    "TextClassifier",
     "TextPart",
     "TransientBackendError",
     "Undecidable",
@@ -92,6 +107,11 @@ __all__ = [
     "__version__",
     "build",
     "code_judge",
+    "exact_match",
+    "follows_constraints",
+    "json_valid",
     "label_dataset",
     "label_dataset_sync",
+    "prompt_responses",
+    "regex_answer",
 ]
