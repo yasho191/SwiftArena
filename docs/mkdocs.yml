@@ -34,10 +34,10 @@ theme:
         name: Switch to dark mode
 
     - media: "(prefers-color-scheme: dark)"
-      scheme: slate 
+      scheme: slate
       toggle:
         icon: material/brightness-4
-        name: Switch to system preference   
+        name: Switch to system preference
   favicon: images/rocket.png
   icon:
     logo: material/rocket-launch
@@ -48,7 +48,6 @@ extra_css:
 plugins:
   - search
   - autorefs
-  - mkdocs-jupyter
   - mkdocstrings
 
 markdown_extensions:
@@ -68,14 +67,13 @@ markdown_extensions:
   - attr_list
   - pymdownx.emoji:
       emoji_index: !!python/name:material.extensions.emoji.twemoji
-      emoji_generator: !!python/name:materialx.emoji.to_svg
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
 
 copyright: |
   &copy; 2025 <a href="https://github.com/yasho191/SwiftAnnotate"  target="_blank" rel="noopener">SwiftAnnotate</a>
 
 
 nav:
-  - Home: 'index.md'
-  - image.md
-  - text.md
-  - video.md
+  - Home: index.md
+  - Design: design.md
+  - Roadmap: roadmap.md

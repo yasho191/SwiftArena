@@ -1,44 +1,46 @@
-name: "Docs"
+name: Docs
 
 on:
   push:
-    branches:
-      - main
-    paths:
-      - 'docs/**'
-      - 'swiftannotate/**'
-      - '.github/workflows/docs.yml'
+    branches: [main]
   pull_request:
-    paths:
-      - 'docs/**'
-      - 'swiftannotate/**'
+
+permissions:
+  contents: read
 
 jobs:
-  build:
-    name: "Build and Deploy"
+  check:
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
     steps:
       - uses: actions/checkout@v4
-
-      - name: "Install poetry"
-        env:
-          POETRY_VERSION: '2.0.1'
-        run: pipx install "poetry==${POETRY_VERSION}"
-
-      - name: "Set up Python"
-        id: setup_python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
-          cache: 'poetry'
-
-      - name: Install Python dependencies
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install ".[docs]"
+      - run: mkdocs build --strict -f docs/mkdocs.yml
+      - name: Render every Mermaid diagram
         run: |
-          poetry install
+          echo '{"args": ["--no-sandbox"]}' > "$RUNNER_TEMP/puppeteer.json"
+          { grep -rl --include='*.md' '```mermaid' docs README.md || true; } | while read -r file; do
+            npx -y @mermaid-js/mermaid-cli@11 -p "$RUNNER_TEMP/puppeteer.json" \
+              -i "$file" -o "$RUNNER_TEMP/$(basename "$file")"
+          done
 
-      - name: Build MkDocs site
-        run: |
-          cd docs/
-          poetry run mkdocs build
-          poetry run mkdocs gh-deploy --force
+  deploy:
+    needs: check
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install ".[docs]"
+      - run: mkdocs gh-deploy --force -f docs/mkdocs.yml
