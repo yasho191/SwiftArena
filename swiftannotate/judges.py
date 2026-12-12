@@ -11,7 +11,7 @@ from typing import Any, Generic, Literal, TypeAlias, TypeVar
 from pydantic import JsonValue
 
 from swiftannotate.annotators import Annotator, Feedback
-from swiftannotate.components import ComponentSpec, RunContext, import_path, resolve
+from swiftannotate.components import ComponentSpec, RunContext, build, import_path, resolve
 from swiftannotate.types import Item, Output, Score
 
 ItemT = TypeVar("ItemT", bound=Item)
@@ -66,15 +66,12 @@ class CodeJudge(Generic[ItemT]):
     def spec(self) -> ComponentSpec:
         return ComponentSpec(
             type="code_judge",
-            params={
-                "function": import_path(self.function),
-                "version": self.version,
-                "options": self.options,
-            },
+            version=self.version,
+            params={"function": import_path(self.function), "options": self.options},
         )
 
     def __reduce__(self) -> tuple[Any, ...]:
-        return load_code_judge, (import_path(self.function), self.version, self.options)
+        return build, (self.spec(),)
 
 
 def code_judge(
@@ -88,15 +85,10 @@ def code_judge(
     return wrap
 
 
-def load_code_judge(
-    function: str, version: str, options: Mapping[str, JsonValue]
-) -> CodeJudge[Any]:
-    """The `@code_judge` at import path `function`, checked against `version`."""
+def load_code_judge(function: str, options: Mapping[str, JsonValue]) -> CodeJudge[Any]:
     judge = resolve(function)
     if not isinstance(judge, CodeJudge):
         raise TypeError(f"{function} is not a @code_judge")
-    if judge.version != version:
-        raise ValueError(f"{function} is version {judge.version!r}, the spec has {version!r}")
     return judge.with_options(**options)
 
 

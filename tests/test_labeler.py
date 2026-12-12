@@ -246,6 +246,15 @@ def test_fingerprint_changes_with_a_judge_version() -> None:
     assert Labeler(bumped).fingerprint != Labeler(mentions_moon).fingerprint
 
 
+def test_fingerprint_changes_with_a_model_backed_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    labeler, _, _ = llm_labeler([{"summary": "A"}], [score(1.0, "ok")])
+    before = labeler.fingerprint
+
+    monkeypatch.setattr(Summarizer, "version", "2")
+
+    assert labeler.fingerprint != before
+
+
 async def test_blocking_code_judges_run_off_the_event_loop() -> None:
     items = [ITEM.model_copy(update={"id": f"slow-{n}"}) for n in range(4)]
     labeler = Labeler(slow)

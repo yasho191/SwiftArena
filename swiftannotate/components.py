@@ -42,6 +42,7 @@ class ComponentSpec(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     type: str
+    version: str | None = None
     params: dict[str, JsonValue]
     runtime: dict[str, JsonValue] = {}
 
@@ -68,6 +69,7 @@ def spec_of(
     """Spec for `component` built from its constructor arguments; nested components become specs."""
     return ComponentSpec(
         type=type_name(type(component)),
+        version=getattr(component, "version", None),
         params={key: _encode(value) for key, value in params.items()},
         runtime={key: _encode(value) for key, value in (runtime or {}).items()},
     )
@@ -78,7 +80,11 @@ def build(spec: ComponentSpec) -> Any:
     target = resolve(BUILTINS.get(spec.type, spec.type))
     params = {key: _decode(value) for key, value in spec.params.items()}
     runtime = {key: _decode(value) for key, value in spec.runtime.items()}
-    return target(**params, **runtime)
+    component = target(**params, **runtime)
+    version = getattr(component, "version", None)
+    if spec.version is not None and version != spec.version:
+        raise ValueError(f"{spec.type} is version {version!r}, the spec has {spec.version!r}")
+    return component
 
 
 def type_name(cls: type) -> str:

@@ -76,7 +76,8 @@ def test_spec_names_the_function_version_and_options() -> None:
 
     assert spec == ComponentSpec(
         type="code_judge",
-        params={"function": f"{__name__}:longer_than", "version": "1", "options": {"words": 3}},
+        version="1",
+        params={"function": f"{__name__}:longer_than", "options": {"words": 3}},
     )
     assert build(spec)(ITEMS[0]) == Score(value=0.0, reason="2 words")
 

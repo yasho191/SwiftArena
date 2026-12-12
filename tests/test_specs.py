@@ -102,6 +102,14 @@ def test_build_resolves_import_paths() -> None:
     assert thing.size == 3
 
 
+def test_build_refuses_a_spec_from_another_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = TextClassifier(ScriptedBackend([{"label": "yes"}]), ["yes", "no"]).spec()
+    monkeypatch.setattr(TextClassifier, "version", "2")
+
+    with pytest.raises(ValueError, match="version"):
+        build(spec)
+
+
 def test_build_rejects_unknown_names() -> None:
     with pytest.raises(ValueError):
         build(ComponentSpec(type="no_such_component", params={}))

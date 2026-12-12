@@ -326,11 +326,12 @@ longer_than.with_options(words=200)    # options reach the function as keyword a
 
 - `code_judge` wraps a plain function in `CodeJudge`, with `deterministic = True`
   and zero usage. `name` defaults to the function name. `version` is required and
-  goes into `spec()`, so changing judge logic changes the fingerprint.
+  goes into `spec()`. Bump it when the judge's logic changes, and the fingerprint
+  changes with it.
 - Code runs off the event loop so it never stalls model calls. `run_in="thread"`
   (default) suits light checks. `run_in="process"` suits CPU-heavy checks and
   needs a module-level function. Process judges run in a shared spawn-based
-  process pool and pickle by import path.
+  process pool and pickle as their spec.
 - `with_options(**options)` returns a configured copy. Options are JSON values,
   are checked against the function's signature when set, and go into `spec()`.
 - Untrusted code, such as a patch the agent wrote, never runs in-process. Judges
@@ -439,8 +440,11 @@ class sends the system instructions. On a retry it appends the previous answer a
 an assistant turn and the critique as a user turn. No task re-implements the
 retry dialog. `LLMAnnotator.messages(item, feedback)` builds that dialog, so a
 task whose model output differs from its label (such as `RubricJudge`) overrides
-`annotate` and still reuses it. `spec()` records the backend and the
-instructions, so editing a prompt changes the fingerprint. `RubricJudge` is an
+`annotate` and still reuses it. `spec()` records the backend, the
+instructions, and the class's `version` (`"1"` by default), so editing the
+instructions changes the fingerprint. Editing `build_prompt`, or any other code
+that builds the prompt, can't change the spec by itself. Bump `version` with
+that edit, the same rule as for code judges. `RubricJudge` is an
 `LLMAnnotator` whose output is a `Score`, and whose overall value is a weighted
 sum computed in code from the per-criterion scores.
 
@@ -509,22 +513,23 @@ distributed workers later.
 ```python
 class ComponentSpec(BaseModel):   # frozen
     type: str                      # registry name ("openai", "rubric_judge") or import path ("pkg.judges:exact_match")
+    version: str | None = None     # the component's `version` attribute, for code the params can't describe
     params: dict[str, JsonValue]   # constructor arguments; nested components appear as nested specs
     runtime: dict[str, JsonValue] = {}   # constructor arguments that can't change a label
     def fingerprint(self) -> str: ...   # sha256 of the canonical JSON without runtime
 
-def build(spec: ComponentSpec) -> Any   # registry lookup, then construct from params and runtime
+def build(spec: ComponentSpec) -> Any   # registry lookup, construct from params and runtime, check version
 def spec_of(component, *, runtime=None, **params) -> ComponentSpec   # what every spec() calls
 ```
 
 - `BUILTINS` in `components.py` maps each registry name to an import path,
   so `build` imports a module only when a spec names it.
 - `spec_of` encodes every constructor argument as JSON. A value with a `spec()`
-  method becomes its spec as a nested object `{"type": ..., "params": ...,
-  "runtime": ...}`. That covers components and value objects such as
-  `RetryPolicy` and `Provider`. `build` turns every object whose keys are `type`,
-  `params`, and optionally `runtime` back into a component before it calls the
-  constructor.
+  method becomes its spec as a nested object `{"type": ..., "version": ...,
+  "params": ..., "runtime": ...}`. That covers components and value objects such
+  as `RetryPolicy` and `Provider`. `build` turns every object whose keys are
+  `type`, `params`, and optionally `version` and `runtime` back into a component
+  before it calls the constructor.
 - `build` imports the modules that a spec names, so build only specs you trust.
 
 - Every component's `spec()` satisfies `build(c.spec())` ≅ `c`. A test asserts
@@ -537,9 +542,17 @@ def spec_of(component, *, runtime=None, **params) -> ComponentSpec   # what ever
   data.
 - Secrets never appear in a spec. Backends store the name of the environment
   variable that holds the key.
-- Code judges serialize as `type: "code_judge"` with the function's import path,
-  `version`, and `options`. `build` imports the `@code_judge` at that path and
-  raises `ValueError` when its version differs from the spec's.
+- `version` stands for the code that turns an item into a label, which params
+  can't describe. `spec_of` copies a component's `version` attribute into the
+  spec, and the fingerprint includes it. `build` raises `ValueError` when the
+  built component's `version` differs from the spec's. Code judges take `version`
+  in `@code_judge`. Model-backed tasks, meaning `LLMAnnotator`, `LLMValidator`,
+  and every task built on them, set the class attribute `version`. Bump it
+  whenever that code changes, so a run directory never mixes labels from two
+  versions.
+- Code judges serialize as `type: "code_judge"` with their `version`, the
+  function's import path, and `options`. `build` imports the `@code_judge` at that
+  path.
 - Phase 0 resolves built-in names and import paths. Plugin discovery through the
   `swiftannotate.components` entry-point group arrives with the CLI (P.1).
 

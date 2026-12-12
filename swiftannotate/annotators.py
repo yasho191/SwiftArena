@@ -2,7 +2,7 @@
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Generic, Protocol, TypeVar
+from typing import ClassVar, Generic, Protocol, TypeVar
 
 from pydantic import BaseModel
 
@@ -51,6 +51,7 @@ class Validator(Protocol[ItemT_contra, LabelT_contra]):
 
 class _ModelBacked(ABC):
     default_instructions: str
+    version: ClassVar[str] = "1"  # Bump when the code that builds the prompt changes.
     deterministic = False
 
     def __init__(self, backend: Backend, *, instructions: str | None = None) -> None:
