@@ -4,15 +4,26 @@ import threading
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
 
 import httpx2
 import pytest
 from pydantic import BaseModel, Field
 
 from swiftannotate.backends import OpenAIBackend, Provider, RetryPolicy, StructuredOutput
-from swiftannotate.components import build
-from swiftannotate.errors import BackendError, OutputParseError, TransientBackendError
-from swiftannotate.types import Message, Output, Usage
+from swiftannotate.components import ComponentSpec, build
+from swiftannotate.errors import (
+    BackendError,
+    OutputParseError,
+    ResumeConflictError,
+    TransientBackendError,
+)
+from swiftannotate.labeler import Labeler
+from swiftannotate.runner import RunSummary, label_dataset
+from swiftannotate.stores import RunDirectory
+from swiftannotate.tasks import Classification, TextClassifier
+from swiftannotate.types import Message, Output, PromptResponse, Usage
 
 PROMPT = [Message.system("You grade answers."), Message.user("Grade: 2 + 2 = 4")]
 NO_DELAY = RetryPolicy(max_attempts=3, base_delay=0.0)
@@ -277,6 +288,52 @@ def test_spec_round_trips_and_holds_no_secret(monkeypatch: pytest.MonkeyPatch) -
     assert "sk-" not in spec.model_dump_json()
     assert spec.params["provider"] == "openai"
     assert build(spec).spec() == spec
+
+
+PAIRS = [
+    PromptResponse(id=f"p{n}", prompt=[Message.user("Is 2 + 2 = 4?")], response="Yes.")
+    for n in range(3)
+]
+
+
+def classifier(
+    server: Server, model: str = "judge-model", **runtime: Any
+) -> Labeler[PromptResponse, Classification]:
+    backend = OpenAIBackend(
+        model,
+        provider=Provider("local", "http://inference.test/v1", None, "json_schema"),
+        http_client=server.client,
+        **runtime,
+    )
+    return Labeler(TextClassifier(backend, ["right", "wrong"]))
+
+
+@pytest.mark.parametrize("change", [{"timeout": 5.0}, {"retry": RetryPolicy(max_attempts=1)}])
+async def test_a_run_resumes_after_a_runtime_change(
+    server: Server, tmp_path: Path, change: dict[str, Any]
+) -> None:
+    server.responses = [completion('{"label": "right"}')]
+    first = classifier(server)
+    await label_dataset(first, PAIRS, RunDirectory(tmp_path), progress=False)
+
+    resumed = await label_dataset(
+        classifier(server, **change), PAIRS, RunDirectory(tmp_path), progress=False
+    )
+
+    assert resumed == RunSummary(skipped=len(PAIRS))
+    assert len(server.requests) == len(PAIRS)
+    written = json.loads((tmp_path / "labeler.json").read_text())
+    assert ComponentSpec.model_validate(written["spec"]) == first.spec()
+
+
+async def test_a_model_change_conflicts_with_the_run(server: Server, tmp_path: Path) -> None:
+    server.responses = [completion('{"label": "right"}')]
+    await label_dataset(classifier(server), PAIRS, RunDirectory(tmp_path), progress=False)
+
+    with pytest.raises(ResumeConflictError):
+        await label_dataset(
+            classifier(server, model="other-model"), PAIRS, RunDirectory(tmp_path), progress=False
+        )
 
 
 @contextmanager

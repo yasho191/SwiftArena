@@ -51,10 +51,9 @@ class ScriptedBackend(Backend):
         return spec_of(
             self,
             replies=self.replies,
-            latency=self.latency,
             input_tokens=self.usage_per_call.input_tokens,
             output_tokens=self.usage_per_call.output_tokens,
-            retry=self.retry,
+            runtime={"latency": self.latency, "retry": self.retry},
         )
 
 

@@ -177,6 +177,8 @@ OpenAIBackend(model, *, provider: str | Provider = "openai", base_url=None, api_
   names such as `max_tokens` vs `max_completion_tokens`, or vLLM's `top_k`, stay
   the caller's choice. `params` can't override `model`, `messages`, or the
   strategy's fields.
+- `timeout` and `retry` go into the spec's `runtime`, because they can't change a
+  label. Changing them resumes a run directory instead of conflicting with it.
 - **Keys.** An explicit `api_key` wins. Otherwise the key comes from the
   provider's `api_key_env`, and construction raises `ValueError` when that
   variable is unset. A keyless provider gets a placeholder key, so the SDK never
@@ -508,25 +510,31 @@ distributed workers later.
 class ComponentSpec(BaseModel):   # frozen
     type: str                      # registry name ("openai", "rubric_judge") or import path ("pkg.judges:exact_match")
     params: dict[str, JsonValue]   # constructor arguments; nested components appear as nested specs
-    def fingerprint(self) -> str: ...   # sha256 of the canonical JSON
+    runtime: dict[str, JsonValue] = {}   # constructor arguments that can't change a label
+    def fingerprint(self) -> str: ...   # sha256 of the canonical JSON without runtime
 
-def build(spec: ComponentSpec) -> Any   # registry lookup, then construct
-def spec_of(component, **params) -> ComponentSpec   # what every spec() calls
+def build(spec: ComponentSpec) -> Any   # registry lookup, then construct from params and runtime
+def spec_of(component, *, runtime=None, **params) -> ComponentSpec   # what every spec() calls
 ```
 
 - `BUILTINS` in `components.py` maps each registry name to an import path,
   so `build` imports a module only when a spec names it.
 - `spec_of` encodes every constructor argument as JSON. A value with a `spec()`
-  method becomes its spec as a nested object `{"type": ..., "params": ...}`. That
-  covers components and value objects such as `RetryPolicy` and `Provider`.
-  `build` turns every object with exactly the keys `type` and `params` back into a
-  component before it calls the constructor.
+  method becomes its spec as a nested object `{"type": ..., "params": ...,
+  "runtime": ...}`. That covers components and value objects such as
+  `RetryPolicy` and `Provider`. `build` turns every object whose keys are `type`,
+  `params`, and optionally `runtime` back into a component before it calls the
+  constructor.
 - `build` imports the modules that a spec names, so build only specs you trust.
 
 - Every component's `spec()` satisfies `build(c.spec())` ≅ `c`. A test asserts
   this for every built-in component, so a spec can never silently lose a setting.
-- The fingerprint is the hash of the canonical spec, so provenance and
-  reconstruction are the same data.
+- The fingerprint is the hash of the canonical spec with `runtime` left out, in
+  the spec and in every nested spec. Runtime settings are the arguments that can't
+  change a label: `OpenAIBackend`'s `timeout` and `retry`, and `ScriptedBackend`'s
+  `latency` and `retry`. Every other argument is in `params` and changes the
+  fingerprint. The spec keeps both, so provenance and reconstruction are the same
+  data.
 - Secrets never appear in a spec. Backends store the name of the environment
   variable that holds the key.
 - Code judges serialize as `type: "code_judge"` with the function's import path,
@@ -604,13 +612,16 @@ class RunSummary:  counts: Counter[str]; skipped: int; usage: Usage
 
 `RunDirectory` holds `labeler.json` (fingerprint, spec, and the SwiftAnnotate
 version that created it) and `records.jsonl` (one record per line,
-append-only).
+append-only). A resumed run leaves `labeler.json` as it is, so its runtime
+settings are the first run's.
 
 - **Concurrency.** A semaphore caps items in flight. The producer waits on it
   before it starts a task, so memory doesn't grow with the size of the dataset.
-- **Resume.** Running the same command again converges. If `labeler.json` exists
-  with another fingerprint, the run raises `ResumeConflictError`. Otherwise it
-  is written atomically (temp file and rename). A partially written last line in
+- **Resume.** Running the same command again converges. A new run directory gets
+  `labeler.json`, written atomically (temp file and rename). If `labeler.json`
+  exists with another fingerprint, the run raises `ResumeConflictError`. Runtime
+  settings such as a timeout or a retry policy are not part of the fingerprint,
+  so changing them still resumes. A partially written last line in
   `records.jsonl` is truncated. Items whose latest record is not `Failed` are
   skipped. Failed items are retried, and their new record is appended.
 - **Duplicates.** An id seen earlier in the same run is skipped with a warning on

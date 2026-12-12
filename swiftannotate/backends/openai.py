@@ -188,8 +188,7 @@ class OpenAIBackend(Backend):
             provider=self.provider.name if registered else self.provider,
             base_url=self.base_url,
             params=self.params,
-            timeout=self.timeout,
-            retry=self.retry,
+            runtime={"timeout": self.timeout, "retry": self.retry},
         )
 
 

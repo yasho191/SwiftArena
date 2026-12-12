@@ -43,11 +43,16 @@ class ComponentSpec(BaseModel):
 
     type: str
     params: dict[str, JsonValue]
+    runtime: dict[str, JsonValue] = {}
 
     def fingerprint(self) -> str:
-        """Stable hash of the canonical spec."""
-        canonical = json.dumps(self.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+        """Stable hash of the spec minus `runtime` (here and nested), which can't change a label."""
+        identity = _without_runtime(self.model_dump(mode="json"))
+        canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+_SPEC_KEYS = frozenset(ComponentSpec.model_fields)
 
 
 @runtime_checkable
@@ -57,17 +62,23 @@ class Component(Protocol):
     def spec(self) -> ComponentSpec: ...
 
 
-def spec_of(component: object, /, **params: object) -> ComponentSpec:
+def spec_of(
+    component: object, /, *, runtime: Mapping[str, object] | None = None, **params: object
+) -> ComponentSpec:
     """Spec for `component` built from its constructor arguments; nested components become specs."""
     return ComponentSpec(
-        type=type_name(type(component)), params={k: _encode(v) for k, v in params.items()}
+        type=type_name(type(component)),
+        params={key: _encode(value) for key, value in params.items()},
+        runtime={key: _encode(value) for key, value in (runtime or {}).items()},
     )
 
 
 def build(spec: ComponentSpec) -> Any:
     """Construct a spec's component, importing the modules it names; build only trusted specs."""
     target = resolve(BUILTINS.get(spec.type, spec.type))
-    return target(**{key: _decode(value) for key, value in spec.params.items()})
+    params = {key: _decode(value) for key, value in spec.params.items()}
+    runtime = {key: _decode(value) for key, value in spec.runtime.items()}
+    return target(**params, **runtime)
 
 
 def type_name(cls: type) -> str:
@@ -106,12 +117,28 @@ def _encode(value: object) -> JsonValue:
 
 def _decode(value: JsonValue) -> Any:
     if isinstance(value, dict):
-        if value.keys() == {"type", "params"}:
+        if _is_spec(value):
             return build(ComponentSpec.model_validate(value))
         return {key: _decode(item) for key, item in value.items()}
     if isinstance(value, list):
         return [_decode(item) for item in value]
     return value
+
+
+def _without_runtime(value: JsonValue) -> JsonValue:
+    if isinstance(value, dict):
+        return {
+            key: _without_runtime(item)
+            for key, item in value.items()
+            if not (key == "runtime" and _is_spec(value))
+        }
+    if isinstance(value, list):
+        return [_without_runtime(item) for item in value]
+    return value
+
+
+def _is_spec(value: dict[str, JsonValue]) -> bool:
+    return {"type", "params"} <= value.keys() <= _SPEC_KEYS
 
 
 class Journal(Protocol):

@@ -48,7 +48,13 @@ LOCAL = Provider("vllm-local", "http://127.0.0.1:8000/v1", None, "json_object")
 BUILT_INS: list[Component] = [
     RetryPolicy(max_attempts=2, base_delay=0.5, max_delay=4),
     LOCAL,
-    OpenAIBackend("qwen", provider=LOCAL, params={"temperature": 0.2}, timeout=30),
+    OpenAIBackend(
+        "qwen",
+        provider=LOCAL,
+        params={"temperature": 0.2},
+        timeout=30,
+        retry=RetryPolicy(max_attempts=2),
+    ),
     OpenAIBackend("qwen", provider=LOCAL, base_url="http://127.0.0.1:9000/v1"),
     nonempty.with_options(minimum=10),
     Tagger(ScriptedBackend([{"topic": "tides"}]), instructions="Name the topic in one word."),
@@ -106,3 +112,48 @@ def test_fingerprint_ignores_key_order_and_tracks_values() -> None:
 
     assert spec.fingerprint() == ComponentSpec(type="x", params={"b": [1, 2], "a": 1}).fingerprint()
     assert spec.fingerprint() != ComponentSpec(type="x", params={"a": 2, "b": [1, 2]}).fingerprint()
+
+
+def test_fingerprint_leaves_out_runtime_at_every_level() -> None:
+    def spec(timeout: float) -> ComponentSpec:
+        child = ComponentSpec(type="y", params={"b": 1}, runtime={"timeout": timeout})
+        return ComponentSpec(
+            type="x", params={"children": [child.model_dump(mode="json")]}, runtime={"t": timeout}
+        )
+
+    assert spec(1).fingerprint() == spec(2).fingerprint()
+    assert spec(1) != spec(2)
+
+
+def tagged(backend: OpenAIBackend | ScriptedBackend) -> Labeler[PromptResponse, Topic]:
+    return Labeler(Tagger(backend))
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (OpenAIBackend("qwen", provider=LOCAL), OpenAIBackend("qwen", provider=LOCAL, timeout=5)),
+        (
+            OpenAIBackend("qwen", provider=LOCAL),
+            OpenAIBackend("qwen", provider=LOCAL, retry=RetryPolicy(max_attempts=1)),
+        ),
+        (ScriptedBackend([{"topic": "tides"}]), ScriptedBackend([{"topic": "tides"}], latency=2)),
+        (
+            ScriptedBackend([{"topic": "tides"}]),
+            ScriptedBackend([{"topic": "tides"}], retry=RetryPolicy(max_attempts=1)),
+        ),
+    ],
+    ids=["timeout", "openai-retry", "latency", "scripted-retry"],
+)
+def test_runtime_settings_keep_the_fingerprint(
+    before: OpenAIBackend | ScriptedBackend, after: OpenAIBackend | ScriptedBackend
+) -> None:
+    assert after.spec() != before.spec()
+    assert after.spec().fingerprint() == before.spec().fingerprint()
+    assert tagged(after).fingerprint == tagged(before).fingerprint
+
+
+def test_a_changed_model_changes_the_fingerprint() -> None:
+    qwen = tagged(OpenAIBackend("qwen", provider=LOCAL))
+
+    assert tagged(OpenAIBackend("llama", provider=LOCAL)).fingerprint != qwen.fingerprint
