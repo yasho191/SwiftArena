@@ -52,7 +52,7 @@ each other. Each PR touches only its own files, so parallel PRs don't conflict.
 - [ ] Unit: CI green. Live: n/a, no runtime code. Perf: n/a.
 
 ### 0.2 Core types and backend contract
-- [ ] Files: `swiftannotate/{types,errors}.py`, `swiftannotate/backends/{__init__,base}.py`, `swiftannotate/testing.py`, tests.
+- [ ] Files: `swiftannotate/{types,errors,components}.py`, `swiftannotate/backends/{__init__,base}.py`, `swiftannotate/testing.py`, tests.
 - [ ] Change: `Usage`, `Item`, `TextPart`, `Message`, `PromptResponse`, the error tree with `retryable`, `ComponentSpec` and `build`, `Backend`, `Output`, `RetryPolicy`, `ScriptedBackend`.
 - [ ] Result: a scripted backend returns validated outputs and retries only retryable errors.
 - [ ] Unit: retry counts per error type, `OutputParseError` on schema mismatch, `build(c.spec())` round-trips and contains no secret. Live: n/a. Perf: n/a.
@@ -164,7 +164,7 @@ Each modality adds one content part and its tasks. The core doesn't change.
 - `Trajectory`, `TaskSpec`, `Outcome`, tool messages; loaders for OpenAI-chat JSONL.
 - `TrajectoryRenderer`: deterministic text with step indices and token-budget truncation of long tool outputs.
 - `RubricJudge`: per-criterion scores with reasons. The overall reward is a weighted sum computed in code, not by the model. It composes with code judges through `Gate` and `Weighted`.
-- Deterministic judges first: `Gate`, `Weighted`, `Vote`, `Fallback`, `Undecidable`. Reference code judges for exact match, regex answer extraction, and environment end-state checks.
+- Deterministic judges first: `Gate`, `Weighted`, `Vote`, `Fallback`. `Undecidable` already ships with the 0.2 error tree. Reference code judges for exact match, regex answer extraction, and environment end-state checks.
 - `Sandbox` and `DockerSandbox` (no network, read-only root, CPU, memory, and time limits), and a `tests_pass` judge that runs agent-written code inside it.
 - `shard()` for multi-process runs; `swiftannotate` CLI (`label`, `summarize`).
 

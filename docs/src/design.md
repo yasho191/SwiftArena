@@ -75,7 +75,15 @@ class PromptResponse(Item):    # the basic text item: one prompt, one response, 
     prompt: list[Message]
     response: str
     reference: str | None = None
+
+@dataclass(frozen=True)
+class Output(Generic[T]):      # a component's result and the tokens spent producing it
+    value: T
+    usage: Usage = Usage()
 ```
+
+`Output` lives here rather than in `backends` because backends, annotators,
+validators, and the run context all return it.
 
 Content is a list of parts so that new modalities extend the union without
 breaking callers. M.1 adds `ImagePart(source, detail)`, where `source` is a path,
@@ -100,11 +108,6 @@ A step is one assistant message plus the tool results that answer it.
 
 ```python
 @dataclass(frozen=True)
-class Output(Generic[T]):
-    value: T
-    usage: Usage
-
-@dataclass(frozen=True)
 class RetryPolicy:
     max_attempts: int = 4
     base_delay: float = 1.0
@@ -114,13 +117,15 @@ class Backend(ABC):
     def __init__(self, *, retry: RetryPolicy = RetryPolicy()): ...
     async def complete(self, messages: Sequence[Message], output_type: type[ModelT]) -> Output[ModelT]: ...
     @abstractmethod
-    async def _complete(self, messages, output_type) -> Output[ModelT]: ...
+    async def _complete(self, messages, output_type) -> Output[str]: ...   # one provider call; returns the reply text
     @abstractmethod
     def spec(self) -> ComponentSpec: ...
 ```
 
-- `complete` applies the retry policy around `_complete`. A concrete backend
-  writes only the provider call.
+- `complete` applies the retry policy around `_complete` and parses the reply
+  text as `output_type`. A concrete backend writes only the provider call.
+- `usage` on the returned `Output` sums every attempt that returned text,
+  including attempts whose text failed to parse.
 - The SDK's own retries are disabled, so there is one retry layer.
 - Output is always validated by pydantic after decoding. Constraint keywords such
   as `minimum` are removed from the schema sent to the provider, because
@@ -445,9 +450,20 @@ distributed workers later.
 class ComponentSpec(BaseModel):   # frozen
     type: str                      # registry name ("openai", "rubric_judge") or import path ("pkg.judges:exact_match")
     params: dict[str, JsonValue]   # constructor arguments; nested components appear as nested specs
+    def fingerprint(self) -> str: ...   # sha256 of the canonical JSON
 
 def build(spec: ComponentSpec) -> Any   # registry lookup, then construct
+def spec_of(component, **params) -> ComponentSpec   # what every spec() calls
 ```
+
+- `BUILTINS` in `components.py` maps each registry name to an import path,
+  so `build` imports a module only when a spec names it.
+- `spec_of` encodes every constructor argument as JSON. A value with a `spec()`
+  method becomes its spec as a nested object `{"type": ..., "params": ...}`. That
+  covers components and value objects such as `RetryPolicy` and `Provider`.
+  `build` turns every object with exactly the keys `type` and `params` back into a
+  component before it calls the constructor.
+- `build` imports the modules that a spec names, so build only specs you trust.
 
 - Every component's `spec()` satisfies `build(c.spec())` ≅ `c`. A test asserts
   this for every built-in component, so a spec can never silently lose a setting.
@@ -559,10 +575,10 @@ swiftannotate/
   __init__.py      public API
   _version.py
   errors.py
-  types.py         Usage, Item, TextPart, Message, PromptResponse, JsonDict (ImagePart in M.1)
-  backends/        Backend, Output, RetryPolicy, Provider, PROVIDERS, OpenAIBackend,
+  types.py         Usage, Item, TextPart, Message, PromptResponse, JsonDict, Output (ImagePart in M.1)
+  backends/        Backend, RetryPolicy, Provider, PROVIDERS, OpenAIBackend,
                    AnthropicBackend, BedrockBackend
-  components.py    ComponentSpec, build, RunContext, Journal, InMemoryJournal
+  components.py    ComponentSpec, build, spec_of, BUILTINS, RunContext, Journal, InMemoryJournal
   annotators.py    Annotator, Validator, Feedback, Score, LLMAnnotator, LLMValidator
   judges.py        Judge, CodeJudge, code_judge; Gate, Weighted, Vote, Fallback (Phase 1)
   lean/            LeanProject, LeanProblem, LeanAttempt, REPL pool, comparator, Lean judges
@@ -579,7 +595,9 @@ swiftannotate/
 
 - `ruff check`, `ruff format --check`, `mypy --strict`, and `pytest` gate CI on
   Python 3.11 to 3.13.
-- The default test run never touches the network. `ScriptedBackend` drives logic tests. The
+- The default test run never touches the network. `ScriptedBackend` drives logic tests.
+  It returns its scripted replies in order and then repeats the last one. A string
+  reply is raw model text, so a test can script output that fails to parse. The
   `OpenAIBackend` tests mock the HTTP transport, so the real SDK request and
   error paths run.
 - Tests assert observable behavior: records, files, requests sent to the
