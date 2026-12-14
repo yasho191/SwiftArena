@@ -677,8 +677,8 @@ flowchart TB
 
 !!! note "Notice"
 
-    - 0.1 to 0.7 are built. After 0.7 puts every connector on a family base, the
-      docs, serving, and sandbox tracks run in parallel.
+    - 0.1 to 0.8 are built. With every connector on a family base, the serving
+      and sandbox tracks run in parallel.
     - Native Anthropic and Bedrock backends wait for the contract suite, so they
       are proven the same way as everything else.
 

@@ -45,7 +45,7 @@ abstractions every PR below builds on.
                                        └→ L.1 → L.2 → L.3
 ```
 
-0.1 to 0.6 are built on `rl-gym-foundation`. After 0.7, the docs, serving, and sandbox tracks are
+0.1 to 0.8 are built. The serving and sandbox tracks are
 independent. Within a track, PRs on the same line are independent of each
 other. Each PR touches only its own files, so parallel PRs don't conflict.
 
