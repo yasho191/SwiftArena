@@ -14,8 +14,10 @@ from swiftannotate.errors import (
     ItemError,
     OutputParseError,
     ResumeConflictError,
+    SandboxError,
     SwiftAnnotateError,
     TransientBackendError,
+    TransientSandboxError,
     Undecidable,
 )
 from swiftannotate.judges import CodeJudge, Judge, code_judge
@@ -29,6 +31,7 @@ from swiftannotate.labeler import (
     Unvalidated,
 )
 from swiftannotate.runner import RunSummary, label_dataset, label_dataset_sync
+from swiftannotate.sandboxes import Job, JobResult, Limits, OutputCapture, Sandbox, Session
 from swiftannotate.sources import ItemSource, JsonlSource, Row
 from swiftannotate.stores import RecordStore, RunDirectory, StoreHeader
 from swiftannotate.tasks import (
@@ -70,6 +73,8 @@ __all__ = [
     "Item",
     "ItemError",
     "ItemSource",
+    "Job",
+    "JobResult",
     "Journal",
     "JsonDict",
     "JsonlSource",
@@ -78,9 +83,11 @@ __all__ = [
     "LLMValidator",
     "LabelRecord",
     "Labeler",
+    "Limits",
     "Message",
     "OpenAIBackend",
     "Output",
+    "OutputCapture",
     "OutputParseError",
     "PerLoop",
     "PromptResponse",
@@ -94,13 +101,17 @@ __all__ = [
     "RunContext",
     "RunDirectory",
     "RunSummary",
+    "Sandbox",
+    "SandboxError",
     "Score",
+    "Session",
     "StoreHeader",
     "StructuredOutput",
     "SwiftAnnotateError",
     "TextClassifier",
     "TextPart",
     "TransientBackendError",
+    "TransientSandboxError",
     "Undecidable",
     "Unvalidated",
     "Usage",

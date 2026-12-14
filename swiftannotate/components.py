@@ -30,6 +30,8 @@ BUILTINS: Mapping[str, str] = MappingProxyType(
         "rubric_judge": "swiftannotate.tasks.text:RubricJudge",
         "run_directory": "swiftannotate.stores.run_directory:RunDirectory",
         "scripted": "swiftannotate.testing:ScriptedBackend",
+        "scripted_result": "swiftannotate.testing:ScriptedResult",
+        "scripted_sandbox": "swiftannotate.testing:ScriptedSandbox",
         "text_classifier": "swiftannotate.tasks.text:TextClassifier",
     }
 )
