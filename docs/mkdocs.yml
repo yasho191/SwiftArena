@@ -54,7 +54,21 @@ extra_javascript:
 plugins:
   - search
   - autorefs
-  - mkdocstrings
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [..]
+          options:
+            show_root_heading: true
+            show_source: false
+            show_symbol_type_heading: true
+            separate_signature: true
+            show_signature_annotations: true
+            signature_crossrefs: true
+            show_if_no_docstring: true
+            show_attribute_values: false
+            members_order: source
+            filters: ["!^_"]
 
 markdown_extensions:
   - toc:
@@ -90,4 +104,5 @@ nav:
   - Architecture: architecture.md
   - Design: design.md
   - Connectors: connectors.md
+  - API reference: reference.md
   - Roadmap: roadmap.md

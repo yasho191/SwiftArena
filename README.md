@@ -99,6 +99,7 @@ configuration, so reusing `runs/quickstart` raises `ResumeConflictError`.
 - [Architecture](https://yasho191.github.io/SwiftAnnotate/architecture/): the system in diagrams.
 - [Design](https://yasho191.github.io/SwiftAnnotate/design/): the interfaces, types, and decisions.
 - [Connectors](https://yasho191.github.io/SwiftAnnotate/connectors/): add a backend, source, or store.
+- [API reference](https://yasho191.github.io/SwiftAnnotate/reference/): generated from the code.
 - [Roadmap](https://yasho191.github.io/SwiftAnnotate/roadmap/): what ships next, PR by PR.
 
 ## License
