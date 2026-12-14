@@ -6,8 +6,8 @@ path, optionally called or used as a decorator, whose first part is capitalized,
 as functions, so they are not checked. File names such as `README.md` are not names.
 
 A checked name exists when its first part is in `swiftannotate.__all__`, is a public attribute
-of a `swiftannotate` module, is a builtin, or is the API-key variable of a registered provider,
-and each later part is an attribute or field of the part before it.
+of a `swiftannotate` module, is a builtin, or is the API-key variable of a registered provider
+or of a serving engine, and each later part is an attribute or field of the part before it.
 
 A name that doesn't exist passes only when its line, or the nearest heading above it, carries a
 phase marker: "Phase 1" to "Phase 4", a track PR such as "M.1" or "I.3", or a track such as
@@ -27,6 +27,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 import swiftannotate
+from swiftannotate.serving.compose import ENGINES
 
 DESIGN = Path(__file__).parent.parent / "docs" / "src" / "design.md"
 SPAN = re.compile(r"`([^`]+)`")
@@ -43,6 +44,7 @@ def code_names() -> dict[str, object]:
         names.update({name: value for name, value in vars(module).items() if name[0] != "_"})
     names.update({name: getattr(swiftannotate, name) for name in swiftannotate.__all__})
     names.update({p.api_key_env: p for p in swiftannotate.PROVIDERS.values() if p.api_key_env})
+    names.update({e.api_key_env: e for e in ENGINES.values() if e.api_key_env})
     names["swiftannotate"] = swiftannotate
     return names
 

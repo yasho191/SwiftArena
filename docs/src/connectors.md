@@ -371,22 +371,161 @@ Its test module will subclass the sandbox contract, which runs an egress probe
 that must fail to connect. See
 [Sandboxes](design.md#sandboxes-swiftannotatesandboxes-phase-1) in the design.
 
-## Deploy target (I.1, not built yet)
+## Deploy target
 
-I.1 builds the `DeployTarget` base. Until then, this sketch shows the hooks from
-the design, and the docs tests don't run it. The base owns rendering, applying,
-the readiness wait, the anonymous-refusal check, the contract and bench gates,
-and teardown when a gate fails.
+A deploy target serves an entry of `infra/models.yaml` on infrastructure it
+creates. Write `_render`, `_apply`, `_endpoint`, `_destroy`, and `spec()`:
 
-```pyi
-class MyTarget(DeployTarget):
-    def _render(self, model: ModelEntry) -> Mapping[str, str]: ...      # files by path, golden-tested
-    async def _apply(self, files: Mapping[str, str]) -> None: ...
-    async def _endpoint(self, model: ModelEntry) -> Provider: ...       # base_url and api_key_env for OpenAIBackend
-    async def _destroy(self, model: ModelEntry) -> None: ...            # only resources this target created
-    def spec(self) -> ComponentSpec: ...
+- `_render` returns the files that serve the entry, by path, from the entry
+  alone, so you can golden-test them. The files name each secret and never hold
+  its value.
+- `_apply` creates or updates what serves the entry, under a name derived from
+  the entry. Applying twice converges on one deploy.
+- `_endpoint` reads where the entry is served from what is running, and returns
+  it as a `Provider` that names the key's environment variable. `OpenAIBackend`
+  calls that endpoint.
+- `_destroy` removes what `_apply` created, found by that name, and nothing
+  else. A name with nothing behind it is not an error.
+- Raise `DeployError` when the infrastructure refuses a step.
+
+The base runs the gates: the anonymous request is refused, a keyed structured
+call works, and the bench meets the entry's baseline. It tears the deploy down
+after any failure, so a hook never cleans up after itself.
+
+This skeleton deploys to a made-up hosting API. `PUT /apps/{name}` runs an app
+from a JSON spec, `DELETE /apps/{name}` removes it, and each app serves its
+engine under `/apps/{name}/v1`. The API reads a stored secret and passes it to
+the engine as an environment variable, which vLLM reads its key from:
+
+```python
+import json
+import os
+from collections.abc import Mapping
+
+import httpx2
+
+from swiftannotate import ComponentSpec, DeployError, DeployTarget, ModelEntry, Provider
+from swiftannotate.components import spec_of
+
+
+class HostedTarget(DeployTarget):
+    """Serves vLLM entries as apps on a hosting API, one app per entry."""
+
+    def __init__(
+        self,
+        api_url: str,
+        *,
+        token_env: str = "HOSTING_TOKEN",
+        ready_timeout: float = 1800.0,
+        http_client: httpx2.AsyncClient | None = None,
+    ) -> None:
+        super().__init__(ready_timeout=ready_timeout, http_client=http_client)
+        self.api_url = api_url
+        self.token_env = token_env
+
+    def spec(self) -> ComponentSpec:
+        return spec_of(
+            self,
+            api_url=self.api_url,
+            token_env=self.token_env,
+            runtime={"ready_timeout": self.ready_timeout},
+        )
+
+    def _render(self, model: ModelEntry) -> Mapping[str, str]:
+        app = {
+            "image": "vllm/vllm-openai:v0.35.0",
+            "args": [model.model, "--max-model-len", str(model.context)],
+            "gpus": model.tensor_parallel,
+            "secrets": {"VLLM_API_KEY": "vllm-api-key"},
+        }
+        return {"app.json": json.dumps(app, indent=2) + "\n"}
+
+    async def _apply(self, model: ModelEntry, files: Mapping[str, str]) -> None:
+        response = await self._call("PUT", model, files["app.json"])
+        if response.status_code not in (200, 201):
+            raise DeployError(f"PUT app {model.name}: {response.status_code}")
+
+    async def _endpoint(self, model: ModelEntry) -> Provider:
+        base_url = f"{self.api_url}/apps/{model.name}/v1"
+        return Provider(model.name, base_url, "VLLM_API_KEY", "json_schema")
+
+    async def _destroy(self, model: ModelEntry) -> None:
+        response = await self._call("DELETE", model)
+        if response.status_code not in (200, 204, 404):
+            raise DeployError(f"DELETE app {model.name}: {response.status_code}")
+
+    async def _call(self, method: str, model: ModelEntry, body: str = "") -> httpx2.Response:
+        url = f"{self.api_url}/apps/{model.name}"
+        headers = {"Authorization": f"Bearer {os.environ[self.token_env]}"}
+        try:
+            if self.http_client is not None:
+                return await self.http_client.request(method, url, content=body, headers=headers)
+            async with httpx2.AsyncClient() as client:
+                return await client.request(method, url, content=body, headers=headers)
+        except httpx2.TransportError as error:
+            raise DeployError(f"{method} {url}: {error!r}") from error
 ```
 
-Its test module will compare rendered files with golden files offline. See
-[Inference infra](design.md#inference-infra-swiftannotateserving-infra-i-track)
-in the design.
+Its test module subclasses `DeployTargetContract`. The `connector` fixture
+returns a function that opens a new handle onto one hosting account. The
+`http_client` fixture is how the suite reaches each endpoint, and here it is a
+mock transport. In it, a `ScriptedEngine` from `swiftannotate.testing.serving`
+answers for each app the way an OpenAI-compatible engine does, and refuses a
+request without the key:
+
+```python
+import json
+import os
+
+import httpx2
+import pytest
+
+from swiftannotate import ModelEntry
+from swiftannotate.testing.contracts import DeployTargetContract
+from swiftannotate.testing.contracts.target import MakeTarget
+from swiftannotate.testing.serving import ScriptedEngine
+
+
+class Hosting:
+    """The hosting API in memory: a `ScriptedEngine` per app, served under `/apps/{name}/v1`."""
+
+    def __init__(self) -> None:
+        self.apps: dict[str, ScriptedEngine] = {}
+
+    async def answer(self, request: httpx2.Request) -> httpx2.Response:
+        _, _, name, *engine_path = request.url.path.split("/")
+        if engine_path:
+            engine = self.apps.get(name)
+            return await engine.answer(request) if engine else httpx2.Response(404)
+        if request.headers["authorization"] != f"Bearer {os.environ['HOSTING_TOKEN']}":
+            return httpx2.Response(401)
+        if request.method == "DELETE":
+            return httpx2.Response(204 if self.apps.pop(name, None) else 404)
+        app = json.loads(request.content)
+        engine = ScriptedEngine(api_key_env=next(iter(app["secrets"])))
+        engine.served.add(app["args"][0])
+        self.apps[name] = engine
+        return httpx2.Response(201)
+
+
+class TestHostedTarget(DeployTargetContract):
+    @pytest.fixture
+    def http_client(self, monkeypatch: pytest.MonkeyPatch) -> httpx2.AsyncClient:
+        monkeypatch.setenv("HOSTING_TOKEN", "hosting-token")
+        monkeypatch.setenv("VLLM_API_KEY", "engine-secret")
+        return httpx2.AsyncClient(transport=httpx2.MockTransport(Hosting().answer))
+
+    @pytest.fixture
+    def connector(self, http_client: httpx2.AsyncClient) -> MakeTarget:
+        return lambda: HostedTarget("https://hosting.test", http_client=http_client)
+
+    @pytest.fixture
+    def model(self) -> ModelEntry:
+        return ModelEntry(
+            name="qwen-7b", model="Qwen/Qwen2.5-7B-Instruct", engine="vllm", gpu="L4", context=8192
+        )
+```
+
+`ComposeTarget` is the full example: it pins images, waits on healthchecks, and
+reads the published port back. See
+[Compose target](design.md#compose-target) in the design.

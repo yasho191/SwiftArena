@@ -75,3 +75,4 @@ CONNECTOR_GUIDE = run_page(DOCS / "connectors.md")
 TestGuideBackend = CONNECTOR_GUIDE.TestGenerateBackend
 TestGuideSource = CONNECTOR_GUIDE.TestJsonDirectorySource
 TestGuideStore = CONNECTOR_GUIDE.TestSqliteStore
+TestGuideTarget = CONNECTOR_GUIDE.TestHostedTarget
