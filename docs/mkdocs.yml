@@ -7,6 +7,9 @@ edit_uri: https://github.com/yasho191/SwiftAnnotate/tree/main/docs/src
 repo_name: yasho191/SwiftAnnotate
 docs_dir: src
 
+validation:
+  anchors: warn
+
 theme:
   name: material
   features:

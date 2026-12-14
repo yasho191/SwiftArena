@@ -20,8 +20,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: pip install ".[docs]"
+      - run: pip install ".[dev,docs]"
       - run: mkdocs build --strict -f docs/mkdocs.yml
+      - run: python scripts/check_docs.py
       - name: Render every Mermaid diagram
         run: |
           echo '{"args": ["--no-sandbox"]}' > "$RUNNER_TEMP/puppeteer.json"

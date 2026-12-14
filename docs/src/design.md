@@ -172,8 +172,8 @@ Every family base follows the same rules:
   a contract needs more than one connector per test: `SourceContract` calls it
   with rows to get a source over them, and `StoreContract` calls it for each new
   handle onto one store. Source and store contracts run offline.
-  Backend, sandbox, and deploy-target contracts run against real services in the
-  contract workflow.
+  Backend, sandbox, and deploy-target contracts (I.2, S.1, I.1) run against real
+  services in the contract workflow.
 
 ### Adding an integration
 
@@ -273,8 +273,8 @@ data, not a class.
 | Backend | Reaches |
 |---|---|
 | `OpenAIBackend` | OpenAI, Azure OpenAI, Gemini, and every OpenAI-compatible API: self-hosted vLLM, SGLang, Ollama, llama.cpp, LM Studio; hosted Groq, Together, Fireworks, DeepInfra, OpenRouter, Mistral, xAI |
-| `AnthropicBackend` | Anthropic Messages API (extra `swiftannotate[anthropic]`) |
-| `BedrockBackend` | AWS Bedrock Converse API (extra `swiftannotate[bedrock]`) |
+| `AnthropicBackend` (N.1) | Anthropic Messages API (extra `swiftannotate[anthropic]`) |
+| `BedrockBackend` (N.2) | AWS Bedrock Converse API (extra `swiftannotate[bedrock]`) |
 
 ```pyi
 StructuredOutput = Literal["json_schema", "json_object", "tool_call"]
@@ -344,7 +344,7 @@ mapping for a bad key, and usage reporting. It runs against real endpoints.
 - The default test run (`pytest`) excludes contract tests, so local and PR runs
   stay offline.
 
-## Inference infra (`swiftannotate.serving`, `infra/`)
+## Inference infra (`swiftannotate.serving`, `infra/`, I-track)
 
 Open-source models are served by infra we maintain. Deploy targets are a
 connector family, so local, AWS, and Modal serving share one template and one
@@ -469,7 +469,7 @@ strict-mode compatible.
   with a validator and `max_attempts > 1` raises `ValueError`, because a retry
   returns the same label. Without a validator nothing retries, so the default
   `max_attempts` stays valid for `Labeler(code_judge)`.
-- `Vote` rejects a deterministic judge for the same reason.
+- `Vote` (Phase 1) rejects a deterministic judge for the same reason.
 - Deterministic results can be cached by `(fingerprint, item id)` forever (Phase 3).
 - `await swiftannotate.testing.assert_deterministic(judge, items)` runs a judge
   twice and compares, which catches a judge that quietly reads the clock or
@@ -501,14 +501,15 @@ longer_than.with_options(words=200)    # options reach the function as keyword a
 - `with_options(**options)` returns a configured copy. Options are JSON values,
   are checked against the function's signature when set, and go into `spec()`.
 - Untrusted code, such as a patch the agent wrote, never runs in-process. Judges
-  that execute it run it through a [`Sandbox`](#sandboxes-swiftannotatesandboxes-phase-1).
+  that execute it run it through a `Sandbox` (Phase 1), described in
+  [Sandboxes](#sandboxes-swiftannotatesandboxes-phase-1).
 - `@code_validator` (Phase 1) is the code form of `Validator`. It wraps
   `def f(item, label) -> Score` with the same machinery as `@code_judge`:
   `version`, options, thread or process execution, and spec round-trip.
 - A judge that can't decide raises `Undecidable` (an `ItemError`), for example
   when no final answer can be extracted.
 
-### Composing judges
+### Composing judges (Phase 1)
 
 Every combinator is itself a judge. Combinators nest, and a combinator is
 deterministic exactly when all its children are.
@@ -524,7 +525,7 @@ deterministic exactly when all its children are.
 reward-hacking detection compares, for example a judge that disagrees with the
 tests.
 
-### Lean formal verification (`swiftannotate.lean`)
+### Lean formal verification (`swiftannotate.lean`, L-track)
 
 A Lean proof checked by the Lean kernel is the strongest reward an RL gym can
 have. It is binary, exact, and needs no model. Lean judges are code judges, so
@@ -875,7 +876,7 @@ recorded here so the core hooks above stay pointed at it.
   `127.0.0.1` only, and never publishes Postgres or object storage. People log in
   through the self-hoster's OIDC provider using a maintained library. Machines
   use scoped API tokens. The server refuses to start without auth configured.
-- **Humans are judges.** `HumanJudge` composes with `Gate`, `Vote`, and the rest.
+- **Humans are judges.** `HumanJudge` (P.4) composes with `Gate`, `Vote`, and the rest.
   The journal is what lets an item wait for a person in the middle of a judge
   tree, then resume without re-running the parts already done.
 
@@ -930,9 +931,9 @@ Docs drift when they're maintained by hand, so CI enforces sync:
 | `mkdocs build --strict` | broken links and anchors |
 | `tests/test_docs.py` runs every `python` block in `docs/src/` and `README.md` under pytest, offline, through `ScriptedBackend` | examples that no longer run |
 | API reference generated from docstrings (mkdocstrings) | signatures documented by hand |
-| `scripts/check_docs.py`: every backticked public name in `design.md` exists in `swiftannotate.__all__`, or carries a phase marker such as "(Phase 1)" or "M.1" | design names that the code renamed or dropped |
+| `scripts/check_docs.py`: every backticked capitalized name, `swiftannotate` path, or decorator in `design.md` is in `swiftannotate.__all__` or is a public attribute of a `swiftannotate` module, unless its line or nearest heading carries a phase marker such as "(Phase 1)", "M.1", or "S-track". The script's docstring has the full rule. | design names that the code renamed or dropped |
 | Every Mermaid diagram renders with `mmdc` | diagram syntax errors |
-| Generated tables: provider compatibility from contract runs, the Lean exploit table from the fixture files | tables that disagree with tests |
+| Generated tables (I.2, L.2): provider compatibility from contract runs, the Lean exploit table from the fixture files | tables that disagree with tests |
 
 A page's `python` blocks run in order in one namespace, so a later block can use
 an earlier block's names. Interface sketches, like the ones in this document,
