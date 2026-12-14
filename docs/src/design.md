@@ -55,7 +55,7 @@ dataclasses for runtime values.
 
 ### `swiftannotate.types`
 
-```python
+```pyi
 JsonDict = dict[str, JsonValue]
 
 class Usage(BaseModel):        # frozen, supports +
@@ -96,7 +96,7 @@ and video parts the same way.
 Phase 1 adds `role="tool"`, `ToolCall`, and `tool_calls` / `tool_call_id` to
 `Message`, so prompts and agent transcripts share one conversation model.
 
-```python
+```pyi
 class TaskSpec(BaseModel):   instruction: str; environment: str | None; reference: str | None
 class Outcome(BaseModel):    env_reward: float | None; success: bool | None
 class Trajectory(Item):      task: TaskSpec; messages: list[Message]; outcome: Outcome | None
@@ -125,7 +125,7 @@ connector.
 
 `swiftannotate.connectors` holds what the families share:
 
-```python
+```pyi
 @dataclass(frozen=True)
 class RetryPolicy:
     max_attempts: int = 4
@@ -192,7 +192,7 @@ test suite runs the skeletons, so the template can't drift from the bases.
 Untrusted code, such as a patch or a script an agent wrote, never runs
 in-process. Judges run it through a `Sandbox`.
 
-```python
+```pyi
 @dataclass(frozen=True)
 class Limits:
     cpus: float = 1.0
@@ -245,7 +245,7 @@ class Sandbox(Connector):
 
 ## Backends (`swiftannotate.backends`)
 
-```python
+```pyi
 class Backend(ABC):                     # the inference connector family
     def __init__(self, *, retry: RetryPolicy = RetryPolicy()): ...
     async def complete(self, messages: Sequence[Message], output_type: type[ModelT]) -> Output[ModelT]: ...
@@ -276,7 +276,7 @@ data, not a class.
 | `AnthropicBackend` | Anthropic Messages API (extra `swiftannotate[anthropic]`) |
 | `BedrockBackend` | AWS Bedrock Converse API (extra `swiftannotate[bedrock]`) |
 
-```python
+```pyi
 StructuredOutput = Literal["json_schema", "json_object", "tool_call"]
 
 @dataclass(frozen=True)
@@ -350,7 +350,7 @@ Open-source models are served by infra we maintain. Deploy targets are a
 connector family, so local, AWS, and Modal serving share one template and one
 set of gates.
 
-```python
+```pyi
 class DeployTarget(ABC):
     async def deploy(self, model: ModelEntry) -> Provider: ...   # template: render, apply, gates; returns the endpoint as a Provider
     def render(self, model: ModelEntry) -> Mapping[str, str]: ...   # template: files by path, golden-tested offline
@@ -431,7 +431,7 @@ Two roles and two kinds of execution give four cases. One interface covers each 
 
 A **judge** is an annotator whose label is a `Score`. RL rewards come from judges.
 
-```python
+```pyi
 class Score(BaseModel):              # frozen, in swiftannotate.types
     value: float                       # [0, 1], enforced on parse
     reason: str
@@ -477,7 +477,7 @@ strict-mode compatible.
 
 ### Code judges
 
-```python
+```pyi
 @code_judge(version="1")
 def exact_match(item: QAItem) -> Score: ...
 
@@ -538,7 +538,7 @@ sandbox lane.
 | Fast | [`leanprover-community/repl`](https://github.com/leanprover-community/repl) in a warm pool | errors, `sorry`s, goal state after every tactic | no |
 | Trusted | `lake comparator` (in Lean core since v4.35) | the solution proves the exact challenge statement, using only allowed axioms, replayed through the kernel, under a `landrun` sandbox | yes |
 
-```python
+```pyi
 @dataclass(frozen=True)
 class LeanProject:                  # one pinned Lean environment, registered in infra/lean/projects.yaml
     name: str
@@ -640,7 +640,7 @@ sum computed in code from the per-criterion scores.
 
 ### Labeler (`swiftannotate.labeler`)
 
-```python
+```pyi
 class Labeler(Generic[ItemT, LabelT]):
     def __init__(self, annotator, validator=None, *, threshold=0.5, max_attempts=3): ...
     async def label(self, item: ItemT, journal: Journal | None = None) -> LabelRecord: ...
@@ -653,7 +653,7 @@ it. The spec leaves out the SwiftAnnotate version so that upgrading the package
 doesn't orphan a run directory. `RunDirectory` records the version in
 `labeler.json` for provenance instead.
 
-```python
+```pyi
 class Attempt(BaseModel):      label: JsonDict; validation: Score
 
 class Accepted(BaseModel):     status: Literal["accepted"];    item_id; label; validation; previous_attempts; usage
@@ -680,7 +680,7 @@ distributed workers later.
 
 ### Specs round-trip
 
-```python
+```pyi
 class ComponentSpec(BaseModel):   # frozen
     type: str                      # registry name ("openai", "rubric_judge") or import path ("pkg.judges:exact_match")
     version: str | None = None     # the component's `version` attribute, for code the params can't describe
@@ -731,7 +731,7 @@ def spec_of(component, *, runtime=None, **params) -> ComponentSpec   # what ever
 
 ### The run context and journal
 
-```python
+```pyi
 class RunContext:
     def __init__(self, item_id: str, journal: Journal | None = None, *, path: str = ""): ...
     async def annotate(self, key: str, annotator, item, feedback=None) -> Output[L]: ...
@@ -761,7 +761,7 @@ class Journal(Protocol):
 
 Sources and stores are connector families (see [Connectors](#connectors-swiftannotateconnectors)).
 
-```python
+```pyi
 @dataclass(frozen=True)
 class Row:
     location: str                    # where the row came from, such as "data.jsonl:12"
@@ -823,7 +823,7 @@ class RecordStore(ABC):
 
 ## Dataset runs (`swiftannotate.runner`)
 
-```python
+```pyi
 async def label_dataset(labeler, items: ItemSource[ItemT] | Iterable[ItemT], store: RecordStore, *, concurrency=8, progress=True) -> RunSummary
 def label_dataset_sync(...) -> RunSummary
 
@@ -928,11 +928,16 @@ Docs drift when they're maintained by hand, so CI enforces sync:
 | Check | Catches |
 |---|---|
 | `mkdocs build --strict` | broken links and anchors |
-| Every code block in `docs/` and `README.md` runs under pytest, offline, through `ScriptedBackend` | examples that no longer run |
+| `tests/test_docs.py` runs every `python` block in `docs/src/` and `README.md` under pytest, offline, through `ScriptedBackend` | examples that no longer run |
 | API reference generated from docstrings (mkdocstrings) | signatures documented by hand |
 | `scripts/check_docs.py`: every backticked public name in `design.md` exists in `swiftannotate.__all__`, or carries a phase marker such as "(Phase 1)" or "M.1" | design names that the code renamed or dropped |
 | Every Mermaid diagram renders with `mmdc` | diagram syntax errors |
 | Generated tables: provider compatibility from contract runs, the Lean exploit table from the fixture files | tables that disagree with tests |
+
+A page's `python` blocks run in order in one namespace, so a later block can use
+an earlier block's names. Interface sketches, like the ones in this document,
+are signatures rather than programs. Fence them as `pyi`, the stub-file
+language: they get Python highlighting, and the docs tests skip them.
 
 `design.md` is the source of truth for interfaces and tables. The architecture
 page holds the diagrams and links to design sections, not copies of their
