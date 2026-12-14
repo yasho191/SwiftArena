@@ -45,7 +45,7 @@ abstractions every PR below builds on.
                                        └→ L.1 → L.2 → L.3
 ```
 
-0.1 to 0.8 are built. The serving and sandbox tracks are
+0.1 to 0.8 and S.1 are built. The serving and sandbox tracks are
 independent. Within a track, PRs on the same line are independent of each
 other. Each PR touches only its own files, so parallel PRs don't conflict.
 
@@ -146,11 +146,11 @@ enforced, a timeout returned as `timed_out`, nothing shared between sessions,
 teardown after a failure, and an egress probe that must fail to connect.
 
 ### S.1 Sandbox base and Docker
-- [ ] Files: `swiftannotate/sandboxes/{__init__,base,docker}.py`, `swiftannotate/testing/contracts/sandbox.py`, tests.
-- [ ] Change: `Sandbox`, `Job`, `Limits`, `JobResult`, `Session`, `SandboxError`, and `DockerSandbox` (local socket or `ssh://` host).
+- [ ] Files: `swiftannotate/sandboxes/{__init__,base,docker}.py`, `swiftannotate/testing/__init__.py`, `swiftannotate/testing/contracts/sandbox.py`, `.github/workflows/live.yml`, the `live` marker in `pyproject.toml`, tests.
+- [ ] Change: `Sandbox`, `Session`, `Job`, `Limits`, `JobResult`, `OutputCapture`, `SandboxError`, `TransientSandboxError`, `DockerSandbox` (local socket or `ssh://` host), `ScriptedSandbox`, and `SandboxContract`.
 - [ ] Result: run agent-written code with no network, under limits, on any Docker host.
-- [ ] Unit: the template with a scripted sandbox: client-side timeout, output truncation, destroy on every path, the `max_sessions` cap.
-- [ ] Live: the contract suite against local Docker.
+- [ ] Unit: the template with a scripted sandbox: client-side timeout, output truncation, destroy on every path, the `max_sessions` cap. `DockerSandbox` against a fake `docker` CLI: the isolation flags, no published ports, the pinned host, and error mapping.
+- [ ] Live: the contract suite against Docker in the `sandbox-docker` job of `.github/workflows/live.yml`.
 - [ ] Perf: one-shot job latency, and job throughput at `max_sessions` 1, 4, and 8, recorded as the baseline.
 
 ### S.2 Modal, S.3 AWS Fargate, S.4 RunPod

@@ -548,7 +548,7 @@ flowchart LR
     b1["Backend.complete<br/>retry · parse · usage"]
     b2["ItemSource.__aiter__<br/>validate · name the location"]
     b3["RecordStore.open<br/>claim · fingerprint check · conflict<br/>then open"]
-    b4["Sandbox.run / session<br/>no network · limits · timeout · teardown"]
+    b4["Sandbox.run / session<br/>pinned image · limits · timeout · teardown"]
     b5["DeployTarget.deploy<br/>render · apply · security gates"]
   end
   subgraph hooks["Hooks: the only code an integration writes"]

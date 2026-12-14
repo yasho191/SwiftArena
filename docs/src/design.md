@@ -120,7 +120,7 @@ connector.
 | Inference | `Backend` | retries, parsing into the output type, usage across attempts | `_complete` | `OpenAIBackend` (0.3); `AnthropicBackend`, `BedrockBackend` (N.1, N.2) |
 | Item source | `ItemSource` | validation into `item_type`, errors that name the row's location | `_rows` | `JsonlSource` (0.7); object stores and Hugging Face later |
 | Record store | `RecordStore` | the fingerprint check, `ResumeConflictError`, the stored header, open and closed state | `_claim`, `_records`, `_append`; optional `_open`, `_close` | `RunDirectory`, `MemoryStore` (0.7); Postgres (P.2) |
-| Sandbox | `Sandbox` | no-network check, limits, client-side timeout, output truncation, teardown on every path, a session cap | `_create`, `_write`, `_exec`, `_destroy` | Docker (S.1), Modal (S.2), AWS (S.3), RunPod (S.4) |
+| Sandbox | `Sandbox` | the pinned-image check, file paths kept in `/workspace`, the client-side timeout, output truncation, teardown on every path, a session cap, retries of whole one-shot jobs | `_create`, `_write`, `_exec`, `_destroy` | `DockerSandbox`, `ScriptedSandbox` (S.1); Modal (S.2), AWS (S.3), RunPod (S.4) |
 | Deploy target | `DeployTarget` | render, apply, readiness, the anonymous-refusal check, contract and bench gates, teardown when a gate fails | `_render`, `_apply`, `_endpoint`, `_destroy` | Compose (I.1), AWS (I.3), Modal (I.4) |
 
 `swiftannotate.connectors` holds what the families share:
@@ -172,8 +172,9 @@ Every family base follows the same rules:
   a contract needs more than one connector per test: `SourceContract` calls it
   with rows to get a source over them, and `StoreContract` calls it for each new
   handle onto one store. Source and store contracts run offline.
-  Backend, sandbox, and deploy-target contracts (I.2, S.1, I.1) run against real
-  services in the contract workflow.
+  Backend and deploy-target contracts (I.2, I.1) run against real services in
+  the contract workflow. `SandboxContract` runs real jobs, so its subclasses
+  carry the `live` marker, which the default `pytest` run deselects.
 
 ### Adding an integration
 
@@ -186,63 +187,135 @@ Every family base follows the same rules:
 
 `docs/src/connectors.md` holds a runnable skeleton and its test module for each
 built family. The docs tests run them, so the skeletons can't drift from the
-bases. Sandboxes and deploy targets show their hook shapes until S.1 and I.1.
+bases. Deploy targets show their hook shapes until I.1.
 
-### Sandboxes (`swiftannotate.sandboxes`, Phase 1)
+### Sandboxes (`swiftannotate.sandboxes`)
 
 Untrusted code, such as a patch or a script an agent wrote, never runs
 in-process. Judges run it through a `Sandbox`.
 
 ```pyi
 @dataclass(frozen=True)
-class Limits:
+class Limits:                             # per session; every value must be positive
     cpus: float = 1.0
     memory_mb: int = 2048
-    timeout_s: float = 60.0
-    output_bytes: int = 1 << 20
+    timeout_s: float = 60.0               # per command
+    output_bytes: int = 1 << 20           # kept per stream; the rest is dropped
 
 @dataclass(frozen=True)
 class Job:
     image: str                            # OCI image, pinned by digest
-    command: Sequence[str]
+    command: Sequence[str]                # a list of arguments, never one string
     files: Mapping[str, bytes] = {}       # written under /workspace before the command runs
     stdin: bytes = b""
     limits: Limits = Limits()
 
 @dataclass(frozen=True)
 class JobResult:
-    exit_code: int | None                 # None when the job timed out
-    stdout: bytes                         # truncated to limits.output_bytes
+    exit_code: int | None                 # None when the command timed out
+    stdout: bytes                         # at most limits.output_bytes
     stderr: bytes
-    timed_out: bool
     seconds: float
+    @property
+    def timed_out(self) -> bool: ...      # exit_code is None, so the two can't disagree
 
-class Sandbox(Connector):
-    async def run(self, job: Job) -> JobResult: ...
-    def session(self, image: str, limits: Limits) -> AsyncContextManager[Session]: ...   # warm process, e.g. the Lean REPL pool
+class Sandbox(ABC):
+    timeout_grace_s: ClassVar[float] = 2.0
+    def __init__(self, *, max_sessions: int = 4, retry: RetryPolicy = RetryPolicy()): ...
+    async def run(self, job: Job) -> JobResult: ...       # template: a fresh session, write, exec, destroy
+    def session(self, image: str, limits: Limits = Limits()) -> AsyncContextManager[Session]: ...   # template: one warm container
+    def spec(self) -> ComponentSpec: ...                  # abstract
+    async def _create(self, image: str, limits: Limits) -> str: ...                 # hook: an isolated session with no network; returns its id
+    async def _write(self, session: str, files: Mapping[str, bytes]) -> None: ...   # hook: relative paths under /workspace
+    async def _exec(self, session: str, command: Sequence[str], stdin: bytes,
+                    stdout: OutputCapture, stderr: OutputCapture) -> int: ...       # hook: streams output, returns the exit code
+    async def _destroy(self, session: str) -> None: ...                             # hook: a session already gone is not an error
+
+class Session:
+    async def write(self, files: Mapping[str, bytes]) -> None: ...
+    async def exec(self, command: Sequence[str], *, stdin: bytes = b"") -> JobResult: ...
+
+class OutputCapture:                      # one output stream, kept up to a byte limit
+    def write(self, data: bytes) -> None: ...
+    def getvalue(self) -> bytes: ...
 ```
 
 - **No network, always.** There is no parameter that turns networking on. Images
-  are built with their dependencies. Each implementation's contract suite runs an
-  egress probe, and an implementation that can't block egress does not ship as a
-  sandbox.
-- **Fresh per session.** Nothing one job writes is visible to a later job.
+  are built with their dependencies. The base can't see the network from
+  outside, so each implementation turns it off, and its contract run proves it
+  with an egress probe. An implementation that can't block egress does not ship
+  as a sandbox.
+- **Fresh per session.** Nothing one job writes is visible to a later job. A
+  session is one warm container. Its files and processes stay between `exec`
+  calls until its `async with` block ends, and two sessions share nothing.
 - **Results are collected from outside.** The exit code and output come from the
   provider's API, never from a file the job wrote. What the job prints is still
   under its control, so judges that run tests own their exploit fixtures, as the
-  Lean pack does.
-- **Timeouts are results.** A job that runs past `timeout_s` returns
-  `timed_out=True`. Infrastructure failures raise `SandboxError`, and
-  `TransientSandboxError` is retried.
+  Lean pack does. A job also can't turn a failing result into an infrastructure
+  error. A policy under RL pressure would learn to prefer an error over a zero.
+- **Timeouts are results.** `Session.exec` waits `timeout_s` plus the
+  implementation's `timeout_grace_s`, which covers the provider's time to start
+  and stop a command. After that, it returns `timed_out=True` with the output
+  printed so far. A `TimeoutError` that a hook raises is an error, not a timed-out
+  job. The provider may still run a timed-out command, so the session then
+  refuses more commands with `RuntimeError`. Open a new session.
+- **Retries.** `run` reruns the whole job in a new session when a hook raises
+  `TransientSandboxError`. A session is never retried, because its state can't
+  be replayed. A `_destroy` that fails raises a non-retryable `SandboxError`,
+  because a rerun would leave another session behind.
+- **Pinned images.** `session` refuses an image without `@sha256:<digest>`, or a
+  local image id `sha256:<id>`, with a non-retryable `SandboxError`. The
+  [Decisions](#decisions) table says why.
+- **Paths stay in the workspace.** A file path must be relative and stay inside
+  `/workspace`. A path such as `../x` raises `SandboxError`, so a bad file name
+  that an agent chose fails its item instead of the run.
 - **Cost is bounded.** `max_sessions` (runtime) caps concurrent sessions per
-  sandbox, independent of the run's `concurrency`.
+  sandbox in each event loop, independent of the run's `concurrency`.
+- **Two implementations.** `DockerSandbox`, and `ScriptedSandbox` in
+  `swiftannotate.testing`. `ScriptedSandbox` runs nothing. It replays
+  `ScriptedResult` values in order and records what each session received. The
+  template tests and offline judge tests use it.
+- **The contract runs live.** `SandboxContract` runs real jobs on
+  `python:3.12-slim`, pinned by digest. Its egress probe tries TCP over IPv4 and
+  IPv6, the cloud metadata address, a DNS lookup, and a DNS query over UDP. Each
+  must fail while a loopback connection works. The suite also checks the memory
+  limit, the timeout, truncation, isolation between jobs and between sessions,
+  and that no session outlives a job that passes, fails, times out, is
+  cancelled, or raises in its block. The `sandbox-docker` job in
+  `.github/workflows/live.yml` runs `pytest -m live tests/sandboxes` on every
+  pull request and push to `main`. Without Docker, the live tests skip, except
+  in CI, where they fail.
 
 | Implementation | Runs jobs on | Isolation |
 |---|---|---|
-| `DockerSandbox(docker_host=None)` | the local Docker daemon, or a self-managed host over `ssh://` | `--network none`, read-only root, tmpfs workspace, all capabilities dropped, `no-new-privileges`, non-root user, pids limit. The Docker API is reached over the local socket or SSH, never over an open TCP port. |
-| `ModalSandbox` | Modal Sandboxes | `block_network=True`; CPU, memory, and timeout set per sandbox. Credentials come from Modal's own token environment variables. |
-| `FargateSandbox` | AWS ECS Fargate, one task per session | Fargate starts a fresh microVM for every task. Lambda was ruled out because it reuses execution environments between invocations. The subnet has no route out, the task has no IAM role, and how jobs are delivered and collected is decided in S.3. |
-| `RunPodSandbox` | RunPod | Ships only if the egress probe passes. Otherwise RunPod serves models as a deploy target, and `DockerSandbox` over SSH covers a self-managed GPU host. |
+| `DockerSandbox(docker_host=None)` | the local Docker daemon, or a self-managed host over `ssh://` | `--network none`, read-only root, tmpfs `/workspace` and `/tmp`, all capabilities dropped, `no-new-privileges`, a non-root user, a pids limit, CPU and memory limits with no swap, and no published ports. The Docker API is reached over the local socket or SSH, never over an open TCP port. |
+| `ModalSandbox` (S.2) | Modal Sandboxes | `block_network=True`; CPU, memory, and timeout set per sandbox. Credentials come from Modal's own token environment variables. |
+| `FargateSandbox` (S.3) | AWS ECS Fargate, one task per session | Fargate starts a fresh microVM for every task. Lambda was ruled out because it reuses execution environments between invocations. The subnet has no route out, the task has no IAM role, and how jobs are delivered and collected is decided in S.3. |
+| `RunPodSandbox` (S.4) | RunPod | Ships only if the egress probe passes. Otherwise RunPod serves models as a deploy target, and `DockerSandbox` over SSH covers a self-managed GPU host. |
+
+`DockerSandbox` drives the `docker` CLI:
+
+- **Host.** `docker_host` defaults to `$DOCKER_HOST`, then to
+  `unix:///var/run/docker.sock`. A value that is not a `unix://` socket or an
+  `ssh://` host raises `ValueError` at construction. Every call passes `--host`,
+  so a Docker context can't send a run somewhere else. Over SSH, the CLI opens
+  a connection per call. Add `ControlMaster auto` and `ControlPersist 10m` to
+  the host's entry in your SSH config to reuse one.
+- **Users.** The job runs as user `65534:65534`. The process that keeps the
+  container alive runs as `65533:65533`, so a job can't signal it to stop its own
+  container.
+- **Lost sessions.** The CLI's own errors also exit non-zero, and the job
+  controls what its stderr says. So a non-zero exit is the job's result, unless
+  `docker inspect` shows that the container stopped. Then `_exec` raises
+  `TransientSandboxError`.
+- **What an image needs.** `sleep` keeps the container alive, and `tar` receives
+  the job's files. A job without files needs no `tar`.
+- **Leftovers.** Every container starts with `--label swiftannotate.sandbox`. If
+  `_destroy` fails, `docker ps --filter label=swiftannotate.sandbox` lists the
+  container it left.
+- **Spec.** `docker_host`, `max_sessions`, and `retry` are runtime settings. The
+  image belongs to each job, so it is in the spec of the judge that builds the
+  job.
 
 ## Backends (`swiftannotate.backends`)
 
@@ -411,7 +484,7 @@ SwiftAnnotateError
 │   ├── BackendError             retryable = False (auth, bad request)
 │   │   ├── TransientBackendError    retryable = True (408, 409, 429, 5xx, timeout, connection)
 │   │   └── OutputParseError         retryable = True (output failed schema validation)
-│   └── SandboxError             retryable = False (Phase 1; bad image, rejected limits)
+│   └── SandboxError             retryable = False (bad or unpinned image, rejected job, a failed teardown)
 │       └── TransientSandboxError    retryable = True (provider capacity, lost session)
 └── ResumeConflictError          the record store belongs to a different labeler config
 ```
@@ -502,8 +575,8 @@ longer_than.with_options(words=200)    # options reach the function as keyword a
 - `with_options(**options)` returns a configured copy. Options are JSON values,
   are checked against the function's signature when set, and go into `spec()`.
 - Untrusted code, such as a patch the agent wrote, never runs in-process. Judges
-  that execute it run it through a `Sandbox` (Phase 1), described in
-  [Sandboxes](#sandboxes-swiftannotatesandboxes-phase-1).
+  that execute it run it through a `Sandbox`, described in
+  [Sandboxes](#sandboxes-swiftannotatesandboxes).
 - `@code_validator` (Phase 1) is the code form of `Validator`. It wraps
   `def f(item, label) -> Score` with the same machinery as `@code_judge`:
   `version`, options, thread or process execution, and spec round-trip.
@@ -574,8 +647,10 @@ LeanValidator(project)                           # validator whose critique is t
 - **Sandbox.** Lean elaboration can run arbitrary code (`#eval`, `run_cmd`,
   macros), so the REPL runs only inside a `Sandbox` session: no network, a
   read-only root, and memory limits. The pool talks to REPL processes over stdin
-  and stdout through `Session`. It opens no network listener, and runs on any
-  sandbox implementation.
+  and stdout. A `Session` runs one command per `exec` with its stdin given up
+  front, so L.1 adds a hook for a long-lived process that answers request after
+  request. The pool opens no network listener, and runs on any sandbox
+  implementation.
 - **Throughput.** Importing Mathlib is the expensive step. Pool workers import
   once, reuse the environment for many checks, and are recycled after N checks
   or at a memory limit.
@@ -897,14 +972,14 @@ swiftannotate/
   backends/        base.py (Backend), providers.py (Provider, PROVIDERS), openai.py; anthropic.py, bedrock.py (N.1, N.2)
   sources/         base.py (ItemSource, Row), jsonl.py
   stores/          base.py (RecordStore, StoreHeader), run_directory.py
-  sandboxes/       base.py (Sandbox, Job, Limits, JobResult, Session), docker.py, modal.py, fargate.py, runpod.py (Phase 1, S-track)
+  sandboxes/       base.py (Sandbox, Session, Job, Limits, JobResult, OutputCapture), docker.py; modal.py, fargate.py, runpod.py (S.2 to S.4)
   serving/         base.py (DeployTarget, ModelEntry), compose.py, aws.py, modal.py, bench.py (I-track)
   annotators.py    Annotator, Validator, Feedback, LLMAnnotator, LLMValidator
   judges.py        Judge, CodeJudge, code_judge; code_validator, Gate, Weighted, Vote, Fallback (Phase 1)
   lean/            LeanProject, LeanProblem, LeanAttempt, REPL pool, comparator, Lean judges
   labeler.py       Labeler, LabelRecord and its variants, Attempt
   runner.py        label_dataset, label_dataset_sync, RunSummary
-  testing/         ScriptedBackend, MemoryStore, assert_deterministic; contracts/ with one suite per family (SourceContract, StoreContract)
+  testing/         ScriptedBackend, MemoryStore, ScriptedSandbox, ScriptedResult, assert_deterministic; contracts/ with one suite per family (SourceContract, StoreContract, SandboxContract)
   tasks/text.py    text classifier, response rubric judge, text code judges
   tasks/image.py   (M.1) ImageItem, captioning and classification
 ```
@@ -959,8 +1034,10 @@ the checks above fail it otherwise.
 | hatchling and pip/uv instead of Poetry | Standard PEP 621 metadata. |
 | Async core with a sync wrapper | Labeling is I/O-bound, so concurrency is the main throughput lever. |
 | Connector families as abstract bases with fixed templates | A new provider, sandbox, store, or deploy target writes only its hooks and passes its family's contract suite. Retries, error mapping, the fingerprint check, and security gates live once, in the base, so an integration can't skip them. |
-| Each base ships with two implementations | A base with one implementation is shaped by that one. Stores have `RunDirectory` and `MemoryStore`; sources have `JsonlSource` and plain iterables. |
+| Each base ships with two implementations | A base with one implementation is shaped by that one. Stores have `RunDirectory` and `MemoryStore`; sources have `JsonlSource` and plain iterables; sandboxes have `DockerSandbox` and `ScriptedSandbox`. |
 | Sandboxes on Docker, Modal, AWS, and RunPod | Self-hosters run code where their compute is. No-network isolation is proved by the contract suite, not by configuration. |
+| `DockerSandbox` drives the `docker` CLI, not an SDK | It adds no dependency. The CLI already reaches `ssh://` hosts, and asyncio subprocesses stream stdin and output without threads. docker-py is synchronous, needs a hijacked raw socket to send stdin to an exec, and needs paramiko for SSH. aiodocker has no SSH transport. The cost is one process per call, and an exit code that the CLI's own errors share with the job. `DockerSandbox` tells them apart from the container's state. |
+| Sandbox images pinned by digest, enforced by the base | A tag can move between two runs of one fingerprint, so a resumed run could mix verdicts from two environments, and a re-pushed tag runs new code. A digest can't move. A local build is pinned by its image id, `sha256:<id>`. |
 | AWS sandbox on ECS Fargate, not Lambda | Fargate gives each task a fresh microVM. Lambda reuses execution environments between invocations, so one job's code could persist into the next. |
 | Cloud serving on AWS and Modal | AWS for teams that already run there, with no public endpoint. Modal for GPUs without managing infrastructure. |
 | Run context and journal in Phase 0 | They change the annotator signature, so adding them later would break every annotator. In memory they cost nothing. |

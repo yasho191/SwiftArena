@@ -351,25 +351,293 @@ class TestSqliteStore(StoreContract):
         return lambda: SqliteStore(tmp_path / "records.db")
 ```
 
-## Sandbox (S.1, not built yet)
+## Sandbox
 
-S.1 builds the `Sandbox` base. Until then, this sketch shows the hooks from the
-design, and the docs tests don't run it. The base owns the no-network check,
-limits, the client-side timeout, output truncation, teardown on every path, and
-the session cap. S.1 fixes the exact hook signatures.
+A sandbox runs untrusted commands with no network. Write `_create`, `_write`,
+`_exec`, `_destroy`, and `spec()`:
 
-```pyi
-class MySandbox(Sandbox):
-    async def _create(self, image: str, limits: Limits) -> str: ...      # start an isolated session, return its id
-    async def _write(self, session: str, files: Mapping[str, bytes]) -> None: ...
-    async def _exec(self, session: str, command: Sequence[str], stdin: bytes) -> JobResult: ...
-    async def _destroy(self, session: str) -> None: ...
-    def spec(self) -> ComponentSpec: ...
+- `_create` starts an isolated session with networking off, under the `Limits`
+  it gets, and returns the session's id. If the provider can create a session
+  without answering, name the session yourself, as `DockerSandbox` does, and
+  remove it when the call fails.
+- `_write` writes each file at its path under `/workspace`. The base has already
+  checked that every path is relative and stays inside `/workspace`.
+- `_exec` runs the command in `/workspace`, writes its output into the two
+  `OutputCapture` objects, and returns the exit code that the provider reports.
+  The base enforces the timeout, keeps at most `output_bytes` per stream, and
+  measures the time.
+- `_destroy` removes the session. A session that is already gone is not an
+  error.
+- Raise `TransientSandboxError` when a repeat can succeed, such as a 429, a 5xx,
+  a dropped connection, or a lost session. Raise `SandboxError` otherwise. The
+  base reruns a whole job after a transient error, and never reruns a failed
+  `_destroy`.
+- Never decide from the job's output that the infrastructure failed. The job
+  controls what it prints.
+- Put where jobs run, such as a URL or a host, in the spec's runtime. A pinned
+  image gives the same result anywhere.
+
+This skeleton reaches a made-up service that runs containers with no network
+behind a small REST API. The service answers when the command ends, so `_exec`
+writes the output once. A provider that streams output writes each chunk as it
+arrives, and then a job that times out keeps what it printed.
+
+```python
+import base64
+import os
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+import httpx2
+
+from swiftannotate import (
+    ComponentSpec,
+    Limits,
+    OutputCapture,
+    PerLoop,
+    RetryPolicy,
+    Sandbox,
+    SandboxError,
+    TransientSandboxError,
+)
+from swiftannotate.components import spec_of
+
+
+class JobsApiSandbox(Sandbox):
+    """Sandbox on a service that runs containers with no network behind a REST API."""
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        api_key_env: str = "JOBS_API_KEY",
+        http_client: httpx2.AsyncClient | None = None,
+        max_sessions: int = 4,
+        retry: RetryPolicy = RetryPolicy(),
+    ) -> None:
+        super().__init__(max_sessions=max_sessions, retry=retry)
+        if not os.environ.get(api_key_env):
+            raise ValueError(f"set {api_key_env}")
+        self.base_url = base_url
+        self.api_key_env = api_key_env
+        self._client = PerLoop(
+            lambda: http_client or httpx2.AsyncClient(),
+            close=None if http_client else httpx2.AsyncClient.aclose,
+        )
+
+    async def _create(self, image: str, limits: Limits) -> str:
+        body = {
+            "image": image,
+            "network": "none",
+            "cpus": limits.cpus,
+            "memory_mb": limits.memory_mb,
+        }
+        response = await self._call("POST", "/sessions", json=body)
+        return str(response.json()["id"])
+
+    async def _write(self, session: str, files: Mapping[str, bytes]) -> None:
+        for path, data in files.items():
+            await self._call("PUT", f"/sessions/{session}/files/{path}", content=data)
+
+    async def _exec(
+        self,
+        session: str,
+        command: Sequence[str],
+        stdin: bytes,
+        stdout: OutputCapture,
+        stderr: OutputCapture,
+    ) -> int:
+        body = {"command": list(command), "stdin": base64.b64encode(stdin).decode()}
+        reply = (await self._call("POST", f"/sessions/{session}/exec", json=body)).json()
+        stdout.write(base64.b64decode(reply["stdout"]))
+        stderr.write(base64.b64decode(reply["stderr"]))
+        return int(reply["exit_code"])
+
+    async def _destroy(self, session: str) -> None:
+        await self._call("DELETE", f"/sessions/{session}", gone_ok=True)
+
+    async def _call(
+        self, method: str, path: str, *, gone_ok: bool = False, **request: Any
+    ) -> httpx2.Response:
+        headers = {"Authorization": f"Bearer {os.environ[self.api_key_env]}"}
+        try:
+            client = await self._client.get()
+            response = await client.request(
+                method, f"{self.base_url}{path}", headers=headers, **request
+            )
+            if not (gone_ok and response.status_code == 404):
+                response.raise_for_status()
+        except httpx2.HTTPStatusError as error:
+            status = error.response.status_code
+            transient = status in {408, 429} or status >= 500
+            raise (TransientSandboxError if transient else SandboxError)(str(error)) from error
+        except httpx2.TransportError as error:
+            raise TransientSandboxError(str(error)) from error
+        return response
+
+    def spec(self) -> ComponentSpec:
+        return spec_of(
+            self,
+            api_key_env=self.api_key_env,
+            runtime={
+                "base_url": self.base_url,
+                "max_sessions": self.max_sessions,
+                "retry": self.retry,
+            },
+        )
 ```
 
-Its test module will subclass the sandbox contract, which runs an egress probe
-that must fail to connect. See
-[Sandboxes](design.md#sandboxes-swiftannotatesandboxes-phase-1) in the design.
+Test the hooks offline against a mock transport. This fake service keeps its
+sessions in memory and echoes each command's files and stdin. Check that a job
+reaches the service and its output comes back, that the session is gone after
+the job, that retryable errors are retried and the rest are not, and that the
+spec rebuilds the sandbox without the key:
+
+```python
+import json
+from collections.abc import AsyncIterator, Callable
+
+import httpx2
+import pytest
+
+from swiftannotate import Job, RetryPolicy, SandboxError, build
+
+IMAGE = "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"
+MakeJobsSandbox = Callable[[], JobsApiSandbox]
+
+
+class FakeJobsApi:
+    """The made-up service in memory; each command prints its session's files and stdin."""
+
+    def __init__(self) -> None:
+        self.sessions: dict[str, dict[str, bytes]] = {}
+        self.created: list[dict[str, object]] = []
+        self.refusals: list[int] = []
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        parts = request.url.path.strip("/").split("/", 3)
+        if request.method == "POST" and parts == ["sessions"]:
+            if self.refusals:
+                return httpx2.Response(self.refusals.pop(0))
+            self.created.append(json.loads(request.content))
+            session = str(len(self.created))
+            self.sessions[session] = {}
+            return httpx2.Response(201, json={"id": session})
+        files = self.sessions.get(parts[1])
+        if files is None:
+            return httpx2.Response(404)
+        if request.method == "PUT":
+            files[parts[3]] = request.content
+            return httpx2.Response(204)
+        if request.method == "POST":
+            body = json.loads(request.content)
+            printed = b"".join(files.values()) + base64.b64decode(body["stdin"])
+            command = " ".join(body["command"]).encode()
+            return httpx2.Response(
+                200,
+                json={
+                    "exit_code": 0,
+                    "stdout": base64.b64encode(printed).decode(),
+                    "stderr": base64.b64encode(command).decode(),
+                },
+            )
+        del self.sessions[parts[1]]
+        return httpx2.Response(204)
+
+
+class TestJobsApiSandbox:
+    @pytest.fixture
+    def service(self) -> FakeJobsApi:
+        return FakeJobsApi()
+
+    @pytest.fixture
+    async def connector(
+        self, service: FakeJobsApi, monkeypatch: pytest.MonkeyPatch
+    ) -> AsyncIterator[MakeJobsSandbox]:
+        monkeypatch.setenv("JOBS_API_KEY", "secret-key")
+        client = httpx2.AsyncClient(transport=httpx2.MockTransport(service))
+
+        def make() -> JobsApiSandbox:
+            return JobsApiSandbox(
+                base_url="https://jobs.test",
+                http_client=client,
+                retry=RetryPolicy(max_attempts=3, base_delay=0.0),
+            )
+
+        yield make
+        await client.aclose()
+
+    async def test_a_job_runs_in_a_session_with_no_network_that_is_deleted_after(
+        self, connector: MakeJobsSandbox, service: FakeJobsApi
+    ) -> None:
+        job = Job(IMAGE, ["cat", "main.py"], files={"main.py": b"print(1)\n"}, stdin=b"input")
+
+        result = await connector().run(job)
+
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            0,
+            b"print(1)\ninput",
+            b"cat main.py",
+        )
+        assert service.created[0]["network"] == "none"
+        assert service.sessions == {}
+
+    async def test_an_overloaded_service_is_retried(
+        self, connector: MakeJobsSandbox, service: FakeJobsApi
+    ) -> None:
+        service.refusals = [503, 429]
+
+        result = await connector().run(Job(IMAGE, ["true"]))
+
+        assert result.exit_code == 0
+
+    async def test_a_rejected_job_is_not_retried(
+        self, connector: MakeJobsSandbox, service: FakeJobsApi
+    ) -> None:
+        service.refusals = [400]
+
+        with pytest.raises(SandboxError) as raised:
+            await connector().run(Job(IMAGE, ["true"]))
+
+        assert not raised.value.retryable
+        assert service.created == []
+
+    def test_spec_rebuilds_the_sandbox_and_holds_no_key(self, connector: MakeJobsSandbox) -> None:
+        sandbox = connector()
+
+        assert build(sandbox.spec()).spec() == sandbox.spec()
+        assert "secret-key" not in sandbox.spec().model_dump_json()
+```
+
+The sandbox contract runs real jobs on the service, so its test class carries
+the `live` marker, which the default `pytest` run deselects. Its
+`open_sessions` fixture lists the sessions that the service still holds, so the
+contract can check that no job leaves one behind. Run the contract with
+`pytest -m live`:
+
+```python
+from swiftannotate.testing.contracts import SandboxContract
+from swiftannotate.testing.contracts.sandbox import MakeSandbox, OpenSessions
+
+
+@pytest.mark.live
+class TestJobsApiSandboxContract(SandboxContract):
+    @pytest.fixture
+    def connector(self) -> MakeSandbox:
+        return lambda: JobsApiSandbox(base_url=os.environ["JOBS_API_URL"])
+
+    @pytest.fixture
+    def open_sessions(self) -> OpenSessions:
+        async def listed() -> set[str]:
+            headers = {"Authorization": f"Bearer {os.environ['JOBS_API_KEY']}"}
+            async with httpx2.AsyncClient() as client:
+                response = await client.get(f"{os.environ['JOBS_API_URL']}/sessions", headers=headers)
+            return {session["id"] for session in response.json()}
+
+        return listed
+```
+
+See [Sandboxes](design.md#sandboxes-swiftannotatesandboxes) in the design.
 
 ## Deploy target (I.1, not built yet)
 
