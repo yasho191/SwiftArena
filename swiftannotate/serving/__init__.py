@@ -1,5 +1,6 @@
 from swiftannotate.serving.base import (
     BENCH_FLOOR,
+    Bench,
     DeployError,
     DeployTarget,
     Engine,
@@ -8,11 +9,13 @@ from swiftannotate.serving.base import (
     ModelEntry,
     load_models,
 )
-from swiftannotate.serving.bench import BenchResult, bench, key_headers
+from swiftannotate.serving.bench import BenchError, BenchResult, bench, key_headers
 from swiftannotate.serving.compose import ComposeTarget
 
 __all__ = [
     "BENCH_FLOOR",
+    "Bench",
+    "BenchError",
     "BenchResult",
     "ComposeTarget",
     "DeployError",

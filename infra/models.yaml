@@ -2,15 +2,19 @@
 # and swiftannotate.serving.ModelEntry is the schema. Keys are lowercase letters, digits, and
 # dashes, because a key names the target's resources, such as the compose project.
 #
-# baseline_tokens_per_s is the output tokens per second that swiftannotate.serving.bench
-# measured on the entry's GPU, or on the GitHub ubuntu-latest runner for a CPU entry. A deploy
-# fails below 80% of it. A new entry has none: its first deploy logs the measured number, and
-# you record it here.
+# baseline_tokens_per_s is the output tokens per second that swiftannotate.serving.bench, a
+# fixed GuideLLM workload, measured on the entry's GPU, or on the GitHub ubuntu-latest runner
+# for a CPU entry. A deploy fails below 80% of it. A new entry has none: its first deploy logs
+# the measured number, and you record it here.
+#
+# tokenizer is the Hugging Face repo whose tokenizer GuideLLM sizes the bench prompts with. It
+# defaults to model, so only an Ollama entry, whose model is a tag, sets it.
 
 qwen-05b:
   model: qwen2.5:0.5b
   engine: ollama
   context: 4096
+  tokenizer: Qwen/Qwen2.5-0.5B-Instruct
 
 qwen-7b:
   model: Qwen/Qwen2.5-7B-Instruct

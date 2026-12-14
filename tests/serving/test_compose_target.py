@@ -18,7 +18,7 @@ from swiftannotate.serving import DeployError, Engine, GateError, ModelEntry, lo
 from swiftannotate.serving.compose import ENGINES, ComposeTarget
 from swiftannotate.testing.contracts import DeployTargetContract
 from swiftannotate.testing.contracts.target import MakeTarget
-from swiftannotate.testing.serving import ScriptedEngine
+from swiftannotate.testing.serving import ScriptedBench, ScriptedEngine
 
 INFRA = Path(__file__).parents[2] / "infra"
 GOLDEN = Path(__file__).parent / "golden" / "compose"
@@ -129,10 +129,11 @@ def docker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DockerCalls:
 
 
 def serving(model: ModelEntry, engine: ScriptedEngine) -> ComposeTarget:
-    """A target whose endpoint answers from `engine`, as if compose had started it."""
+    """A target whose endpoint answers from `engine` as if compose had started it."""
     engine.served.add(model.model)
     return ComposeTarget(
-        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(engine.answer))
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(engine.answer)),
+        bench=ScriptedBench(),
     )
 
 

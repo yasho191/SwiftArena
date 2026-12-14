@@ -121,8 +121,8 @@ so the second to merge resolves those small unions.
 - [x] Change: `DeployTarget` with the render, apply, and gate template; `ModelEntry` read from `models.yaml`; `ComposeTarget` for vLLM (GPU) and Ollama (CPU/Mac); `ScriptedTarget` and the deploy target contract.
 - [x] Result: `ComposeTarget().deploy(model)` serves a registered model on `127.0.0.1`, with engine API keys from the environment or `.env`, and returns a `Provider`.
 - [x] Unit: rendered compose files match the golden files; a target whose endpoint answers an anonymous request fails the gate and is torn down; each other gate failure, a failed apply, and a cancelled deploy are torn down too.
-- [ ] Live: deploy, then the gates pass: anonymous refused (keyed) or loopback (Ollama), a keyed structured call through `OpenAIBackend`, bench. `ss` shows only `127.0.0.1` listeners, and teardown leaves nothing behind. The `serving-compose` job runs it with Ollama; vLLM needs a GPU and is golden-tested only.
-- [ ] Perf: `bench` baseline tokens/s per model recorded in `models.yaml`. Entries start without one: the first deploy logs the rate, and the entry records it.
+- [ ] Live: deploy, then the gates pass: anonymous refused (keyed) or loopback (Ollama), a keyed structured call through `OpenAIBackend`, the GuideLLM bench. `ss` shows only `127.0.0.1` listeners, and teardown leaves nothing behind. The `serving-compose` job runs it with Ollama; vLLM needs a GPU and is golden-tested only. The same job runs the keyed bench against GuideLLM's mock server behind key auth, so the key path runs even though Ollama is keyless.
+- [ ] Perf: GuideLLM's output tokens/s for the fixed `bench` workload, per model, recorded in `models.yaml`. Entries start without one: the first deploy logs the rate with its time to first token and inter-token latency, and the entry records the rate.
 
 ### I.2 Provider contract suite
 - [ ] Files: `tests/contract/`, `.github/workflows/contract.yml`, `swiftannotate/backends/providers.py`.

@@ -10,7 +10,8 @@ import httpx2
 
 from swiftannotate.backends.providers import Provider
 from swiftannotate.components import ComponentSpec, spec_of
-from swiftannotate.serving.base import DeployError, DeployTarget, Engine, ModelEntry
+from swiftannotate.serving.base import Bench, DeployError, DeployTarget, Engine, ModelEntry
+from swiftannotate.serving.bench import bench
 
 VLLM_IMAGE = (
     "vllm/vllm-openai:v0.35.0"
@@ -87,8 +88,9 @@ class ComposeTarget(DeployTarget):
         port: int | None = None,
         ready_timeout: float = 1800.0,
         http_client: httpx2.AsyncClient | None = None,
+        bench: Bench = bench,
     ) -> None:
-        super().__init__(ready_timeout=ready_timeout, http_client=http_client)
+        super().__init__(ready_timeout=ready_timeout, http_client=http_client, bench=bench)
         self.port = port
 
     def spec(self) -> ComponentSpec:

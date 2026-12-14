@@ -38,9 +38,11 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+      - name: Install the CPU build of torch, which GuideLLM needs, instead of the CUDA one
+        run: pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: pip install -e ".[dev,serving]"
       - run: docker version && docker compose version
-      - name: Deploy qwen-05b on Ollama, pass the three gates, tear down
+      - name: Deploy qwen-05b on Ollama, pass the three gates, tear down; bench a keyed mock server
         run: pytest -m live tests/serving -o log_cli=true --log-cli-level=INFO
       - name: Teardown left nothing behind
         if: always()

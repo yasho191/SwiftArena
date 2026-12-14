@@ -8,6 +8,7 @@ import httpx2
 from swiftannotate.backends.providers import Provider
 from swiftannotate.components import ComponentSpec, spec_of
 from swiftannotate.serving.base import DeployTarget, ModelEntry
+from swiftannotate.serving.bench import REQUESTS, BenchResult
 
 PROBE_REPLY = '{"answer": 4}'
 
@@ -69,8 +70,22 @@ class ScriptedEngine:
         }
 
 
+class ScriptedBench:
+    """A bench that reports `tokens_per_s` for every endpoint, and records each one it measured."""
+
+    def __init__(self, tokens_per_s: float = 100.0) -> None:
+        self.tokens_per_s = float(tokens_per_s)
+        self.measured: list[tuple[Provider, ModelEntry]] = []
+
+    async def __call__(self, provider: Provider, model: ModelEntry) -> BenchResult:
+        self.measured.append((provider, model))
+        return BenchResult(
+            requests=REQUESTS, output_tokens_per_s=self.tokens_per_s, ttft_ms=0.0, itl_ms=0.0
+        )
+
+
 class ScriptedTarget(DeployTarget):
-    """A deploy target that serves on an in-memory `ScriptedEngine`, reached by `http_client`."""
+    """Serves on an in-memory `ScriptedEngine`, reached by `http_client` and measured by `bench`."""
 
     def __init__(
         self,
@@ -81,6 +96,7 @@ class ScriptedTarget(DeployTarget):
         reply: str = PROBE_REPLY,
         output_tokens: int = 16,
         latency: float = 0.0,
+        tokens_per_s: float = 100.0,
         ready_timeout: float = 0.0,
     ) -> None:
         self.base_url = base_url
@@ -94,7 +110,9 @@ class ScriptedTarget(DeployTarget):
         super().__init__(
             ready_timeout=ready_timeout,
             http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(self.engine.answer)),
+            bench=ScriptedBench(tokens_per_s),
         )
+        self.tokens_per_s = float(tokens_per_s)
 
     def spec(self) -> ComponentSpec:
         return spec_of(
@@ -104,6 +122,7 @@ class ScriptedTarget(DeployTarget):
             checks_key=self.engine.checks_key,
             reply=self.engine.reply,
             output_tokens=self.engine.output_tokens,
+            tokens_per_s=self.tokens_per_s,
             runtime={"latency": self.engine.latency, "ready_timeout": self.ready_timeout},
         )
 

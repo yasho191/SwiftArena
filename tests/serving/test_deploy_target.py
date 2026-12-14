@@ -6,12 +6,12 @@ import httpx2
 import pytest
 
 from swiftannotate.backends import Provider
-from swiftannotate.serving import DeployError, GateError, ModelEntry
+from swiftannotate.serving import BenchError, BenchResult, DeployError, GateError, ModelEntry
 from swiftannotate.testing.contracts import DeployTargetContract
 from swiftannotate.testing.contracts.target import MakeTarget
-from swiftannotate.testing.serving import ScriptedEngine, ScriptedTarget
+from swiftannotate.testing.serving import ScriptedBench, ScriptedEngine, ScriptedTarget
 
-TINY = ModelEntry(name="tiny", model="tiny:1b", engine="ollama", context=2048)
+TINY = ModelEntry(name="tiny", model="tiny:1b", engine="ollama", context=2048, tokenizer="org/tiny")
 
 
 @pytest.fixture(autouse=True)
@@ -118,35 +118,57 @@ async def test_an_endpoint_that_breaks_structured_output_fails_the_contract_gate
     assert target.engine.served == set()
 
 
-async def test_throughput_below_the_baseline_floor_fails_the_bench_gate() -> None:
-    target = ScriptedTarget(output_tokens=10, latency=0.01)
-    fast = TINY.model_copy(update={"baseline_tokens_per_s": 1e9})
+@pytest.mark.parametrize(("baseline", "passes"), [(100.0, True), (125.0, True), (126.0, False)])
+async def test_the_bench_gate_fails_below_80_percent_of_the_baseline(
+    baseline: float, passes: bool
+) -> None:
+    target = ScriptedTarget(tokens_per_s=100.0)
+    model = TINY.model_copy(update={"baseline_tokens_per_s": baseline})
+
+    if passes:
+        await target.deploy(model)
+    else:
+        with pytest.raises(GateError) as raised:
+            await target.deploy(model)
+        assert raised.value.gate == "bench"
+
+    assert target.engine.served == ({"tiny:1b"} if passes else set())
+
+
+async def test_the_bench_gate_measures_the_endpoint_the_deploy_returns() -> None:
+    target = ScriptedTarget()
+
+    provider = await target.deploy(TINY)
+
+    assert isinstance(target.bench, ScriptedBench)
+    assert target.bench.measured == [(provider, TINY)]
+
+
+async def test_a_failed_bench_fails_the_bench_gate_and_is_torn_down() -> None:
+    target = ScriptedTarget()
+
+    async def fails(provider: Provider, model: ModelEntry) -> BenchResult:
+        raise BenchError("guidellm exited 1")
+
+    target.bench = fails
 
     with pytest.raises(GateError) as raised:
-        await target.deploy(fast)
+        await target.deploy(TINY)
 
     assert raised.value.gate == "bench"
     assert target.engine.served == set()
 
 
-async def test_throughput_above_the_floor_passes_the_bench_gate() -> None:
-    target = ScriptedTarget(output_tokens=10, latency=0.01)
-
-    await target.deploy(TINY.model_copy(update={"baseline_tokens_per_s": 1.0}))
-
-    assert target.engine.served == {"tiny:1b"}
-
-
 async def test_a_model_without_a_baseline_passes_and_logs_the_rate_to_record(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    target = ScriptedTarget()
+    target = ScriptedTarget(tokens_per_s=42.5)
 
     with caplog.at_level(logging.WARNING, logger="swiftannotate"):
         await target.deploy(TINY)
 
     assert target.engine.served == {"tiny:1b"}
-    assert "record baseline_tokens_per_s" in caplog.text
+    assert "record baseline_tokens_per_s: 42.5" in caplog.text
 
 
 class ServesNothing(ScriptedTarget):

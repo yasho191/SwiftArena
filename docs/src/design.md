@@ -427,7 +427,7 @@ set of gates.
 
 ```pyi
 class DeployTarget(ABC):
-    def __init__(self, *, ready_timeout: float = 1800.0, http_client: httpx2.AsyncClient | None = None): ...
+    def __init__(self, *, ready_timeout: float = 1800.0, http_client: httpx2.AsyncClient | None = None, bench: Bench = bench): ...
     async def deploy(self, model: ModelEntry) -> Provider: ...         # template: apply, wait, gates; the endpoint for OpenAIBackend
     def render(self, model: ModelEntry) -> Mapping[str, str]: ...      # template: files by path, golden-tested offline
     async def teardown(self, model: ModelEntry) -> None: ...
@@ -445,14 +445,27 @@ class ModelEntry(BaseModel):          # frozen; one entry of infra/models.yaml, 
     tensor_parallel: int = 1          # GPUs the engine shards the model across
     context: int                      # longest context, in tokens
     quantization: str | None = None
+    tokenizer: str | None = None      # Hugging Face repo whose tokenizer sizes the bench prompts; None uses model
     baseline_tokens_per_s: float | None = None
 
 def load_models(path) -> Mapping[str, ModelEntry]   # needs the `serving` extra, for PyYAML
+
+Bench = Callable[[Provider, ModelEntry], Awaitable[BenchResult]]
+async def bench(provider: Provider, model: ModelEntry) -> BenchResult   # GuideLLM; needs the `serving` extra
+
+@dataclass(frozen=True)
+class BenchResult:
+    requests: int                     # requests served, all of them, or bench raises BenchError
+    output_tokens_per_s: float        # mean output tokens per second over the run, all streams together
+    ttft_ms: float                    # median time to first token, recorded and not gated
+    itl_ms: float                     # median inter-token latency, recorded and not gated
 ```
 
 `ModelEntry` refuses an entry its engine can't serve: vLLM without a GPU, and an
-Ollama model without a tag, with a quantization, or with tensor parallelism.
-The Ollama tag picks the quantization and is the id the server lists.
+Ollama model without a tag, with a quantization, with tensor parallelism, or
+without a tokenizer. The Ollama tag picks the quantization and is the id the
+server lists. It is not a Hugging Face repo, so the entry names the repo whose
+tokenizer the bench uses, such as `Qwen/Qwen2.5-0.5B-Instruct`.
 
 `_apply` takes the entry as well as the files, because the name that a target
 creates resources under comes from the entry. `_destroy` gets only the entry,
@@ -475,10 +488,32 @@ lists the model. Then it runs three gates in order:
    An earlier probe asked for a `Score`, and `qwen2.5:0.5b` answered 4, outside
    the 0 to 1 range. The provider contract suite takes this
    gate's place in I.2.
-3. **`bench` meets the baseline.** `bench` sends 8 completions of a fixed
-   prompt, 4 at a time, each capped at 128 output tokens, and reports output
-   tokens per second. The gate fails below `BENCH_FLOOR`, 80%, of the entry's
-   `baseline_tokens_per_s`.
+3. **`bench` meets the baseline.** `bench` runs GuideLLM against the endpoint
+   with a fixed workload: 8 chat completions of 64-token synthetic prompts, 4
+   at a time, each capped at 128 output tokens, at temperature 0, within 600
+   seconds. It reads GuideLLM's JSON report into a `BenchResult`. The gate
+   fails below `BENCH_FLOOR`, 80%, of the entry's `baseline_tokens_per_s`, and
+   when any request fails, which raises `BenchError`. Time to first token and
+   inter-token latency go in the log line and gate nothing.
+
+`bench` runs GuideLLM's CLI in a child process, with `python -m guidellm run
+--scenario` and a scenario file it writes to a temporary directory. GuideLLM
+sets uvloop as the event loop policy when it is imported, and it schedules
+requests from worker processes, so its Python API would change the caller's
+event loop and couldn't share the caller's `http_client`. The key never goes on
+the command line or in the scenario file, where a process listing or another
+user could read it. It goes in the child's environment as GuideLLM's backend
+`api_key` setting, and GuideLLM masks it in the report. The scenario verifies
+TLS, which GuideLLM doesn't by default, and points GuideLLM's health check at
+`/v1/models`, because Ollama serves no `/health`. GuideLLM runs in its own
+process group, and `bench` stops the whole group when it returns or is
+cancelled: stopping GuideLLM alone leaves its workers sending requests.
+
+GuideLLM reaches only a real endpoint, so a target takes the bench as its
+`bench` argument, next to `http_client`. Tests pass a `ScriptedBench`, which
+reports a fixed rate, and `ScriptedTarget` uses one. The adapter's own tests
+run `bench` against a fake `guidellm` module that records its environment and
+scenario and writes a report recorded from a real run.
 
 A new entry has no baseline yet: record, then enforce. Its deploy passes the
 bench gate and logs the measured rate as a warning on the `swiftannotate`
@@ -497,12 +532,12 @@ resources the target created, such as the compose project.
 ```
 swiftannotate/serving/
   base.py              DeployTarget, ModelEntry, load_models, DeployError, GateError, the gates
-  bench.py             bench and BenchResult: the throughput probe
+  bench.py             bench, BenchResult, BenchError: the GuideLLM adapter for the throughput gate
   compose.py           ComposeTarget and ENGINES (I.1): vLLM on GPU, Ollama on CPU or Mac
   aws.py               AwsTarget (I.3)
   modal.py             ModalTarget (I.4)
 infra/
-  models.yaml          the one source of truth: model id, engine, GPU, tensor parallel, context, quantization, bench baseline
+  models.yaml          the one source of truth: model id, engine, GPU, tensor parallel, context, quantization, tokenizer, bench baseline
   .env.example         the names of the engine keys, with no values
   lean/                projects.yaml → pinned images (toolchain, Mathlib cache, REPL, comparator deps)
 ```
@@ -586,6 +621,7 @@ SwiftAnnotateError
 │       └── TransientSandboxError    retryable = True (provider capacity, lost session)
 ├── DeployError                  a deploy or teardown step failed; a failed deploy is torn down
 │   └── GateError                a deployed endpoint failed a gate; `gate` names which one
+├── BenchError                   GuideLLM could not serve the bench workload; the bench gate raises it as a GateError
 └── ResumeConflictError          the record store belongs to a different labeler config
 ```
 
@@ -1073,13 +1109,13 @@ swiftannotate/
   sources/         base.py (ItemSource, Row), jsonl.py
   stores/          base.py (RecordStore, StoreHeader), run_directory.py
   sandboxes/       base.py (Sandbox, Session, Job, Limits, JobResult, OutputCapture), docker.py; modal.py, fargate.py, runpod.py (S.2 to S.4)
-  serving/         base.py (DeployTarget, ModelEntry, DeployError, GateError), bench.py, compose.py (ComposeTarget); aws.py, modal.py (I.3, I.4)
+  serving/         base.py (DeployTarget, ModelEntry, DeployError, GateError), bench.py (the GuideLLM adapter), compose.py (ComposeTarget); aws.py, modal.py (I.3, I.4)
   annotators.py    Annotator, Validator, Feedback, LLMAnnotator, LLMValidator
   judges.py        Judge, CodeJudge, code_judge; code_validator, Gate, Weighted, Vote, Fallback (Phase 1)
   lean/            LeanProject, LeanProblem, LeanAttempt, REPL pool, comparator, Lean judges
   labeler.py       Labeler, LabelRecord and its variants, Attempt
   runner.py        label_dataset, label_dataset_sync, RunSummary
-  testing/         ScriptedBackend, MemoryStore, ScriptedSandbox, ScriptedResult, assert_deterministic; serving.py (ScriptedTarget, ScriptedEngine); contracts/ with one suite per family (SourceContract, StoreContract, SandboxContract, DeployTargetContract)
+  testing/         ScriptedBackend, MemoryStore, ScriptedSandbox, ScriptedResult, assert_deterministic; serving.py (ScriptedTarget, ScriptedEngine, ScriptedBench); contracts/ with one suite per family (SourceContract, StoreContract, SandboxContract, DeployTargetContract)
   tasks/text.py    text classifier, response rubric judge, text code judges
   tasks/image.py   (M.1) ImageItem, captioning and classification
 ```
@@ -1142,4 +1178,5 @@ the checks above fail it otherwise.
 | Cloud serving on AWS and Modal | AWS for teams that already run there, with no public endpoint. Modal for GPUs without managing infrastructure. |
 | Keyless Ollama only on loopback | Ollama has no key auth. A proxy we wrote in front of it would be authentication we invented and would have to maintain, so the anonymous gate requires a loopback address for a keyless engine instead. |
 | Bench baselines are recorded, then enforced | A baseline is a measurement on named hardware. A new entry's first deploy measures it, and the PR that adds the entry records it. |
+| GuideLLM for serving benchmarks | It is the vLLM project's benchmark tool, Apache-2.0 and maintained. It sizes prompts and outputs in the model's tokens, streams, and reports time to first token and inter-token latency as well as throughput, so we don't maintain a benchmark of our own. It runs as a CLI child process, because importing it sets the event loop policy, and it brings torch and transformers into the `serving` extra. |
 | Run context and journal in Phase 0 | They change the annotator signature, so adding them later would break every annotator. In memory they cost nothing. |

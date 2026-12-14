@@ -607,12 +607,12 @@ See [Inference infra](design.md#inference-infra-swiftannotateserving-infra) in t
 
 ```mermaid
 flowchart TB
-  yaml[("infra/models.yaml<br/>model · engine · GPU · context · bench baseline")] --> dt["DeployTarget.deploy(model)<br/>render → apply → gates"]
+  yaml[("infra/models.yaml<br/>model · engine · GPU · context · tokenizer · bench baseline")] --> dt["DeployTarget.deploy(model)<br/>render → apply → gates"]
   dt --> compose["ComposeTarget<br/>vLLM on GPU · Ollama on CPU/Mac<br/>127.0.0.1 only"]
   dt --> aws["AwsTarget<br/>EC2 GPU · private subnet · no public IP<br/>reached by SSM port forward"]
   dt --> modal["ModalTarget<br/>vLLM on Modal GPUs<br/>proxy auth required"]
   compose & aws & modal --> gates{"three gates"}
-  gates --> c1["anonymous request refused<br/>or keyless on loopback"] & c2["keyed structured call<br/>contract suite from I.2"] & c3["bench meets baseline"]
+  gates --> c1["anonymous request refused<br/>or keyless on loopback"] & c2["keyed structured call<br/>contract suite from I.2"] & c3["GuideLLM bench<br/>meets baseline"]
   gates -- "any gate fails" --> down["teardown"]:::bad
   c1 & c2 & c3 --> prov(["Provider → OpenAIBackend"]):::good
   classDef good fill:#e6f4ea,stroke:#2e7d32,color:#1f2328

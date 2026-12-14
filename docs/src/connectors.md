@@ -657,8 +657,10 @@ creates. Write `_render`, `_apply`, `_endpoint`, `_destroy`, and `spec()`:
 - Raise `DeployError` when the infrastructure refuses a step.
 
 The base runs the gates: the anonymous request is refused, a keyed structured
-call works, and the bench meets the entry's baseline. It tears the deploy down
-after any failure, so a hook never cleans up after itself.
+call works, and GuideLLM's bench meets the entry's baseline. It tears the
+deploy down after any failure, so a hook never cleans up after itself. Pass
+`http_client` and `bench` through to the base: tests replace them, because
+GuideLLM runs in its own process and reaches only a real endpoint.
 
 This skeleton deploys to a made-up hosting API. `PUT /apps/{name}` runs an app
 from a JSON spec, `DELETE /apps/{name}` removes it, and each app serves its
@@ -674,6 +676,7 @@ import httpx2
 
 from swiftannotate import ComponentSpec, DeployError, DeployTarget, ModelEntry, Provider
 from swiftannotate.components import spec_of
+from swiftannotate.serving import Bench, bench
 
 
 class HostedTarget(DeployTarget):
@@ -686,8 +689,9 @@ class HostedTarget(DeployTarget):
         token_env: str = "HOSTING_TOKEN",
         ready_timeout: float = 1800.0,
         http_client: httpx2.AsyncClient | None = None,
+        bench: Bench = bench,
     ) -> None:
-        super().__init__(ready_timeout=ready_timeout, http_client=http_client)
+        super().__init__(ready_timeout=ready_timeout, http_client=http_client, bench=bench)
         self.api_url = api_url
         self.token_env = token_env
 
@@ -739,7 +743,8 @@ returns a function that opens a new handle onto one hosting account. The
 suite reaches each endpoint through the `http_client` fixture, which here wraps
 a mock transport. Behind it, a `ScriptedEngine` from
 `swiftannotate.testing.serving` answers for each app the way an
-OpenAI-compatible engine does, and it refuses a request without the key:
+OpenAI-compatible engine does, and it refuses a request without the key. A
+`ScriptedBench` stands in for GuideLLM and reports a fixed rate:
 
 ```python
 import json
@@ -751,7 +756,7 @@ import pytest
 from swiftannotate import ModelEntry
 from swiftannotate.testing.contracts import DeployTargetContract
 from swiftannotate.testing.contracts.target import MakeTarget
-from swiftannotate.testing.serving import ScriptedEngine
+from swiftannotate.testing.serving import ScriptedBench, ScriptedEngine
 
 
 class Hosting:
@@ -785,7 +790,9 @@ class TestHostedTarget(DeployTargetContract):
 
     @pytest.fixture
     def connector(self, http_client: httpx2.AsyncClient) -> MakeTarget:
-        return lambda: HostedTarget("https://hosting.test", http_client=http_client)
+        return lambda: HostedTarget(
+            "https://hosting.test", http_client=http_client, bench=ScriptedBench()
+        )
 
     @pytest.fixture
     def model(self) -> ModelEntry:

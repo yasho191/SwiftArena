@@ -2,7 +2,7 @@ import asyncio
 import ipaddress
 import logging
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AsyncExitStack
 from pathlib import Path
 from types import MappingProxyType
@@ -25,7 +25,7 @@ from swiftannotate.backends.providers import Provider
 from swiftannotate.components import ComponentSpec
 from swiftannotate.connectors import RetryPolicy
 from swiftannotate.errors import BackendError, SwiftAnnotateError
-from swiftannotate.serving.bench import bench, key_headers
+from swiftannotate.serving.bench import BenchError, BenchResult, bench, key_headers
 from swiftannotate.types import Message
 
 logger = logging.getLogger("swiftannotate")
@@ -57,6 +57,7 @@ class ModelEntry(BaseModel):
     tensor_parallel: PositiveInt = 1
     context: PositiveInt
     quantization: str | None = None
+    tokenizer: str | None = None
     baseline_tokens_per_s: PositiveFloat | None = None
 
     @model_validator(mode="after")
@@ -70,6 +71,8 @@ class ModelEntry(BaseModel):
                 raise ValueError("the Ollama tag picks the quantization; leave quantization unset")
             if self.tensor_parallel > 1:
                 raise ValueError("Ollama has no tensor parallelism; leave tensor_parallel at 1")
+            if self.tokenizer is None:
+                raise ValueError("an Ollama tag is no Hugging Face repo; set tokenizer to one")
         return self
 
 
@@ -92,6 +95,9 @@ def load_models(path: str | Path) -> Mapping[str, ModelEntry]:
     return MappingProxyType(entries)
 
 
+Bench = Callable[[Provider, ModelEntry], Awaitable[BenchResult]]
+
+
 class DeployError(SwiftAnnotateError):
     """A deploy or teardown step failed."""
 
@@ -108,10 +114,15 @@ class DeployTarget(ABC):
     """Serves models on infrastructure it creates and names; a subclass writes the hooks."""
 
     def __init__(
-        self, *, ready_timeout: float = 1800.0, http_client: httpx2.AsyncClient | None = None
+        self,
+        *,
+        ready_timeout: float = 1800.0,
+        http_client: httpx2.AsyncClient | None = None,
+        bench: Bench = bench,
     ) -> None:
         self.ready_timeout = float(ready_timeout)
         self.http_client = http_client
+        self.bench = bench
 
     def render(self, model: ModelEntry) -> Mapping[str, str]:
         """The files that serve `model`, by path; they name credentials and never hold one."""
@@ -130,7 +141,7 @@ class DeployTarget(ABC):
                 await _wait_until_listed(http, provider, model, self.ready_timeout)
                 await _refuses_anonymous(http, provider)
                 await _passes_contract(http, provider, model)
-                await _meets_baseline(http, provider, model)
+                await _meets_baseline(self.bench, provider, model)
         except BaseException:
             await self._destroy(model)
             raise
@@ -239,18 +250,20 @@ async def _passes_contract(http: httpx2.AsyncClient, provider: Provider, model: 
         raise GateError("contract", "a structured call reported no output tokens")
 
 
-async def _meets_baseline(http: httpx2.AsyncClient, provider: Provider, model: ModelEntry) -> None:
+async def _meets_baseline(bench: Bench, provider: Provider, model: ModelEntry) -> None:
     try:
-        result = await bench(provider, model.model, http_client=http)
-    except httpx2.HTTPError as error:
-        raise GateError("bench", repr(error)) from error
+        result = await bench(provider, model)
+    except BenchError as error:
+        raise GateError("bench", str(error)) from error
     measured = result.output_tokens_per_s
     if model.baseline_tokens_per_s is None:
         logger.warning(
-            "%s has no baseline: it served %.1f output tokens/s; record "
-            "baseline_tokens_per_s: %.1f in its models.yaml entry",
+            "%s has no baseline: it served %.1f output tokens/s (TTFT %.0f ms, ITL %.1f ms); "
+            "record baseline_tokens_per_s: %.1f in its models.yaml entry",
             model.name,
             measured,
+            result.ttft_ms,
+            result.itl_ms,
             measured,
         )
         return
@@ -262,5 +275,10 @@ async def _meets_baseline(http: httpx2.AsyncClient, provider: Provider, model: M
             f"{BENCH_FLOOR:.0%} of the {model.baseline_tokens_per_s:g} baseline",
         )
     logger.info(
-        "%s served %.1f output tokens/s against a floor of %.1f", model.name, measured, floor
+        "%s served %.1f output tokens/s against a floor of %.1f (TTFT %.0f ms, ITL %.1f ms)",
+        model.name,
+        measured,
+        floor,
+        result.ttft_ms,
+        result.itl_ms,
     )
