@@ -9,20 +9,19 @@ from swiftannotate.backends.providers import Provider
 from swiftannotate.components import build
 from swiftannotate.connectors import RetryPolicy
 from swiftannotate.errors import BackendError
-from swiftannotate.serving.base import DeployTarget, ModelEntry
-from swiftannotate.types import Message, Score
+from swiftannotate.serving.base import PROBE, DeployTarget, ModelEntry, ProbeReply
 
 MakeTarget = Callable[[], DeployTarget]
 
-QUESTION = [Message.user("From 0 to 1, how well does 'Paris' answer 'Capital of France?'")]
 
-
-async def score(provider: Provider, model: ModelEntry, http_client: httpx2.AsyncClient) -> Score:
+async def probe(
+    provider: Provider, model: ModelEntry, http_client: httpx2.AsyncClient
+) -> ProbeReply:
     """One keyed structured call to `provider`, the way a labeler makes it."""
     backend = OpenAIBackend(
         model.model, provider=provider, http_client=http_client, retry=RetryPolicy(max_attempts=1)
     )
-    return (await backend.complete(QUESTION, Score)).value
+    return (await backend.complete(PROBE, ProbeReply)).value
 
 
 class DeployTargetContract:
@@ -49,16 +48,16 @@ class DeployTargetContract:
     ) -> None:
         provider = await connector().deploy(model)
         try:
-            served = await score(provider, model, http_client)
+            served = await probe(provider, model, http_client)
             rendered = "".join(connector().render(model).values())
         finally:
             await connector().teardown(model)
 
-        assert isinstance(served, Score)
+        assert isinstance(served, ProbeReply)
         if provider.api_key_env is not None:
             assert os.environ[provider.api_key_env] not in rendered
         with pytest.raises(BackendError):
-            await score(provider, model, http_client)
+            await probe(provider, model, http_client)
 
     async def test_deploying_twice_converges_on_one_endpoint(
         self, connector: MakeTarget, model: ModelEntry, http_client: httpx2.AsyncClient
@@ -72,7 +71,7 @@ class DeployTargetContract:
 
         assert second == first
         with pytest.raises(BackendError):
-            await score(first, model, http_client)
+            await probe(first, model, http_client)
 
     async def test_tearing_down_what_was_never_deployed_does_nothing(
         self, connector: MakeTarget, model: ModelEntry

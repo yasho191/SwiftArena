@@ -469,8 +469,11 @@ lists the model. Then it runs three gates in order:
    loopback IP address. A hosts file can point `localhost` anywhere, so
    `localhost` fails. We don't put a proxy we wrote in front of Ollama, because
    that would be authentication we invented and would have to maintain.
-2. **A keyed structured call works.** One `Score` call through `OpenAIBackend`
-   must parse and report output tokens. The provider contract suite takes this
+2. **A keyed structured call works.** One call through `OpenAIBackend` must
+   return a `ProbeReply` and report output tokens. Any reply that fits the
+   schema passes, because the gate tests the deploy, not the model's judgment.
+   An earlier probe asked for a `Score`, and `qwen2.5:0.5b` answered 4, outside
+   the 0 to 1 range. The provider contract suite takes this
    gate's place in I.2.
 3. **`bench` meets the baseline.** `bench` sends 8 completions of a fixed
    prompt, 4 at a time, each capped at 128 output tokens, and reports output

@@ -9,7 +9,7 @@ from swiftannotate.backends.providers import Provider
 from swiftannotate.components import ComponentSpec, spec_of
 from swiftannotate.serving.base import DeployTarget, ModelEntry
 
-SCORE_REPLY = '{"value": 1.0, "reason": "scripted"}'
+PROBE_REPLY = '{"answer": 4}'
 
 
 class ScriptedEngine:
@@ -20,7 +20,7 @@ class ScriptedEngine:
         *,
         api_key_env: str | None = "SCRIPTED_API_KEY",
         checks_key: bool = True,
-        reply: str = SCORE_REPLY,
+        reply: str = PROBE_REPLY,
         output_tokens: int = 16,
         latency: float = 0.0,
     ) -> None:
@@ -78,7 +78,7 @@ class ScriptedTarget(DeployTarget):
         base_url: str = "http://127.0.0.1:8000/v1",
         api_key_env: str | None = "SCRIPTED_API_KEY",
         checks_key: bool = True,
-        reply: str = SCORE_REPLY,
+        reply: str = PROBE_REPLY,
         output_tokens: int = 16,
         latency: float = 0.0,
         ready_timeout: float = 0.0,

@@ -26,7 +26,7 @@ from swiftannotate.components import ComponentSpec
 from swiftannotate.connectors import RetryPolicy
 from swiftannotate.errors import BackendError, SwiftAnnotateError
 from swiftannotate.serving.bench import bench, key_headers
-from swiftannotate.types import Message, Score
+from swiftannotate.types import Message
 
 logger = logging.getLogger("swiftannotate")
 
@@ -36,10 +36,13 @@ Gate = Literal["anonymous", "contract", "bench"]
 BENCH_FLOOR = 0.8
 _POLL_S = 2.0
 _CONTRACT_RETRY = RetryPolicy(max_attempts=3, base_delay=0.5)
-_CONTRACT_PROMPT = [
-    Message.system("Score how well the reply answers the question, from 0 to 1."),
-    Message.user("Question: What is 2 + 2?\nReply: 4"),
-]
+PROBE = [Message.user("What is 2 + 2? Reply in JSON with the field `answer`.")]
+
+
+class ProbeReply(BaseModel):
+    """The probe's output type: any reply that fits it shows structured output works."""
+
+    answer: int
 
 
 class ModelEntry(BaseModel):
@@ -229,7 +232,7 @@ def _is_loopback(url: str) -> bool:
 async def _passes_contract(http: httpx2.AsyncClient, provider: Provider, model: ModelEntry) -> None:
     backend = OpenAIBackend(model.model, provider=provider, http_client=http, retry=_CONTRACT_RETRY)
     try:
-        output = await backend.complete(_CONTRACT_PROMPT, Score)
+        output = await backend.complete(PROBE, ProbeReply)
     except BackendError as error:
         raise GateError("contract", f"a structured call failed: {error}") from error
     if output.usage.output_tokens == 0:
