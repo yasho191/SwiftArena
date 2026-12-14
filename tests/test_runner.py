@@ -13,6 +13,7 @@ from swiftannotate.errors import ResumeConflictError, Undecidable
 from swiftannotate.labeler import Labeler
 from swiftannotate.runner import RunSummary, label_dataset, label_dataset_sync
 from swiftannotate.stores import RunDirectory
+from swiftannotate.testing import MemoryStore
 from swiftannotate.types import Item, Output, Score
 
 ITEMS = [Item(id=f"item-{n}") for n in range(10)]
@@ -83,6 +84,20 @@ async def test_resume_skips_done_items_and_retries_failed_ones(tmp_path: Path) -
     assert second == RunSummary(counts=Counter(unvalidated=2), skipped=8)
     latest = {record["item_id"]: record["status"] for record in records(tmp_path)}
     assert latest == {item.id: "unvalidated" for item in ITEMS}
+
+
+async def test_a_memory_store_resumes_like_a_run_directory() -> None:
+    store = MemoryStore()
+    await label_dataset(
+        Labeler(Recorder(failing=frozenset({"item-3"}))), ITEMS, store, progress=False
+    )
+    healed = Recorder()
+
+    second = await label_dataset(Labeler(healed), ITEMS, store, progress=False)
+
+    assert healed.labeled == ["item-3"]
+    assert second == RunSummary(counts=Counter(unvalidated=1), skipped=9)
+    assert [record.item_id for record in store.records] == [*(item.id for item in ITEMS), "item-3"]
 
 
 async def test_a_finished_run_converges(tmp_path: Path) -> None:

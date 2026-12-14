@@ -9,7 +9,7 @@ from tqdm import tqdm
 
 from swiftannotate.labeler import Labeler
 from swiftannotate.sources.base import ItemSource
-from swiftannotate.stores import RecordStore
+from swiftannotate.stores.base import RecordStore
 from swiftannotate.types import Item, Usage
 
 ItemT = TypeVar("ItemT", bound=Item)
@@ -37,11 +37,11 @@ async def label_dataset(
     """Label every item that has no record yet, or whose latest record failed."""
     if concurrency < 1:
         raise ValueError("concurrency must be at least 1")
-    store.open(labeler.fingerprint, labeler.spec())
+    await store.open(labeler.fingerprint, labeler.spec())
     try:
         return await _label_new_items(labeler, items, store, concurrency, progress)
     finally:
-        store.close()
+        await store.close()
 
 
 async def _label_new_items(
@@ -51,7 +51,7 @@ async def _label_new_items(
     concurrency: int,
     progress: bool,
 ) -> RunSummary:
-    done = _done_ids(store)
+    done = await _done_ids(store)
     seen: set[str] = set()
     summary = RunSummary()
     slots = asyncio.Semaphore(concurrency)
@@ -61,7 +61,7 @@ async def _label_new_items(
         async def label(item: ItemT) -> None:
             try:
                 record = await labeler.label(item)
-                store.append(record)
+                await store.append(record)
                 summary.counts[record.status] += 1
                 summary.usage += record.usage
                 bar.update()
@@ -103,6 +103,6 @@ async def _each(items: Iterable[ItemT]) -> AsyncIterator[ItemT]:
         yield item
 
 
-def _done_ids(store: RecordStore) -> set[str]:
-    latest_ok = {record.item_id: record.status != "failed" for record in store.existing()}
+async def _done_ids(store: RecordStore) -> set[str]:
+    latest_ok = {record.item_id: record.status != "failed" async for record in store.existing()}
     return {item_id for item_id, ok in latest_ok.items() if ok}

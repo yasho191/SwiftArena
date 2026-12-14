@@ -1,6 +1,6 @@
 import asyncio
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import AsyncIterator, Iterable, Sequence
 from typing import TypeVar
 
 from pydantic import BaseModel, JsonValue
@@ -9,6 +9,8 @@ from swiftannotate.annotators import Annotator
 from swiftannotate.backends.base import Backend
 from swiftannotate.components import ComponentSpec, RunContext, spec_of
 from swiftannotate.connectors import RetryPolicy
+from swiftannotate.labeler import LabelRecord
+from swiftannotate.stores.base import RecordStore, StoreHeader
 from swiftannotate.types import Item, Message, Output, Usage
 
 ItemT = TypeVar("ItemT", bound=Item)
@@ -54,6 +56,29 @@ class ScriptedBackend(Backend):
             output_tokens=self.usage_per_call.output_tokens,
             runtime={"latency": self.latency, "retry": self.retry},
         )
+
+
+class MemoryStore(RecordStore):
+    """A record store in memory; reopen it by opening the same object again."""
+
+    def __init__(self) -> None:
+        self.header: StoreHeader | None = None
+        self.records: list[LabelRecord] = []
+
+    def spec(self) -> ComponentSpec:
+        return spec_of(self)
+
+    async def _claim(self, header: StoreHeader) -> StoreHeader:
+        if self.header is None:
+            self.header = header
+        return self.header
+
+    async def _records(self) -> AsyncIterator[LabelRecord]:
+        for record in list(self.records):
+            yield record
+
+    async def _append(self, record: LabelRecord) -> None:
+        self.records.append(record)
 
 
 async def assert_deterministic(judge: Annotator[ItemT, LabelT], items: Iterable[ItemT]) -> None:

@@ -23,10 +23,12 @@ BUILTINS: Mapping[str, str] = MappingProxyType(
         "import": "swiftannotate.components:resolve",
         "jsonl": "swiftannotate.sources.jsonl:JsonlSource",
         "labeler": "swiftannotate.labeler:Labeler",
+        "memory_store": "swiftannotate.testing:MemoryStore",
         "openai": "swiftannotate.backends.openai:OpenAIBackend",
         "provider": "swiftannotate.backends.providers:Provider",
         "retry_policy": "swiftannotate.connectors:RetryPolicy",
         "rubric_judge": "swiftannotate.tasks.text:RubricJudge",
+        "run_directory": "swiftannotate.stores.run_directory:RunDirectory",
         "scripted": "swiftannotate.testing:ScriptedBackend",
         "text_classifier": "swiftannotate.tasks.text:TextClassifier",
     }

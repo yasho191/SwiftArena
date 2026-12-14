@@ -29,8 +29,8 @@ from swiftannotate.labeler import (
     Unvalidated,
 )
 from swiftannotate.runner import RunSummary, label_dataset, label_dataset_sync
-from swiftannotate.sources import ItemSource, JsonlSource
-from swiftannotate.stores import RecordStore, RunDirectory
+from swiftannotate.sources import ItemSource, JsonlSource, Row
+from swiftannotate.stores import RecordStore, RunDirectory, StoreHeader
 from swiftannotate.tasks import (
     Classification,
     ClassificationValidator,
@@ -89,11 +89,13 @@ __all__ = [
     "Rejected",
     "ResumeConflictError",
     "RetryPolicy",
+    "Row",
     "RubricJudge",
     "RunContext",
     "RunDirectory",
     "RunSummary",
     "Score",
+    "StoreHeader",
     "StructuredOutput",
     "SwiftAnnotateError",
     "TextClassifier",

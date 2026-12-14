@@ -1,7 +1,10 @@
 import pytest
 
-pytest.register_assert_rewrite("swiftannotate.testing.contracts.source")
+pytest.register_assert_rewrite(
+    "swiftannotate.testing.contracts.source", "swiftannotate.testing.contracts.store"
+)
 
 from swiftannotate.testing.contracts.source import SourceContract  # noqa: E402
+from swiftannotate.testing.contracts.store import StoreContract  # noqa: E402
 
-__all__ = ["SourceContract"]
+__all__ = ["SourceContract", "StoreContract"]
