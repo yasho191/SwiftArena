@@ -76,3 +76,4 @@ TestGuideBackend = CONNECTOR_GUIDE.TestGenerateBackend
 TestGuideSource = CONNECTOR_GUIDE.TestJsonDirectorySource
 TestGuideStore = CONNECTOR_GUIDE.TestSqliteStore
 TestGuideSandbox = CONNECTOR_GUIDE.TestJobsApiSandbox
+TestGuideTarget = CONNECTOR_GUIDE.TestHostedTarget

@@ -121,7 +121,7 @@ connector.
 | Item source | `ItemSource` | validation into `item_type`, errors that name the row's location | `_rows` | `JsonlSource` (0.7); object stores and Hugging Face later |
 | Record store | `RecordStore` | the fingerprint check, `ResumeConflictError`, the stored header, open and closed state | `_claim`, `_records`, `_append`; optional `_open`, `_close` | `RunDirectory`, `MemoryStore` (0.7); Postgres (P.2) |
 | Sandbox | `Sandbox` | the pinned-image check, file paths kept in `/workspace`, the client-side timeout, output truncation, teardown on every path, a session cap, retries of whole one-shot jobs | `_create`, `_write`, `_exec`, `_destroy` | `DockerSandbox`, `ScriptedSandbox` (S.1); Modal (S.2), AWS (S.3), RunPod (S.4) |
-| Deploy target | `DeployTarget` | render, apply, readiness, the anonymous-refusal check, contract and bench gates, teardown when a gate fails | `_render`, `_apply`, `_endpoint`, `_destroy` | Compose (I.1), AWS (I.3), Modal (I.4) |
+| Deploy target | `DeployTarget` | render, apply, readiness, the anonymous-refusal check, contract and bench gates, teardown when any step fails | `_render`, `_apply`, `_endpoint`, `_destroy` | `ComposeTarget` (I.1); AWS (I.3), Modal (I.4) |
 
 `swiftannotate.connectors` holds what the families share:
 
@@ -172,9 +172,10 @@ Every family base follows the same rules:
   a contract needs more than one connector per test: `SourceContract` calls it
   with rows to get a source over them, and `StoreContract` calls it for each new
   handle onto one store. Source and store contracts run offline.
-  Backend and deploy-target contracts (I.2, I.1) run against real services in
-  the contract workflow. `SandboxContract` runs real jobs, so its subclasses
-  carry the `live` marker, which the default `pytest` run deselects.
+  `SandboxContract` and `DeployTargetContract` run against real services, so
+  their live subclasses carry the `live` marker, which the default `pytest` run
+  deselects. `DeployTargetContract` also runs offline against `ScriptedTarget`.
+  The backend contract (I.2) runs in the contract workflow.
 
 ### Adding an integration
 
@@ -187,7 +188,7 @@ Every family base follows the same rules:
 
 `docs/src/connectors.md` holds a runnable skeleton and its test module for each
 built family. The docs tests run them, so the skeletons can't drift from the
-bases. Deploy targets show their hook shapes until I.1.
+bases.
 
 ### Sandboxes (`swiftannotate.sandboxes`)
 
@@ -418,7 +419,7 @@ mapping for a bad key, and usage reporting. It runs against real endpoints.
 - The default test run (`pytest`) excludes contract tests, so local and PR runs
   stay offline.
 
-## Inference infra (`swiftannotate.serving`, `infra/`, I-track)
+## Inference infra (`swiftannotate.serving`, `infra/`)
 
 Open-source models are served by infra we maintain. Deploy targets are a
 connector family, so local, AWS, and Modal serving share one template and one
@@ -426,43 +427,88 @@ set of gates.
 
 ```pyi
 class DeployTarget(ABC):
-    async def deploy(self, model: ModelEntry) -> Provider: ...   # template: render, apply, gates; returns the endpoint as a Provider
-    def render(self, model: ModelEntry) -> Mapping[str, str]: ...   # template: files by path, golden-tested offline
+    def __init__(self, *, ready_timeout: float = 1800.0, http_client: httpx2.AsyncClient | None = None): ...
+    async def deploy(self, model: ModelEntry) -> Provider: ...         # template: apply, wait, gates; the endpoint for OpenAIBackend
+    def render(self, model: ModelEntry) -> Mapping[str, str]: ...      # template: files by path, golden-tested offline
     async def teardown(self, model: ModelEntry) -> None: ...
-    def spec(self) -> ComponentSpec: ...                            # abstract
-    def _render(self, model) -> Mapping[str, str]: ...             # hook
-    async def _apply(self, files: Mapping[str, str]) -> None: ...  # hook
-    async def _endpoint(self, model) -> Provider: ...              # hook: base_url and api_key_env, ready to pass to OpenAIBackend
-    async def _destroy(self, model) -> None: ...                   # hook
+    def spec(self) -> ComponentSpec: ...                                  # abstract
+    def _render(self, model) -> Mapping[str, str]: ...                   # hook: files from the entry alone
+    async def _apply(self, model, files: Mapping[str, str]) -> None: ... # hook: create or update, under a name derived from the entry
+    async def _endpoint(self, model) -> Provider: ...                    # hook: base_url and api_key_env, read from what is running
+    async def _destroy(self, model) -> None: ...                         # hook: remove what _apply created, found by that name
+
+class ModelEntry(BaseModel):          # frozen; one entry of infra/models.yaml, whose key is the name
+    name: str                         # lowercase letters, digits, and dashes; names the target's resources
+    model: str                        # the id the engine serves: a Hugging Face repo for vLLM, a tag for Ollama
+    engine: Literal["vllm", "ollama"]
+    gpu: str | None = None            # GPU type, such as "L4"; None serves on CPU
+    tensor_parallel: int = 1          # GPUs the engine shards the model across
+    context: int                      # longest context, in tokens
+    quantization: str | None = None
+    baseline_tokens_per_s: float | None = None
+
+def load_models(path) -> Mapping[str, ModelEntry]   # needs the `serving` extra, for PyYAML
 ```
 
-`deploy` renders, applies, waits for readiness, then runs three gates in order:
+`ModelEntry` refuses an entry its engine can't serve: vLLM without a GPU, and an
+Ollama model without a tag, with a quantization, or with tensor parallelism.
+The Ollama tag picks the quantization and is the id the server lists.
 
-1. An anonymous request is refused.
-2. The provider contract suite passes against the endpoint.
-3. `bench` meets the throughput baseline in `models.yaml`.
+`_apply` takes the entry as well as the files, because the name that a target
+creates resources under comes from the entry. `_destroy` gets only the entry,
+and it finds what to remove by that name, so a new handle in a new process can
+tear down a deploy.
 
-A failed gate tears the deploy down, so a deploy is never left half verified.
-`teardown` and `_destroy` remove only resources the target created, found by
-its own tags or stack name.
+`deploy` renders, applies, reads the endpoint, and waits until the endpoint
+lists the model. Then it runs three gates in order:
+
+1. **An anonymous request is refused.** The check follows the engine's own
+   auth. When the provider names a key variable, an unkeyed `GET /models` and an
+   unkeyed `POST /chat/completions` must both get a 401 or a 403. An engine
+   without key auth, such as Ollama, passes only when the endpoint's host is a
+   loopback IP address. A hosts file can point `localhost` anywhere, so
+   `localhost` fails. We don't put a proxy we wrote in front of Ollama, because
+   that would be authentication we invented and would have to maintain.
+2. **A keyed structured call works.** One `Score` call through `OpenAIBackend`
+   must parse and report output tokens. The provider contract suite takes this
+   gate's place in I.2.
+3. **`bench` meets the baseline.** `bench` sends 8 completions of a fixed
+   prompt, 4 at a time, each capped at 128 output tokens, and reports output
+   tokens per second. The gate fails below `BENCH_FLOOR`, 80%, of the entry's
+   `baseline_tokens_per_s`.
+
+A new entry has no baseline yet: record, then enforce. Its deploy passes the
+bench gate and logs the measured rate as a warning on the `swiftannotate`
+logger. Record that rate in `infra/models.yaml` in the PR that adds the entry,
+and every later deploy enforces it. A GPU entry's baseline is measured on its
+`gpu`. A CPU entry's baseline is measured on the `ubuntu-latest` runner of the
+live workflow, so a slower CPU can fail the gate.
+
+Any failure tears the deploy down before it propagates: an error in a hook, a
+readiness timeout, a failed gate, or a cancelled task. A failed gate raises
+`GateError`, whose `gate` attribute names the gate. Other failures raise
+`DeployError`. Readiness fails at once when the endpoint refuses the key,
+instead of polling until `ready_timeout`. `teardown` and `_destroy` remove only
+resources the target created, such as the compose project.
 
 ```
 swiftannotate/serving/
-  base.py              DeployTarget, ModelEntry, gates
-  compose.py           ComposeTarget (I.1): vLLM on GPU, Ollama on CPU or Mac
+  base.py              DeployTarget, ModelEntry, load_models, DeployError, GateError, the gates
+  bench.py             bench and BenchResult: the throughput probe
+  compose.py           ComposeTarget and ENGINES (I.1): vLLM on GPU, Ollama on CPU or Mac
   aws.py               AwsTarget (I.3)
   modal.py             ModalTarget (I.4)
-  bench.py             throughput and latency probe
 infra/
   models.yaml          the one source of truth: model id, engine, GPU, tensor parallel, context, quantization, bench baseline
+  .env.example         the names of the engine keys, with no values
   lean/                projects.yaml → pinned images (toolchain, Mathlib cache, REPL, comparator deps)
 ```
 
 | Target | Serves on | Reached through | Engine auth |
 |---|---|---|---|
-| `ComposeTarget` | the local Docker host | ports published on `127.0.0.1` only. From another machine, use an SSH local port forward. | vLLM and SGLang `--api-key` from `${VLLM_API_KEY:?set in .env}` |
-| `AwsTarget` | an EC2 GPU instance in a private subnet with no public IP, defined as one CloudFormation stack | an SSM Session Manager port forward. No inbound security-group rules. | `--api-key` from Secrets Manager. The instance role can read only that secret. |
-| `ModalTarget` | a Modal app running vLLM | Modal's HTTPS endpoint with proxy auth required | Modal proxy-auth token plus vLLM `--api-key` |
+| `ComposeTarget` | the local Docker host | ports published as `127.0.0.1:host:container` only. From another machine, use an SSH local port forward. | vLLM starts with `--api-key ${VLLM_API_KEY:?set in .env}`. Ollama has no key auth, so its gate is the loopback check. |
+| `AwsTarget` (I.3) | an EC2 GPU instance in a private subnet with no public IP, defined as one CloudFormation stack | an SSM Session Manager port forward. No inbound security-group rules. | `--api-key` from Secrets Manager. The instance role can read only that secret. |
+| `ModalTarget` (I.4) | a Modal app running vLLM | Modal's HTTPS endpoint with proxy auth required | Modal proxy-auth token plus vLLM `--api-key` |
 
 - **One source of truth.** Engine flags come from `models.yaml` through
   `render`, never hand-copied between targets and docs. Rendered files are
@@ -473,7 +519,56 @@ infra/
   environment variable or secret name.
 - **Cloud credentials** come from each provider's standard chain: the AWS
   credential chain, or Modal's token environment variables. The docs list the
-  least-privilege IAM policy `AwsTarget` needs.
+  least-privilege IAM policy that the AWS target needs.
+
+### Compose target
+
+- `render` returns one `compose.yaml` per entry, whose project name is
+  `swiftannotate-` and the entry's name. Every `docker compose` command gets that
+  file on stdin and that `--project-name`, so a command touches only that
+  project.
+- `ENGINES` has one `ComposeEngine` per engine: the image, pinned by tag and
+  digest, the container port, the key variable, the service, and an optional
+  setup command. A new engine is a new row and a new `Engine` value.
+- `_apply` runs `up --detach --wait`, which waits on each engine's healthcheck,
+  so an engine that crashes fails the deploy at once. Then Ollama pulls its tag
+  through `exec`. `_endpoint` reads the published address back with
+  `docker compose port`, so the loopback check sees the real binding.
+- `_destroy` runs `down --volumes --remove-orphans`. It removes the project's
+  containers, its network, and its model cache volume. Pulled images stay,
+  because other projects can use them.
+- Keys come from the environment. Compose reads `VLLM_API_KEY` from the
+  environment, or from `.env` in the working directory. The gates and
+  `OpenAIBackend` read it from the environment only. Copy `infra/.env.example`
+  to `.env`, which git ignores, set the value, and export it with
+  `set -a; . ./.env; set +a`.
+- Ollama has no key auth, so any process on the host can call it on
+  `127.0.0.1`. On a machine that other people log in to, serve a vLLM entry.
+  vLLM's `/health` and `/metrics` routes also answer without the key, on
+  loopback only.
+- On Linux, use Docker Engine 28.0 or later. Earlier versions let another host
+  on the same network reach a port published on `127.0.0.1`.
+- Golden files in `tests/serving/golden/compose/` cover every entry. After you
+  change a target or an entry, run `python scripts/render_golden.py` and review
+  the diff. Tests also check each rendered file for the loopback publish and the
+  key reference, so a regenerated golden file can't drop them unnoticed.
+
+`DeployTargetContract` checks what every target keeps. A deploy serves a keyed
+`Score` call until a new handle tears it down, and the rendered files don't
+contain the key. A second deploy returns the same endpoint. A teardown with
+nothing deployed does nothing. `render` is repeatable, and the spec rebuilds the
+target. `ScriptedTarget` in `swiftannotate.testing.serving` is the second
+implementation. It serves on an in-memory `ScriptedEngine` through a mock
+transport, so it passes the contract offline. Its tests make each gate fail and
+check that the deploy was torn down.
+
+Tests that need real services carry the `live` marker, which the default
+`pytest` run deselects. `ComposeTarget` runs the contract live with the
+`qwen-05b` entry on Ollama. The `serving-compose` job in
+`.github/workflows/live.yml` runs those tests on `ubuntu-latest`. It also
+checks that the published port listens on `127.0.0.1` only, and that teardown
+left no container, volume, or network behind. vLLM needs a GPU, so the golden
+files are its only test.
 
 ### Errors
 
@@ -486,6 +581,8 @@ SwiftAnnotateError
 │   │   └── OutputParseError         retryable = True (output failed schema validation)
 │   └── SandboxError             retryable = False (bad or unpinned image, rejected job, a failed teardown)
 │       └── TransientSandboxError    retryable = True (provider capacity, lost session)
+├── DeployError                  a deploy or teardown step failed; a failed deploy is torn down
+│   └── GateError                a deployed endpoint failed a gate; `gate` names which one
 └── ResumeConflictError          the record store belongs to a different labeler config
 ```
 
@@ -973,13 +1070,13 @@ swiftannotate/
   sources/         base.py (ItemSource, Row), jsonl.py
   stores/          base.py (RecordStore, StoreHeader), run_directory.py
   sandboxes/       base.py (Sandbox, Session, Job, Limits, JobResult, OutputCapture), docker.py; modal.py, fargate.py, runpod.py (S.2 to S.4)
-  serving/         base.py (DeployTarget, ModelEntry), compose.py, aws.py, modal.py, bench.py (I-track)
+  serving/         base.py (DeployTarget, ModelEntry, DeployError, GateError), bench.py, compose.py (ComposeTarget); aws.py, modal.py (I.3, I.4)
   annotators.py    Annotator, Validator, Feedback, LLMAnnotator, LLMValidator
   judges.py        Judge, CodeJudge, code_judge; code_validator, Gate, Weighted, Vote, Fallback (Phase 1)
   lean/            LeanProject, LeanProblem, LeanAttempt, REPL pool, comparator, Lean judges
   labeler.py       Labeler, LabelRecord and its variants, Attempt
   runner.py        label_dataset, label_dataset_sync, RunSummary
-  testing/         ScriptedBackend, MemoryStore, ScriptedSandbox, ScriptedResult, assert_deterministic; contracts/ with one suite per family (SourceContract, StoreContract, SandboxContract)
+  testing/         ScriptedBackend, MemoryStore, ScriptedSandbox, ScriptedResult, assert_deterministic; serving.py (ScriptedTarget, ScriptedEngine); contracts/ with one suite per family (SourceContract, StoreContract, SandboxContract, DeployTargetContract)
   tasks/text.py    text classifier, response rubric judge, text code judges
   tasks/image.py   (M.1) ImageItem, captioning and classification
 ```
@@ -1040,4 +1137,6 @@ the checks above fail it otherwise.
 | Sandbox images pinned by digest, enforced by the base | A tag can move between two runs of one fingerprint, so a resumed run could mix verdicts from two environments, and a re-pushed tag runs new code. A digest can't move. A local build is pinned by its image id, `sha256:<id>`. |
 | AWS sandbox on ECS Fargate, not Lambda | Fargate gives each task a fresh microVM. Lambda reuses execution environments between invocations, so one job's code could persist into the next. |
 | Cloud serving on AWS and Modal | AWS for teams that already run there, with no public endpoint. Modal for GPUs without managing infrastructure. |
+| Keyless Ollama only on loopback | Ollama has no key auth. A proxy we wrote in front of it would be authentication we invented and would have to maintain, so the anonymous gate requires a loopback address for a keyless engine instead. |
+| Bench baselines are recorded, then enforced | A baseline is a measurement on named hardware. A new entry's first deploy measures it, and the PR that adds the entry records it. |
 | Run context and journal in Phase 0 | They change the annotator signature, so adding them later would break every annotator. In memory they cost nothing. |

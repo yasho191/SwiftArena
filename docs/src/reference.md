@@ -8,3 +8,7 @@ the module that defines it. [Design](design.md) explains how the pieces fit.
 ::: swiftannotate.testing
 
 ::: swiftannotate.testing.contracts
+
+::: swiftannotate.serving.bench
+
+::: swiftannotate.testing.serving

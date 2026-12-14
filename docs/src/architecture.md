@@ -603,7 +603,7 @@ flowchart TB
 
 One YAML file describes every model we serve. Each deploy target renders its own
 files from it and passes the same three gates.
-See [Inference infra](design.md#inference-infra-swiftannotateserving-infra-i-track) in the design.
+See [Inference infra](design.md#inference-infra-swiftannotateserving-infra) in the design.
 
 ```mermaid
 flowchart TB
@@ -612,7 +612,7 @@ flowchart TB
   dt --> aws["AwsTarget<br/>EC2 GPU · private subnet · no public IP<br/>reached by SSM port forward"]
   dt --> modal["ModalTarget<br/>vLLM on Modal GPUs<br/>proxy auth required"]
   compose & aws & modal --> gates{"three gates"}
-  gates --> c1["anonymous request refused"] & c2["contract suite passes"] & c3["bench meets baseline"]
+  gates --> c1["anonymous request refused<br/>or keyless on loopback"] & c2["keyed structured call<br/>contract suite from I.2"] & c3["bench meets baseline"]
   gates -- "any gate fails" --> down["teardown"]:::bad
   c1 & c2 & c3 --> prov(["Provider → OpenAIBackend"]):::good
   classDef good fill:#e6f4ea,stroke:#2e7d32,color:#1f2328
@@ -621,9 +621,10 @@ flowchart TB
 
 !!! note "Notice"
 
-    - Private by default. Compose binds `127.0.0.1`. AWS has no public IP and no
-      inbound rules, and is reached through an SSM port forward. Modal requires
-      proxy auth. Every engine requires its API key.
+    - Private by default. Compose publishes ports on `127.0.0.1` only. AWS has no
+      public IP and no inbound rules, and is reached through an SSM port forward.
+      Modal requires proxy auth. vLLM requires its API key. Ollama has no key
+      auth, so its anonymous gate requires a loopback address instead.
     - The gates are part of the `DeployTarget` template. A deploy that fails one
       is torn down, so nothing is left half verified.
 

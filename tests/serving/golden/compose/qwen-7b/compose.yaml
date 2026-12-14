@@ -1,0 +1,42 @@
+# Rendered by ComposeTarget from the qwen-7b entry of infra/models.yaml.
+# Ports publish on 127.0.0.1 only. From another machine, use an SSH local forward.
+name: swiftannotate-qwen-7b
+services:
+  vllm:
+    image: vllm/vllm-openai:v0.35.0@sha256:626d4b152473e627bf5e90e91e4e37a654e9e3701c27926e89acec55a6cc3c56
+    entrypoint:
+    - vllm
+    - serve
+    command:
+    - Qwen/Qwen2.5-7B-Instruct
+    - --tensor-parallel-size
+    - '1'
+    - --max-model-len
+    - '8192'
+    - --api-key
+    - ${VLLM_API_KEY:?set in .env}
+    volumes:
+    - models:/root/.cache/huggingface
+    shm_size: 8gb
+    healthcheck:
+      test:
+      - CMD
+      - python3
+      - -c
+      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30m
+    ports:
+    - 127.0.0.1:8000:8000
+    deploy:
+      resources:
+        reservations:
+          devices:
+          - driver: nvidia
+            count: 1
+            capabilities:
+            - gpu
+volumes:
+  models: {}

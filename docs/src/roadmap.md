@@ -45,9 +45,11 @@ abstractions every PR below builds on.
                                        └→ L.1 → L.2 → L.3
 ```
 
-0.1 to 0.8 and S.1 are built. The serving and sandbox tracks are
+0.1 to 0.8, S.1, and I.1 are built. The serving and sandbox tracks are
 independent. Within a track, PRs on the same line are independent of each
-other. Each PR touches only its own files, so parallel PRs don't conflict.
+other. Parallel PRs still meet in the shared registries (`BUILTINS`,
+`__all__`, `pyproject.toml`, the contracts package, and shared design tables),
+so the second to merge resolves those small unions.
 
 ## Phase 0: Foundation
 
@@ -115,12 +117,12 @@ other. Each PR touches only its own files, so parallel PRs don't conflict.
 ## Infra and provider track
 
 ### I.1 Deploy targets and the local stack
-- [ ] Files: `swiftannotate/serving/{__init__,base,compose,bench}.py`, `infra/models.yaml`, `swiftannotate/testing/contracts/target.py`, tests with golden rendered files.
-- [ ] Change: `DeployTarget` with the render, apply, and gate template; `ModelEntry` read from `models.yaml`; `ComposeTarget` for vLLM (GPU) and Ollama (CPU/Mac).
-- [ ] Result: `ComposeTarget().deploy(model)` serves a registered model on `127.0.0.1`, with engine API keys from `.env`, and returns a `Provider`.
-- [ ] Unit: rendered compose files match the golden files; a target whose endpoint answers an anonymous request fails the gate and is torn down.
-- [ ] Live: deploy, then the gates pass: anonymous refused, a keyed structured call through `OpenAIBackend`, bench. `lsof` shows only `127.0.0.1` listeners.
-- [ ] Perf: `bench` baseline tokens/s per model recorded in `models.yaml`.
+- [x] Files: `swiftannotate/serving/{__init__,base,compose,bench}.py`, `infra/models.yaml`, `infra/.env.example`, `swiftannotate/testing/serving.py`, `swiftannotate/testing/contracts/target.py`, `scripts/render_golden.py`, `.github/workflows/live.yml`, tests with golden rendered files.
+- [x] Change: `DeployTarget` with the render, apply, and gate template; `ModelEntry` read from `models.yaml`; `ComposeTarget` for vLLM (GPU) and Ollama (CPU/Mac); `ScriptedTarget` and the deploy target contract.
+- [x] Result: `ComposeTarget().deploy(model)` serves a registered model on `127.0.0.1`, with engine API keys from the environment or `.env`, and returns a `Provider`.
+- [x] Unit: rendered compose files match the golden files; a target whose endpoint answers an anonymous request fails the gate and is torn down; each other gate failure, a failed apply, and a cancelled deploy are torn down too.
+- [ ] Live: deploy, then the gates pass: anonymous refused (keyed) or loopback (Ollama), a keyed structured call through `OpenAIBackend`, bench. `ss` shows only `127.0.0.1` listeners, and teardown leaves nothing behind. The `serving-compose` job runs it with Ollama; vLLM needs a GPU and is golden-tested only.
+- [ ] Perf: `bench` baseline tokens/s per model recorded in `models.yaml`. Entries start without one: the first deploy logs the rate, and the entry records it.
 
 ### I.2 Provider contract suite
 - [ ] Files: `tests/contract/`, `.github/workflows/contract.yml`, `swiftannotate/backends/providers.py`.
