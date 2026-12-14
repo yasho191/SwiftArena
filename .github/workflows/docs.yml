@@ -26,7 +26,7 @@ jobs:
       - name: Render every Mermaid diagram
         run: |
           echo '{"args": ["--no-sandbox"]}' > "$RUNNER_TEMP/puppeteer.json"
-          { grep -rl --include='*.md' '```mermaid' docs README.md || true; } | while read -r file; do
+          for file in $(grep -l '```mermaid' docs/src/*.md README.md); do
             npx -y @mermaid-js/mermaid-cli@11 -p "$RUNNER_TEMP/puppeteer.json" \
               -i "$file" -o "$RUNNER_TEMP/$(basename "$file")"
           done

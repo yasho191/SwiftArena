@@ -48,6 +48,9 @@ theme:
 extra_css:
   - stylesheets/extra.css
 
+extra_javascript:
+  - javascripts/diagrams.mjs
+
 plugins:
   - search
   - autorefs
@@ -67,7 +70,11 @@ markdown_extensions:
       generic: true
   - footnotes
   - pymdownx.details
-  - pymdownx.superfences
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: diagram
+          format: !!python/name:pymdownx.superfences.fence_div_format
   - pymdownx.mark
   - attr_list
   - pymdownx.emoji:
@@ -80,5 +87,6 @@ copyright: |
 
 nav:
   - Home: index.md
+  - Architecture: architecture.md
   - Design: design.md
   - Roadmap: roadmap.md
