@@ -1,0 +1,27 @@
+# Every model SwiftAnnotate serves. Each deploy target renders its files from these entries,
+# and swiftannotate.serving.ModelEntry is the schema. Keys are lowercase letters, digits, and
+# dashes, because a key names the target's resources, such as the compose project.
+#
+# baseline_tokens_per_s is the output tokens per second that swiftannotate.serving.bench
+# measured on the entry's GPU, or on the GitHub ubuntu-latest runner for a CPU entry. A deploy
+# fails below 80% of it. A new entry has none: its first deploy logs the measured number, and
+# you record it here.
+
+qwen-05b:
+  model: qwen2.5:0.5b
+  engine: ollama
+  context: 4096
+
+qwen-7b:
+  model: Qwen/Qwen2.5-7B-Instruct
+  engine: vllm
+  gpu: L4
+  context: 8192
+
+qwen-72b-awq:
+  model: Qwen/Qwen2.5-72B-Instruct-AWQ
+  engine: vllm
+  gpu: L40S
+  tensor_parallel: 2
+  context: 16384
+  quantization: awq
