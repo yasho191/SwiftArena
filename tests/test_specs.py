@@ -3,7 +3,7 @@ from pydantic import BaseModel
 
 from swiftannotate.annotators import LLMAnnotator, LLMValidator
 from swiftannotate.backends import OpenAIBackend, Provider
-from swiftannotate.components import Component, ComponentSpec, build
+from swiftannotate.components import BUILTINS, Component, ComponentSpec, build, import_path, resolve
 from swiftannotate.connectors import RetryPolicy
 from swiftannotate.judges import code_judge
 from swiftannotate.labeler import Labeler
@@ -89,6 +89,11 @@ def test_build_round_trips_every_built_in_component(component: Component) -> Non
 
     assert type(rebuilt) is type(component)
     assert rebuilt.spec() == component.spec()
+
+
+@pytest.mark.parametrize("name", sorted(BUILTINS))
+def test_every_registry_path_is_where_its_target_is_defined(name: str) -> None:
+    assert import_path(resolve(BUILTINS[name])) == BUILTINS[name]
 
 
 class Thing:

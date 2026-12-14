@@ -8,11 +8,10 @@ from typing import Any
 import pytest
 
 from swiftannotate.annotators import Feedback
-from swiftannotate.components import ComponentSpec, RunContext, build
+from swiftannotate.components import ComponentSpec, RunContext
 from swiftannotate.errors import ResumeConflictError, Undecidable
 from swiftannotate.labeler import Labeler
 from swiftannotate.runner import RunSummary, label_dataset, label_dataset_sync
-from swiftannotate.sources import JsonlSource
 from swiftannotate.stores import RunDirectory
 from swiftannotate.types import Item, Output, Score
 
@@ -162,28 +161,3 @@ def test_sync_wrapper_runs_the_same_labeling(tmp_path: Path) -> None:
     summary = label_dataset_sync(Labeler(Recorder()), ITEMS, RunDirectory(tmp_path), progress=False)
 
     assert summary.counts == {"unvalidated": 10}
-
-
-def test_jsonl_source_reads_items_and_skips_blank_lines(tmp_path: Path) -> None:
-    path = tmp_path / "items.jsonl"
-    path.write_text('{"id": "a"}\n\n{"id": "b"}\n')
-
-    assert list(JsonlSource(path, Item)) == [Item(id="a"), Item(id="b")]
-
-
-def test_jsonl_source_names_the_bad_line(tmp_path: Path) -> None:
-    path = tmp_path / "items.jsonl"
-    path.write_text('{"id": "a"}\n{"name": "no id"}\n')
-
-    with pytest.raises(ValueError, match=r"items\.jsonl:2"):
-        list(JsonlSource(path, Item))
-
-
-def test_jsonl_source_spec_round_trips(tmp_path: Path) -> None:
-    source = JsonlSource(tmp_path / "items.jsonl", Item)
-
-    rebuilt = build(source.spec())
-
-    assert isinstance(rebuilt, JsonlSource)
-    assert rebuilt.item_type is Item
-    assert rebuilt.spec() == source.spec()

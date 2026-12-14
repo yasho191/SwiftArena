@@ -1,13 +1,14 @@
 import asyncio
 import logging
 from collections import Counter
-from collections.abc import Iterable, Sized
+from collections.abc import AsyncIterator, Iterable, Sized
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
 from tqdm import tqdm
 
 from swiftannotate.labeler import Labeler
+from swiftannotate.sources.base import ItemSource
 from swiftannotate.stores import RecordStore
 from swiftannotate.types import Item, Usage
 
@@ -27,7 +28,7 @@ class RunSummary:
 
 async def label_dataset(
     labeler: Labeler[ItemT, Any],
-    items: Iterable[ItemT],
+    items: ItemSource[ItemT] | Iterable[ItemT],
     store: RecordStore,
     *,
     concurrency: int = 8,
@@ -45,7 +46,7 @@ async def label_dataset(
 
 async def _label_new_items(
     labeler: Labeler[ItemT, Any],
-    items: Iterable[ItemT],
+    items: ItemSource[ItemT] | Iterable[ItemT],
     store: RecordStore,
     concurrency: int,
     progress: bool,
@@ -67,8 +68,9 @@ async def _label_new_items(
             finally:
                 slots.release()
 
+        stream = items if isinstance(items, ItemSource) else _each(items)
         async with asyncio.TaskGroup() as group:
-            for item in items:
+            async for item in stream:
                 duplicate = item.id in seen
                 seen.add(item.id)
                 if duplicate:
@@ -84,7 +86,7 @@ async def _label_new_items(
 
 def label_dataset_sync(
     labeler: Labeler[ItemT, Any],
-    items: Iterable[ItemT],
+    items: ItemSource[ItemT] | Iterable[ItemT],
     store: RecordStore,
     *,
     concurrency: int = 8,
@@ -94,6 +96,11 @@ def label_dataset_sync(
     return asyncio.run(
         label_dataset(labeler, items, store, concurrency=concurrency, progress=progress)
     )
+
+
+async def _each(items: Iterable[ItemT]) -> AsyncIterator[ItemT]:
+    for item in items:
+        yield item
 
 
 def _done_ids(store: RecordStore) -> set[str]:

@@ -11,7 +11,7 @@ from swiftannotate.backends.base import Backend
 from swiftannotate.components import ComponentSpec, RunContext, spec_of
 from swiftannotate.errors import Undecidable
 from swiftannotate.judges import code_judge
-from swiftannotate.sources import JsonlSource
+from swiftannotate.sources.jsonl import JsonlSource
 from swiftannotate.types import Message, Output, PromptResponse, Score
 
 
