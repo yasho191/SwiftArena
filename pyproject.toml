@@ -68,5 +68,6 @@ files = ["swiftannotate", "tests", "scripts"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-addopts = ["--strict-markers", "--strict-config"]
+addopts = ["--strict-markers", "--strict-config", "-m", "not live"]
+markers = ["live: needs a real external service such as Docker; run with `pytest -m live`"]
 filterwarnings = ["error"]
