@@ -89,4 +89,5 @@ nav:
   - Home: index.md
   - Architecture: architecture.md
   - Design: design.md
+  - Connectors: connectors.md
   - Roadmap: roadmap.md

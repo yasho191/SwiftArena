@@ -184,8 +184,9 @@ Every family base follows the same rules:
 5. Add `tests/<family>/test_<name>.py`, subclass the family contract, and add a
    row to the family table in this document.
 
-`docs/src/connectors.md` holds a runnable skeleton for each family. The docs
-test suite runs the skeletons, so the template can't drift from the bases.
+`docs/src/connectors.md` holds a runnable skeleton and its test module for each
+built family. The docs tests run them, so the skeletons can't drift from the
+bases. Sandboxes and deploy targets show their hook shapes until S.1 and I.1.
 
 ### Sandboxes (`swiftannotate.sandboxes`, Phase 1)
 

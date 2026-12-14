@@ -1,17 +1,20 @@
 import re
+import sys
 import textwrap
 import traceback
+from functools import cache
 from pathlib import Path
+from types import ModuleType
 from typing import NamedTuple
 
 import pytest
 
 ROOT = Path(__file__).parent.parent
+DOCS = ROOT / "docs" / "src"
 FENCE = re.compile(r" *```(?P<info>.*)")
 
 
 class Block(NamedTuple):
-    page: Path
     fence_line: int
     source: str
 
@@ -28,26 +31,24 @@ def python_blocks(page: Path) -> list[Block]:
             info, fence_line, body = fence["info"].strip(), number, []
         elif info is not None and fence and not fence["info"].strip():
             if info.partition(" ")[0] == "python":
-                blocks.append(Block(page, fence_line, textwrap.dedent("\n".join(body))))
+                blocks.append(Block(fence_line, textwrap.dedent("\n".join(body))))
             info = None
         elif info is not None:
             body.append(line)
     return blocks
 
 
-def run_page(page: Path) -> dict[str, object]:
-    """Run a page's python blocks in order in one namespace; tracebacks show the page's lines."""
-    namespace: dict[str, object] = {"__name__": f"docs_{page.stem.lower()}"}
+@cache
+def run_page(page: Path) -> ModuleType:
+    """Run a page's python blocks once, in order, as one importable module named after the page."""
+    module = ModuleType(f"docs_{page.stem.lower()}")
+    sys.modules[module.__name__] = module
     for block in python_blocks(page):
-        exec(compile("\n" * block.fence_line + block.source, page, "exec"), namespace)
-    return namespace
+        exec(compile("\n" * block.fence_line + block.source, page, "exec"), module.__dict__)
+    return module
 
 
-PAGES = [
-    page
-    for page in [ROOT / "README.md", *sorted((ROOT / "docs" / "src").glob("*.md"))]
-    if python_blocks(page)
-]
+PAGES = [page for page in [ROOT / "README.md", *sorted(DOCS.glob("*.md"))] if python_blocks(page)]
 
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda page: page.name)
@@ -68,3 +69,9 @@ def test_sketches_are_skipped_and_errors_name_the_page_line(tmp_path: Path) -> N
 
     frame = traceback.extract_tb(raised.tb)[-1]
     assert (frame.filename, frame.lineno) == (str(page), 9)
+
+
+CONNECTOR_GUIDE = run_page(DOCS / "connectors.md")
+TestGuideBackend = CONNECTOR_GUIDE.TestGenerateBackend
+TestGuideSource = CONNECTOR_GUIDE.TestJsonDirectorySource
+TestGuideStore = CONNECTOR_GUIDE.TestSqliteStore

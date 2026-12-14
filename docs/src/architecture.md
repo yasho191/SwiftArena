@@ -538,7 +538,8 @@ flowchart TB
 
 Five families of connectors. Each family has one abstract base. The base owns
 the parts that must never be skipped, and an integration writes only the hooks.
-See [Connectors](design.md#connectors-swiftannotateconnectors) in the design.
+See [Connectors](design.md#connectors-swiftannotateconnectors) in the design, and the
+[connector guide](connectors.md) for a skeleton of each family.
 
 ```mermaid
 flowchart LR
