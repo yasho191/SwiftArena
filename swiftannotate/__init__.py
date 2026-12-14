@@ -31,7 +31,15 @@ from swiftannotate.labeler import (
     Unvalidated,
 )
 from swiftannotate.runner import RunSummary, label_dataset, label_dataset_sync
-from swiftannotate.sandboxes import Job, JobResult, Limits, OutputCapture, Sandbox, Session
+from swiftannotate.sandboxes import (
+    DockerSandbox,
+    Job,
+    JobResult,
+    Limits,
+    OutputCapture,
+    Sandbox,
+    Session,
+)
 from swiftannotate.sources import ItemSource, JsonlSource, Row
 from swiftannotate.stores import RecordStore, RunDirectory, StoreHeader
 from swiftannotate.tasks import (
@@ -67,6 +75,7 @@ __all__ = [
     "ClassificationValidator",
     "CodeJudge",
     "ComponentSpec",
+    "DockerSandbox",
     "Failed",
     "Feedback",
     "InMemoryJournal",

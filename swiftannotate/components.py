@@ -20,6 +20,7 @@ BUILTINS: Mapping[str, str] = MappingProxyType(
     {
         "classification_validator": "swiftannotate.tasks.text:ClassificationValidator",
         "code_judge": "swiftannotate.judges:load_code_judge",
+        "docker_sandbox": "swiftannotate.sandboxes.docker:DockerSandbox",
         "import": "swiftannotate.components:resolve",
         "jsonl": "swiftannotate.sources.jsonl:JsonlSource",
         "labeler": "swiftannotate.labeler:Labeler",

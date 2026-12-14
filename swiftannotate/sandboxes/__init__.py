@@ -6,5 +6,6 @@ from swiftannotate.sandboxes.base import (
     Sandbox,
     Session,
 )
+from swiftannotate.sandboxes.docker import DockerSandbox
 
-__all__ = ["Job", "JobResult", "Limits", "OutputCapture", "Sandbox", "Session"]
+__all__ = ["DockerSandbox", "Job", "JobResult", "Limits", "OutputCapture", "Sandbox", "Session"]
