@@ -60,6 +60,13 @@ class LosingSandbox(ScriptedSandbox):
         return await super()._exec(session, command, stdin, stdout, stderr)
 
 
+class StuckSandbox(ScriptedSandbox):
+    """Fails to destroy its sessions in a way that looks transient."""
+
+    async def _destroy(self, session: str) -> None:
+        raise TransientSandboxError("the provider is busy")
+
+
 async def test_a_job_runs_in_a_fresh_session_that_is_destroyed_after() -> None:
     sandbox = ScriptedSandbox([ScriptedResult(exit_code=3, stdout="out", stderr="err")])
     job = Job(IMAGE, ["python", "main.py"], files={"main.py": b"print()"}, stdin=b"in")
@@ -171,6 +178,16 @@ async def test_transient_failures_stop_after_max_attempts() -> None:
         await sandbox.run(Job(IMAGE, ["python"]))
 
     assert [session.destroyed for session in sandbox.sessions] == [True, True]
+
+
+async def test_a_failed_teardown_fails_the_job_without_a_rerun() -> None:
+    sandbox = StuckSandbox([ScriptedResult()], retry=RetryPolicy(max_attempts=3, base_delay=0.0))
+
+    with pytest.raises(SandboxError) as raised:
+        await sandbox.run(Job(IMAGE, ["python"]))
+
+    assert not raised.value.retryable
+    assert len(sandbox.sessions) == 1
 
 
 async def test_a_session_keeps_one_sandbox_across_commands_until_its_block_ends() -> None:

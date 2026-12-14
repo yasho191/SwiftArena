@@ -10,7 +10,7 @@ from typing import ClassVar, Literal
 
 from swiftannotate.components import ComponentSpec
 from swiftannotate.connectors import DEFAULT_RETRY, PerLoop, RetryPolicy
-from swiftannotate.errors import SandboxError
+from swiftannotate.errors import SandboxError, TransientSandboxError
 
 WORKSPACE = "/workspace"
 _PINNED_IMAGE = re.compile(r"(?:[^@\s]+@)?sha256:[0-9a-f]{64}")
@@ -164,7 +164,11 @@ class Sandbox(ABC):
                 yield session
             finally:
                 session._state = "closed"
-                await self._destroy(session.id)
+                try:
+                    await self._destroy(session.id)
+                except TransientSandboxError as error:
+                    # The session may still exist, so a rerun of the job would leave another.
+                    raise SandboxError(f"session {session.id} may still exist: {error}") from error
 
     @abstractmethod
     def spec(self) -> ComponentSpec: ...
