@@ -75,13 +75,14 @@
   <a href="#providers">Every provider</a>
   <a href="#resume">Crash and resume</a>
   <a href="#extend">Adding a task</a>
+  <a href="#connectors">Connectors</a>
   <a href="#infra">Inference infra</a>
   <a href="#roadmap">Build order</a>
 </nav>
 <main>
 <header>
   <h1>SwiftAnnotate architecture</h1>
-  <p>Thirteen sections, ordered from the outside in. Each one answers a single question.
+  <p>Fourteen sections, ordered from the outside in. Each one answers a single question.
      Read the "Notice" box under each diagram. It points out the design decision the picture shows.</p>
 </header>
 
@@ -267,24 +268,40 @@
   </ul></div>
 </section>
 
+<section id="connectors">
+  <div class="step">Integrations</div>
+  <h2>Every connector fills in the same template</h2>
+  <p class="read">Five families of connectors. Each family has one abstract base. The base owns the parts that must never be skipped, and an integration writes only the hooks.</p>
+  <div class="diagram" data-src="d-connectors"></div>
+  <div class="notice"><b>Notice</b><ul>
+    <li>Retries, error mapping, the fingerprint check, and the security gates live once, in the base. A new integration cannot forget them.</li>
+    <li>A contract suite earns a registry entry. A new integration's test module subclasses its family's contract and supplies a <code>connector</code> fixture.</li>
+  </ul></div>
+  <div class="diagram" data-src="d-sandboxes"></div>
+  <div class="notice"><b>Notice</b><ul>
+    <li>There is no switch that turns networking on. Each sandbox proves its isolation with an egress probe in its contract suite. If the probe can connect, that implementation doesn't ship.</li>
+    <li>AWS runs jobs on Fargate, not Lambda. Lambda reuses execution environments between invocations, so one job's code could persist into the next.</li>
+  </ul></div>
+</section>
+
 <section id="infra">
   <div class="step">Operations</div>
   <h2>Our open-source inference infra</h2>
-  <p class="read">One YAML file describes every model we serve. Everything else is generated from it.</p>
+  <p class="read">One YAML file describes every model we serve. Each deploy target renders its own files from it and passes the same three gates.</p>
   <div class="diagram" data-src="d-infra"></div>
   <div class="notice"><b>Notice</b><ul>
-    <li>Private by default. Ports are bound to <code>127.0.0.1</code>, the engine API key is required, and remote access goes through an SSH tunnel.</li>
-    <li>A deploy counts as done when anonymous requests are refused, contract tests pass, and the benchmark meets its baseline.</li>
+    <li>Private by default. Compose binds <code>127.0.0.1</code>. AWS has no public IP and no inbound rules, and is reached through an SSM port forward. Modal requires proxy auth. Every engine requires its API key.</li>
+    <li>The gates are part of the <code>DeployTarget</code> template. A deploy that fails one is torn down, so nothing is left half verified.</li>
   </ul></div>
 </section>
 
 <section id="roadmap">
   <div class="step">Delivery</div>
   <h2>Build order</h2>
-  <p class="read">Each box is one PR with its own checks. Boxes in the same column can be built in parallel.</p>
+  <p class="read">Each box is one PR with its own checks. Tracks below the foundation can be built in parallel.</p>
   <div class="diagram" data-src="d-roadmap"></div>
   <div class="notice"><b>Notice</b><ul>
-    <li>0.3 and 0.4 are independent after the core types land. The infra track starts as soon as 0.3 lands.</li>
+    <li>0.1 to 0.6 are built. After 0.7 puts every connector on a family base, the docs, serving, and sandbox tracks run in parallel.</li>
     <li>Native Anthropic and Bedrock backends wait for the contract suite, so they are proven the same way as everything else.</li>
   </ul></div>
 </section>
@@ -614,18 +631,61 @@ flowchart TB
 
 <script type="text/x-mermaid" id="d-infra">
 flowchart TB
-  yaml[("infra/models.yaml<br/>model · engine · GPU · tensor parallel · context")] --> render["render.py"]
-  render --> compose["compose.yaml<br/>vLLM on GPU · Ollama on CPU/Mac"]
-  render --> cloud["cloud deploy<br/>target to be decided"]
-  laptop["your laptop"] -- "SSH tunnel" --> local
-  compose --> local["listening on 127.0.0.1<br/>engine API key required"]
-  cloud --> priv["private network<br/>ingress from named sources"]
-  local & priv --> done{"deploy done?"}
-  done --> c1["anonymous request refused"] & c2["contract tests pass"] & c3["bench.py meets baseline"]
+  yaml[("infra/models.yaml<br/>model · engine · GPU · context · bench baseline")] --> dt["DeployTarget.deploy(model)<br/>render → apply → gates"]
+  dt --> compose["ComposeTarget<br/>vLLM on GPU · Ollama on CPU/Mac<br/>127.0.0.1 only"]
+  dt --> aws["AwsTarget<br/>EC2 GPU · private subnet · no public IP<br/>reached by SSM port forward"]
+  dt --> modal["ModalTarget<br/>vLLM on Modal GPUs<br/>proxy auth required"]
+  compose & aws & modal --> gates{"three gates"}
+  gates --> c1["anonymous request refused"] & c2["contract suite passes"] & c3["bench meets baseline"]
+  gates -- "any gate fails" --> down["teardown"]:::bad
+  c1 & c2 & c3 --> prov(["Provider → OpenAIBackend"]):::good
+  classDef good fill:#e6f4ea,stroke:#2e7d32,color:#1f2328
+  classDef bad fill:#fde7e9,stroke:#c62828,color:#1f2328
+</script>
+
+<script type="text/x-mermaid" id="d-connectors">
+flowchart LR
+  subgraph base["Family base: you never override these"]
+    direction TB
+    b1["Backend.complete<br/>retry · parse · usage"]
+    b2["ItemSource.__aiter__<br/>validate · name the location"]
+    b3["RecordStore.open<br/>fingerprint check · conflict"]
+    b4["Sandbox.run / session<br/>no network · limits · timeout · teardown"]
+    b5["DeployTarget.deploy<br/>render · apply · security gates"]
+  end
+  subgraph hooks["Hooks: the only code an integration writes"]
+    direction TB
+    h1["_complete"]:::you
+    h2["_rows"]:::you
+    h3["_claim · _records · _append"]:::you
+    h4["_create · _write · _exec · _destroy"]:::you
+    h5["_render · _apply · _endpoint · _destroy"]:::you
+  end
+  b1 --> h1
+  b2 --> h2
+  b3 --> h3
+  b4 --> h4
+  b5 --> h5
+  hooks --> contract["family contract suite<br/>subclass it, pass it"]:::good
+  contract --> reg["registry entry<br/>BUILTINS · optional extra"]
+  classDef you fill:#e8f0fe,stroke:#1a73e8,color:#1f2328
+  classDef good fill:#e6f4ea,stroke:#2e7d32,color:#1f2328
+</script>
+
+<script type="text/x-mermaid" id="d-sandboxes">
+flowchart TB
+  judge["tests_pass · Lean REPL pool<br/>any judge that runs untrusted code"] --> sb["Sandbox<br/>run(Job) → JobResult<br/>session(image, limits)"]
+  sb --> docker["DockerSandbox<br/>local socket or ssh:// host<br/>--network none · read-only root"]
+  sb --> modal["ModalSandbox<br/>block_network"]
+  sb --> fargate["FargateSandbox<br/>fresh microVM per task<br/>no route out · no task role"]
+  sb --> runpod["RunPodSandbox<br/>ships only if the egress probe fails to connect"]:::maybe
+  docker & modal & fargate & runpod --> probe["contract suite<br/>egress probe · limits · fresh per session"]:::good
+  classDef good fill:#e6f4ea,stroke:#2e7d32,color:#1f2328
+  classDef maybe fill:#f1f1f1,stroke:#999,color:#444,stroke-dasharray:4 3
 </script>
 
 <script type="text/x-mermaid" id="d-roadmap">
-flowchart LR
+flowchart TB
   subgraph phase0["Phase 0 · foundation"]
     direction LR
     p01["0.1 scaffold"] --> p02["0.2 core types"]
@@ -634,24 +694,33 @@ flowchart LR
     p04 --> p05["0.5 runner"]
     p03 --> p06["0.6 text tasks"]
     p05 --> p06
-    p06 --> p07["0.7 docs"]
+    p06 --> p07["0.7 connector families"]
+    p07 --> p08["0.8 docs"]
   end
   subgraph track["Infra and provider track"]
     direction LR
-    i1["I.1 local infra"]:::ops --> i2["I.2 contract suite"]:::ops
+    i1["I.1 DeployTarget + Compose"]:::ops --> i2["I.2 contract suite"]:::ops
     i2 --> n1["N.1 Anthropic"]
     i2 --> n2["N.2 Bedrock"]
-    i1 --> i3["I.3 cloud<br/>blocked on decision"]:::blocked
+    i2 --> i3["I.3 AWS"]:::ops
+    i2 --> i4["I.4 Modal"]:::ops
+  end
+  subgraph sbtrack["Sandbox track"]
+    direction LR
+    s1["S.1 base + Docker"]:::ops --> s2["S.2 Modal"]:::ops
+    s1 --> s3["S.3 AWS Fargate"]:::ops
+    s1 --> s4["S.4 RunPod"]:::blocked
   end
   subgraph leantrack["Lean track"]
     direction LR
-    sb["Phase 1 Sandbox"] --> l1["L.1 fast tier"]:::code
+    l1["L.1 fast tier"]:::code
     l1 --> l2["L.2 trusted tier"]:::code
     l2 --> l3["L.3 Lean tasks"]:::code
     l1 --> l4["L.4 tactic labels"]:::code
   end
-  p04 == "needs CodeJudge" ==> l1
-  p03 == "needs OpenAIBackend" ==> i1
+  p07 ==> i1
+  p07 ==> s1
+  s1 ==> l1
   classDef ops fill:#fff4e5,stroke:#d9822b,color:#1f2328
   classDef blocked fill:#f1f1f1,stroke:#999,color:#666,stroke-dasharray:4 3
   classDef code fill:#e0f2f1,stroke:#00796b,color:#12312e

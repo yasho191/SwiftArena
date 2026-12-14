@@ -17,13 +17,19 @@ abstractions every PR below builds on.
 | 0.4 | `feat(labeler): annotators, code judges, Labeler, LabelRecord` | 0.2 |
 | 0.5 | `feat(runner): label_dataset with idempotent resume` | 0.4 |
 | 0.6 | `feat(tasks): text classification, rubric judge, text code judges` | 0.3, 0.5 |
-| 0.7 | `docs: README and site for the new API` | 0.6 |
-| I.1 | `feat(infra): models.yaml, render.py, local compose stack` | 0.3 |
+| 0.7 | `refactor(connectors): family bases, contract suites, package layout` | 0.6 |
+| 0.8 | `docs: README, site, and connector guide for the new API` | 0.7 |
+| I.1 | `feat(serving): DeployTarget, models.yaml, ComposeTarget` | 0.7 |
 | I.2 | `test(contract): provider contract suite in CI` | 0.3, I.1 |
 | N.1 | `feat(backends): AnthropicBackend` | I.2 |
 | N.2 | `feat(backends): BedrockBackend` | I.2 |
-| I.3 | `feat(infra): cloud deploy and bench.py` | I.1, cloud target decision |
-| L.1 | `feat(lean): LeanProject, sandboxed REPL pool, lean_compiles` | 0.4, Phase 1 `Sandbox` |
+| I.3 | `feat(serving): AwsTarget` | I.2 |
+| I.4 | `feat(serving): ModalTarget` | I.2 |
+| S.1 | `feat(sandboxes): Sandbox base, contract suite, DockerSandbox` | 0.7 |
+| S.2 | `feat(sandboxes): ModalSandbox` | S.1 |
+| S.3 | `feat(sandboxes): FargateSandbox` | S.1 |
+| S.4 | `feat(sandboxes): RunPodSandbox, if the egress probe passes` | S.1 |
+| L.1 | `feat(lean): LeanProject, sandboxed REPL pool, lean_compiles` | 0.4, S.1 |
 | L.2 | `feat(lean): lean_proves via lake comparator, exploit suite` | L.1 |
 | L.3 | `feat(lean): proof repair and autoformalization tasks` | L.2 |
 | L.4 | `feat(lean): tactic-level step labels` | L.1, Phase 2 step labels |
@@ -32,15 +38,16 @@ abstractions every PR below builds on.
 | M.3 | `feat(video): VideoPart and video tasks` | M.1 |
 
 ```
-0.1 → 0.2 ┬→ 0.3 ┬────────────→ 0.6 → 0.7
-          │      ├→ I.1 → I.2 ┬→ N.1
-          │      │            └→ N.2
-          │      └───────── I.1 → I.3
-          └→ 0.4 → 0.5 ──────────┘(0.6)
+0.1 → 0.2 ┬→ 0.3 ──┬→ 0.6 → 0.7 ┬→ 0.8
+          └→ 0.4 → 0.5 ┘        ├→ I.1 → I.2 ┬→ N.1, N.2
+                                │            └→ I.3, I.4
+                                └→ S.1 ┬→ S.2, S.3, S.4
+                                       └→ L.1 → L.2 → L.3
 ```
 
-0.3 and 0.4 are independent after 0.2. N.1, N.2, and I.3 are independent of
-each other. Each PR touches only its own files, so parallel PRs don't conflict.
+0.1 to 0.6 are built on `rl-gym-foundation`. After 0.7, the docs, serving, and sandbox tracks are
+independent. Within a track, PRs on the same line are independent of each
+other. Each PR touches only its own files, so parallel PRs don't conflict.
 
 ## Phase 0: Foundation
 
@@ -89,9 +96,17 @@ each other. Each PR touches only its own files, so parallel PRs don't conflict.
 - [ ] Live: score 200 prompt and response pairs from a public preference dataset with `follows_constraints` and with `RubricJudge` through local Ollama, and read the records. (`Gate` combines them in Phase 1.)
 - [ ] Perf: n/a.
 
-### 0.7 Docs
-- [ ] Files: `README.md`, `docs/mkdocs.yml`, `docs/src/{index,architecture}.md`, `.github/workflows/docs.yml`, `scripts/check_docs.py`.
-- [ ] Change: executable doc examples, generated API reference, design-name check. The architecture diagrams move from `architecture.html` into `architecture.md` and render in the docs site.
+### 0.7 Connector families
+- [ ] Files: `swiftannotate/connectors.py`, `swiftannotate/{sources,stores}/` (replacing `sources.py` and `stores.py`), `swiftannotate/backends/base.py`, `swiftannotate/testing/` (replacing `testing.py`), `swiftannotate/runner.py`, tests.
+- [ ] Change: `RetryPolicy` and `PerLoop` move to `connectors.py`, and `OpenAIBackend` uses `PerLoop`. `ItemSource` and `RecordStore` become abstract bases with the templates in the design. Store methods become async. `StoreHeader`, `MemoryStore`, and the offline source and store contract suites are added. `label_dataset` accepts an `ItemSource` or a plain iterable.
+- [ ] Result: a new source or store is one class with its hooks plus a test module that subclasses the contract. The fingerprint check exists once, in the base.
+- [ ] Unit: `RunDirectory` and `MemoryStore` pass the store contract: claim once, conflict on another fingerprint, records visible after reopen, two concurrent opens agree on one owner. `JsonlSource` passes the source contract. Every earlier test still passes unchanged apart from the async store calls.
+- [ ] Live: the 0.5 crash-resume run still ends with 1,000 unique records.
+- [ ] Perf: `scripts/bench_runner.py` stays above 250 items/s.
+
+### 0.8 Docs
+- [ ] Files: `README.md`, `docs/mkdocs.yml`, `docs/src/{index,architecture,connectors}.md`, `.github/workflows/docs.yml`, `scripts/check_docs.py`.
+- [ ] Change: executable doc examples, generated API reference, design-name check. The architecture diagrams move from `architecture.html` into `architecture.md` and render in the docs site. `connectors.md` holds a runnable skeleton for each family.
 - [ ] Result: a quickstart that runs as written against Ollama.
 - [ ] Live: run the README quickstart verbatim. Perf: n/a.
 
@@ -99,12 +114,13 @@ each other. Each PR touches only its own files, so parallel PRs don't conflict.
 
 ## Infra and provider track
 
-### I.1 Local inference stack
-- [ ] Files: `infra/{models.yaml,render.py,compose.yaml}`, `infra/README.md`.
-- [ ] Change: one model registry; `render.py` produces engine args and compose services; vLLM (GPU) and Ollama (CPU/Mac) services.
-- [ ] Result: `docker compose up` serves the registered models on `127.0.0.1` with engine API keys from `.env`.
-- [ ] Live: an anonymous request is refused, then a keyed structured call succeeds through `OpenAIBackend`. `lsof` shows only `127.0.0.1` listeners.
-- [ ] Perf: `bench.py` baseline tokens/s per model recorded in `models.yaml`.
+### I.1 Deploy targets and the local stack
+- [ ] Files: `swiftannotate/serving/{__init__,base,compose,bench}.py`, `infra/models.yaml`, `swiftannotate/testing/contracts/target.py`, tests with golden rendered files.
+- [ ] Change: `DeployTarget` with the render, apply, and gate template; `ModelEntry` read from `models.yaml`; `ComposeTarget` for vLLM (GPU) and Ollama (CPU/Mac).
+- [ ] Result: `ComposeTarget().deploy(model)` serves a registered model on `127.0.0.1`, with engine API keys from `.env`, and returns a `Provider`.
+- [ ] Unit: rendered compose files match the golden files; a target whose endpoint answers an anonymous request fails the gate and is torn down.
+- [ ] Live: deploy, then the gates pass: anonymous refused, a keyed structured call through `OpenAIBackend`, bench. `lsof` shows only `127.0.0.1` listeners.
+- [ ] Perf: `bench` baseline tokens/s per model recorded in `models.yaml`.
 
 ### I.2 Provider contract suite
 - [ ] Files: `tests/contract/`, `.github/workflows/contract.yml`, `swiftannotate/backends/providers.py`.
@@ -117,14 +133,35 @@ each other. Each PR touches only its own files, so parallel PRs don't conflict.
 - [ ] Change: native Messages API and Converse API backends, errors mapped into the shared tree.
 - [ ] Live: contract suite passes. Bedrock uses the standard AWS credential chain with a least-privilege `bedrock:InvokeModel` policy.
 
-### I.3 Cloud serving
-- [ ] Blocked on the cloud target decision.
-- [ ] Change: deploy config generated from `models.yaml`, private networking, ingress from named sources only.
-- [ ] Live: an anonymous request is refused, the contract suite passes, and `bench.py` meets the `models.yaml` baseline.
+### I.3 AWS, I.4 Modal
+- [ ] Files: `swiftannotate/serving/{aws,modal}.py`, extras `aws` and `modal`, golden rendered files, the least-privilege IAM policy in the docs.
+- [ ] Change: `AwsTarget` renders one CloudFormation stack: an EC2 GPU instance in a private subnet with no public IP and no inbound rules, reached through an SSM port forward, with the engine key in Secrets Manager. `ModalTarget` renders a Modal app that runs vLLM behind Modal proxy auth.
+- [ ] Unit: rendered files match the golden files; teardown touches only resources the target created.
+- [ ] Live: the `DeployTarget` gates pass on each: anonymous refused, contract suite, bench at the `models.yaml` baseline. Then teardown leaves nothing behind.
+
+## Sandbox track
+
+Each sandbox is one `Sandbox` subclass that passes the sandbox contract: limits
+enforced, a timeout returned as `timed_out`, nothing shared between sessions,
+teardown after a failure, and an egress probe that must fail to connect.
+
+### S.1 Sandbox base and Docker
+- [ ] Files: `swiftannotate/sandboxes/{__init__,base,docker}.py`, `swiftannotate/testing/contracts/sandbox.py`, tests.
+- [ ] Change: `Sandbox`, `Job`, `Limits`, `JobResult`, `Session`, `SandboxError`, and `DockerSandbox` (local socket or `ssh://` host).
+- [ ] Result: run agent-written code with no network, under limits, on any Docker host.
+- [ ] Unit: the template with a scripted sandbox: client-side timeout, output truncation, destroy on every path, the `max_sessions` cap.
+- [ ] Live: the contract suite against local Docker.
+- [ ] Perf: one-shot job latency, and job throughput at `max_sessions` 1, 4, and 8, recorded as the baseline.
+
+### S.2 Modal, S.3 AWS Fargate, S.4 RunPod
+- [ ] Files: `swiftannotate/sandboxes/{modal,fargate,runpod}.py`, extras, contract entries.
+- [ ] Change: one subclass each. S.3 decides how jobs are delivered and collected, keeping a subnet with no route out, no task IAM role, and results read from outside the task.
+- [ ] Live: the contract suite against each service. RunPod ships only if its egress probe passes.
+- [ ] Perf: job latency and throughput against the S.1 baseline.
 
 ## Verifier packs
 
-Domain packs are code judges on the shared core. Math (`math_equivalent` via sympy, with `Fallback` to a model) and code (`tests_pass` in the Phase 1 sandbox) are small. Lean is the largest pack.
+Domain packs are code judges on the shared core. Math (`math_equivalent` via sympy, with `Fallback` to a model) and code (`tests_pass` in a `Sandbox`) are small. Lean is the largest pack.
 
 ### Lean
 
@@ -165,7 +202,8 @@ Each modality adds one content part and its tasks. The core doesn't change.
 - `TrajectoryRenderer`: deterministic text with step indices and token-budget truncation of long tool outputs.
 - `RubricJudge` over trajectories (0.6 ships it for `PromptResponse`): per-criterion scores with reasons. The overall reward is a weighted sum computed in code, not by the model. It composes with code judges through `Gate` and `Weighted`.
 - Deterministic judges first: `Gate`, `Weighted`, `Vote`, `Fallback`. `Undecidable` already ships with the 0.2 error tree. Reference code judges for exact match, regex answer extraction, and environment end-state checks.
-- `Sandbox` and `DockerSandbox` (no network, read-only root, CPU, memory, and time limits), and a `tests_pass` judge that runs agent-written code inside it.
+- `@code_validator`, the code form of `Validator`, built on the `@code_judge` machinery.
+- A `tests_pass` judge that runs agent-written code in any `Sandbox` (S-track), with an exploit fixture table like the Lean pack's.
 - `shard()` for multi-process runs; `swiftannotate` CLI (`label`, `summarize`).
 
 **Exit:** label a public agent-trajectory dataset end to end, with judge agreement reported against a small hand-labeled gold set.

@@ -105,6 +105,121 @@ class Trajectory(Item):      task: TaskSpec; messages: list[Message]; outcome: O
 A step is one assistant message plus the tool results that answer it.
 `Trajectory.steps()` derives them, and step labels refer to steps by index.
 
+## Connectors (`swiftannotate.connectors`)
+
+A connector is anything that talks to a system outside the process: a model
+provider, a sandbox, a dataset location, a record store, or a deploy target. Each
+kind of connector is a family with one abstract base. The base is a fixed
+template: it owns retries, error mapping, limits, security checks, and
+validation, and a new integration fills in a few abstract hooks. A new
+integration never adds a branch to the runner, the labeler, or another
+connector.
+
+| Family | Base | Template the base owns | Hooks an integration writes | Ships |
+|---|---|---|---|---|
+| Inference | `Backend` | retries, parsing into the output type, usage across attempts | `_complete` | `OpenAIBackend` (0.3); `AnthropicBackend`, `BedrockBackend` (N.1, N.2) |
+| Item source | `ItemSource` | validation into `item_type`, errors that name the row's location | `_rows` | `JsonlSource` (0.7); object stores and Hugging Face later |
+| Record store | `RecordStore` | the fingerprint check, `ResumeConflictError`, the stored header | `_claim`, `_records`, `_append` | `RunDirectory`, `MemoryStore` (0.7); Postgres (P.2) |
+| Sandbox | `Sandbox` | no-network check, limits, client-side timeout, output truncation, teardown on every path, a session cap | `_create`, `_write`, `_exec`, `_destroy` | Docker (S.1), Modal (S.2), AWS (S.3), RunPod (S.4) |
+| Deploy target | `DeployTarget` | render, apply, readiness, the anonymous-refusal check, contract and bench gates, teardown when a gate fails | `_render`, `_apply`, `_endpoint`, `_destroy` | Compose (I.1), AWS (I.3), Modal (I.4) |
+
+`swiftannotate.connectors` holds what the families share: `RetryPolicy` and the
+`PerLoop` client helper. Every family base follows the same rules:
+
+- **Hooks only.** The public methods live on the base and are not overridden. A
+  hook does one provider operation and nothing else: no retry loop, no
+  validation, no logging policy.
+- **One retry layer.** Families that call a service per item (backends, sandboxes)
+  take a `retry: RetryPolicy`, which retries an error whose `retryable` is true.
+  An integration marks a provider error retryable only if a repeat can succeed.
+  The SDK's own retries are turned off.
+- **Errors map into the shared tree.** A hook raises its family's error classes,
+  so the labeler and the runner never see provider exception types.
+- **Spec discipline.** Constructor arguments that can change a label go into
+  `params`. Operational ones such as timeouts, retries, and concurrency caps go
+  into `runtime`. Secrets appear only as the name of the environment variable
+  that holds them.
+- **Lazy SDKs.** A connector's SDK is an optional extra, such as
+  `swiftannotate[modal]`, imported inside its module. `import swiftannotate`
+  never pulls a provider SDK.
+- **Per-loop clients.** A connector nested in a labeler, such as a backend or a
+  sandbox, opens its client lazily, once per event loop, through the shared
+  `PerLoop` helper. A run-level connector, such as a store, is opened and closed
+  by the runner.
+- **A contract suite earns a registry entry.** `swiftannotate.testing.contracts`
+  has one pytest class per family. An integration's test module subclasses it
+  and provides a `connector` fixture. Source and store contracts run offline.
+  Backend, sandbox, and deploy-target contracts run against real services in the
+  contract workflow.
+
+### Adding an integration
+
+1. Create `swiftannotate/<family>/<name>.py` with one subclass of the family base.
+2. Write the hooks. Put constructor arguments in `spec()` by the rule above.
+3. Map the provider's errors into the family's error classes.
+4. Add the registry name to `BUILTINS` and the SDK to an extra in `pyproject.toml`.
+5. Add `tests/<family>/test_<name>.py`, subclass the family contract, and add a
+   row to the family table in this document.
+
+`docs/src/connectors.md` holds a runnable skeleton for each family. The docs
+test suite runs the skeletons, so the template can't drift from the bases.
+
+### Sandboxes (`swiftannotate.sandboxes`, Phase 1)
+
+Untrusted code, such as a patch or a script an agent wrote, never runs
+in-process. Judges run it through a `Sandbox`.
+
+```python
+@dataclass(frozen=True)
+class Limits:
+    cpus: float = 1.0
+    memory_mb: int = 2048
+    timeout_s: float = 60.0
+    output_bytes: int = 1 << 20
+
+@dataclass(frozen=True)
+class Job:
+    image: str                            # OCI image, pinned by digest
+    command: Sequence[str]
+    files: Mapping[str, bytes] = {}       # written under /workspace before the command runs
+    stdin: bytes = b""
+    limits: Limits = Limits()
+
+@dataclass(frozen=True)
+class JobResult:
+    exit_code: int | None                 # None when the job timed out
+    stdout: bytes                         # truncated to limits.output_bytes
+    stderr: bytes
+    timed_out: bool
+    seconds: float
+
+class Sandbox(Connector):
+    async def run(self, job: Job) -> JobResult: ...
+    def session(self, image: str, limits: Limits) -> AsyncContextManager[Session]: ...   # warm process, e.g. the Lean REPL pool
+```
+
+- **No network, always.** There is no parameter that turns networking on. Images
+  are built with their dependencies. Each implementation's contract suite runs an
+  egress probe, and an implementation that can't block egress does not ship as a
+  sandbox.
+- **Fresh per session.** Nothing one job writes is visible to a later job.
+- **Results are collected from outside.** The exit code and output come from the
+  provider's API, never from a file the job wrote. What the job prints is still
+  under its control, so judges that run tests own their exploit fixtures, as the
+  Lean pack does.
+- **Timeouts are results.** A job that runs past `timeout_s` returns
+  `timed_out=True`. Infrastructure failures raise `SandboxError`, and
+  `TransientSandboxError` is retried.
+- **Cost is bounded.** `max_sessions` (runtime) caps concurrent sessions per
+  sandbox, independent of the run's `concurrency`.
+
+| Implementation | Runs jobs on | Isolation |
+|---|---|---|
+| `DockerSandbox(docker_host=None)` | the local Docker daemon, or a self-managed host over `ssh://` | `--network none`, read-only root, tmpfs workspace, all capabilities dropped, `no-new-privileges`, non-root user, pids limit. The Docker API is reached over the local socket or SSH, never over an open TCP port. |
+| `ModalSandbox` | Modal Sandboxes | `block_network=True`; CPU, memory, and timeout set per sandbox. Credentials come from Modal's own token environment variables. |
+| `FargateSandbox` | AWS ECS Fargate, one task per session | Fargate starts a fresh microVM for every task. Lambda was ruled out because it reuses execution environments between invocations. The subnet has no route out, the task has no IAM role, and how jobs are delivered and collected is decided in S.3. |
+| `RunPodSandbox` | RunPod | Ships only if the egress probe passes. Otherwise RunPod serves models as a deploy target, and `DockerSandbox` over SSH covers a self-managed GPU host. |
+
 ## Backends (`swiftannotate.backends`)
 
 ```python
@@ -114,7 +229,7 @@ class RetryPolicy:
     base_delay: float = 1.0
     max_delay: float = 30.0
 
-class Backend(ABC):
+class Backend(ABC):                     # the inference connector family
     def __init__(self, *, retry: RetryPolicy = RetryPolicy()): ...
     async def complete(self, messages: Sequence[Message], output_type: type[ModelT]) -> Output[ModelT]: ...
     @abstractmethod
@@ -212,32 +327,62 @@ mapping for a bad key, and usage reporting. It runs against real endpoints.
 - The default test run (`pytest`) excludes contract tests, so local and PR runs
   stay offline.
 
-## Inference infra (`infra/`)
+## Inference infra (`swiftannotate.serving`, `infra/`)
 
-Open-source models are served by our own maintained infra. `infra/` lives in the
-repo but is not part of the Python package.
+Open-source models are served by infra we maintain. Deploy targets are a
+connector family, so local, AWS, and Modal serving share one template and one
+set of gates.
+
+```python
+class DeployTarget(ABC):
+    async def deploy(self, model: ModelEntry) -> Provider: ...   # template: render, apply, gates; returns the endpoint as a Provider
+    def render(self, model: ModelEntry) -> Mapping[str, str]: ...   # template: files by path, golden-tested offline
+    async def teardown(self, model: ModelEntry) -> None: ...
+    def spec(self) -> ComponentSpec: ...                            # abstract
+    def _render(self, model) -> Mapping[str, str]: ...             # hook
+    async def _apply(self, files: Mapping[str, str]) -> None: ...  # hook
+    async def _endpoint(self, model) -> Provider: ...              # hook: base_url and api_key_env, ready to pass to OpenAIBackend
+    async def _destroy(self, model) -> None: ...                   # hook
+```
+
+`deploy` renders, applies, waits for readiness, then runs three gates in order:
+
+1. An anonymous request is refused.
+2. The provider contract suite passes against the endpoint.
+3. `bench` meets the throughput baseline in `models.yaml`.
+
+A failed gate tears the deploy down, so a deploy is never left half verified.
+`teardown` and `_destroy` remove only resources the target created, found by
+its own tags or stack name.
 
 ```
+swiftannotate/serving/
+  base.py              DeployTarget, ModelEntry, gates
+  compose.py           ComposeTarget (I.1): vLLM on GPU, Ollama on CPU or Mac
+  aws.py               AwsTarget (I.3)
+  modal.py             ModalTarget (I.4)
+  bench.py             throughput and latency probe
 infra/
-  models.yaml          the one source of truth: model id, engine, GPU, tensor parallel, context, quantization
-  render.py            models.yaml → engine launch args and compose services
-  compose.yaml         local stack: vLLM (GPU) and Ollama (CPU/Mac)
-  cloud/               cloud deploy target (to be decided)
-  bench.py             throughput and latency probe against a running endpoint
+  models.yaml          the one source of truth: model id, engine, GPU, tensor parallel, context, quantization, bench baseline
   lean/                projects.yaml → pinned images (toolchain, Mathlib cache, REPL, comparator deps)
 ```
 
-- **One source of truth.** Engine flags are generated from `models.yaml` by
-  `render.py`, never hand-copied between compose, cloud configs, and docs.
-- **Private by default.** Compose publishes ports on `127.0.0.1` only. Services
-  talk over the compose network. Remote access uses an SSH local port forward.
-  Cloud deploys use private networking with ingress limited to named sources,
-  and never open a model port to `0.0.0.0/0`.
-- **Engine auth on.** vLLM and SGLang start with `--api-key` read from a secret
-  (`${VLLM_API_KEY:?set in .env}`). Delivered files never contain a credential.
-- **Verified deploys.** A deploy is done when the contract suite passes against
-  it and `bench.py` reports throughput against the baseline in `models.yaml`.
-  An anonymous request must be refused before any deploy counts as done.
+| Target | Serves on | Reached through | Engine auth |
+|---|---|---|---|
+| `ComposeTarget` | the local Docker host | ports published on `127.0.0.1` only. From another machine, use an SSH local port forward. | vLLM and SGLang `--api-key` from `${VLLM_API_KEY:?set in .env}` |
+| `AwsTarget` | an EC2 GPU instance in a private subnet with no public IP, defined as one CloudFormation stack | an SSM Session Manager port forward. No inbound security-group rules. | `--api-key` from Secrets Manager. The instance role can read only that secret. |
+| `ModalTarget` | a Modal app running vLLM | Modal's HTTPS endpoint with proxy auth required | Modal proxy-auth token plus vLLM `--api-key` |
+
+- **One source of truth.** Engine flags come from `models.yaml` through
+  `render`, never hand-copied between targets and docs. Rendered files are
+  golden-tested, so a change to a target shows up as a reviewed diff.
+- **Private by default.** No target opens a model port to the internet. Datastores
+  and engines never get a public address.
+- **Delivered files never contain a credential.** Secrets are referenced by
+  environment variable or secret name.
+- **Cloud credentials** come from each provider's standard chain: the AWS
+  credential chain, or Modal's token environment variables. The docs list the
+  least-privilege IAM policy `AwsTarget` needs.
 
 ### Errors
 
@@ -245,13 +390,16 @@ infra/
 SwiftAnnotateError
 ├── ItemError                    this item cannot be labeled; recorded as failed, run continues
 │   ├── Undecidable              a judge cannot score this item; Fallback catches it
-│   └── BackendError             retryable = False (auth, bad request)
-│       ├── TransientBackendError    retryable = True (408, 409, 429, 5xx, timeout, connection)
-│       └── OutputParseError         retryable = True (output failed schema validation)
+│   ├── BackendError             retryable = False (auth, bad request)
+│   │   ├── TransientBackendError    retryable = True (408, 409, 429, 5xx, timeout, connection)
+│   │   └── OutputParseError         retryable = True (output failed schema validation)
+│   └── SandboxError             retryable = False (Phase 1; bad image, rejected limits)
+│       └── TransientSandboxError    retryable = True (provider capacity, lost session)
 └── ResumeConflictError          run directory belongs to a different labeler config
 ```
 
-`RetryPolicy` retries a `BackendError` when its `retryable` is true, using
+Each connector family adds its error classes under this tree. `RetryPolicy`
+retries an error when its `retryable` is true, using
 exponential backoff with full jitter. The Labeler catches only `ItemError`. Any
 other exception is a bug and stops the run.
 
@@ -336,8 +484,10 @@ longer_than.with_options(words=200)    # options reach the function as keyword a
 - `with_options(**options)` returns a configured copy. Options are JSON values,
   are checked against the function's signature when set, and go into `spec()`.
 - Untrusted code, such as a patch the agent wrote, never runs in-process. Judges
-  that execute it use a `Sandbox` (Phase 1): `DockerSandbox` with no network, a
-  read-only root, and CPU, memory, and time limits.
+  that execute it run it through a [`Sandbox`](#sandboxes-swiftannotatesandboxes-phase-1).
+- `@code_validator` (Phase 1) is the code form of `Validator`. It wraps
+  `def f(item, label) -> Score` with the same machinery as `@code_judge`:
+  `version`, options, thread or process execution, and spec round-trip.
 - A judge that can't decide raises `Undecidable` (an `ItemError`), for example
   when no final answer can be extracted.
 
@@ -403,9 +553,10 @@ LeanValidator(project)                           # validator whose critique is t
   Mathlib or the toolchain starts a new run directory and never mixes verdicts
   from two Lean versions.
 - **Sandbox.** Lean elaboration can run arbitrary code (`#eval`, `run_cmd`,
-  macros), so the REPL runs only inside the sandbox lane: no network, a read-only
-  root, and memory limits. The pool talks to REPL processes over stdin and
-  stdout inside containers. It opens no network listener.
+  macros), so the REPL runs only inside a `Sandbox` session: no network, a
+  read-only root, and memory limits. The pool talks to REPL processes over stdin
+  and stdout through `Session`. It opens no network listener, and runs on any
+  sandbox implementation.
 - **Throughput.** Importing Mathlib is the expensive step. Pool workers import
   once, reuse the environment for many checks, and are recycled after N checks
   or at a memory limit.
@@ -588,37 +739,61 @@ class Journal(Protocol):
 
 ### Sources and stores
 
-```python
-class ItemSource(Protocol[ItemT]):       # any iterable of items with a spec
-    def __iter__(self) -> Iterator[ItemT]: ...
-    def spec(self) -> ComponentSpec: ...
+Sources and stores are connector families (see [Connectors](#connectors-swiftannotateconnectors)).
 
-class RecordStore(Protocol):
-    def open(self, fingerprint: str, spec: ComponentSpec) -> None: ...   # raises ResumeConflictError on mismatch
-    def existing(self) -> Iterator[LabelRecord]: ...
-    def append(self, record: LabelRecord) -> None: ...
-    def close(self) -> None: ...
+```python
+@dataclass(frozen=True)
+class Row:
+    location: str                    # where the row came from, such as "data.jsonl:12"
+    data: str | bytes | JsonDict     # one item as JSON text or a decoded object
+
+class ItemSource(ABC, Generic[ItemT]):
+    item_type: type[ItemT]
+    def __aiter__(self) -> AsyncIterator[ItemT]: ...     # template: validates each row, errors name its location
+    def spec(self) -> ComponentSpec: ...                 # abstract
+    def _rows(self) -> AsyncIterator[Row]: ...           # hook
+
+class StoreHeader(BaseModel):        # labeler.json
+    fingerprint: str
+    spec: ComponentSpec
+    swiftannotate: str               # version that created the store
+
+class RecordStore(ABC):
+    async def open(self, fingerprint: str, spec: ComponentSpec) -> None: ...   # template: claim, then raise ResumeConflictError on a mismatch
+    def existing(self) -> AsyncIterator[LabelRecord]: ...
+    async def append(self, record: LabelRecord) -> None: ...
+    async def close(self) -> None: ...
+    def spec(self) -> ComponentSpec: ...                       # abstract
+    async def _open(self) -> None: ...                         # optional hook
+    async def _close(self) -> None: ...                        # optional hook
+    async def _claim(self, header: StoreHeader) -> StoreHeader: ...   # hook: store the header if none exists; return the stored one
+    def _records(self) -> AsyncIterator[LabelRecord]: ...      # hook
+    async def _append(self, record: LabelRecord) -> None: ...  # hook
 ```
 
-`label_dataset` calls `close()` when the run ends, even on error. `RunDirectory`
-keeps one append handle open between `open` and `close` and flushes after every
-record, because opening the file per record cost more CPU than the rest of the
-runner per item.
-
-Phase 0 ships `JsonlSource(path, item_type)` and `RunDirectory(path)`. The
-platform adds object-store sources and a Postgres store behind the same
-protocols. `label_dataset(labeler, items, store)` accepts any iterable for
-`items`.
-
-- `JsonlSource` reads lazily, skips blank lines, and raises `ValueError` naming
-  `path:line` for a line that doesn't parse as `item_type`.
+- **One conflict rule for every store.** `open` builds the header, calls
+  `_claim`, and compares the stored fingerprint with its own. `_claim` is
+  create-if-absent, so two processes that open one store at the same time agree
+  on a single owner.
+- `label_dataset` calls `close()` when the run ends, even on error.
+- **Two implementations of each base.** Sources: `JsonlSource(path, item_type)`,
+  plus any plain iterable, which `label_dataset` accepts for lists and
+  generators. Stores: `RunDirectory(path)` and `MemoryStore` in
+  `swiftannotate.testing`. Both stores pass the store contract. The platform
+  adds object-store sources and a Postgres store behind the same bases.
+- `RunDirectory`'s `_claim` writes `labeler.json` atomically: a temp file, then a
+  rename. `_open` truncates a partially written last line of `records.jsonl` and
+  opens one append handle. Each record is flushed as it is written. Opening the
+  file per record cost more CPU than the rest of the runner per item.
+- `JsonlSource` reads lazily and skips blank lines. A line that doesn't parse as
+  `item_type` raises `ValueError` naming `path:line`.
 - A class in a spec, such as `item_type`, encodes as
   `{"type": "import", "params": {"path": "module:Name"}}`, and `build` imports it.
 
 ## Dataset runs (`swiftannotate.runner`)
 
 ```python
-async def label_dataset(labeler, items: Iterable[ItemT], store: RecordStore, *, concurrency=8, progress=True) -> RunSummary
+async def label_dataset(labeler, items: ItemSource[ItemT] | Iterable[ItemT], store: RecordStore, *, concurrency=8, progress=True) -> RunSummary
 def label_dataset_sync(...) -> RunSummary
 
 @dataclass
@@ -675,23 +850,28 @@ recorded here so the core hooks above stay pointed at it.
 
 ## Package layout
 
+Every connector family is a subpackage with the same shape: `base.py` holds the
+abstract base, and each other module is one integration.
+
 ```
 swiftannotate/
   __init__.py      public API
   _version.py
   errors.py
   types.py         Usage, Item, TextPart, Message, PromptResponse, JsonDict, Output, Score (ImagePart in M.1)
-  backends/        Backend, RetryPolicy, Provider, PROVIDERS, OpenAIBackend,
-                   AnthropicBackend, BedrockBackend
+  connectors.py    RetryPolicy, PerLoop
   components.py    ComponentSpec, build, spec_of, BUILTINS, RunContext, Journal, InMemoryJournal
+  backends/        base.py (Backend), providers.py (Provider, PROVIDERS), openai.py; anthropic.py, bedrock.py (N.1, N.2)
+  sources/         base.py (ItemSource, Row), jsonl.py
+  stores/          base.py (RecordStore, StoreHeader), run_directory.py
+  sandboxes/       base.py (Sandbox, Job, Limits, JobResult, Session), docker.py, modal.py, fargate.py, runpod.py (Phase 1, S-track)
+  serving/         base.py (DeployTarget, ModelEntry), compose.py, aws.py, modal.py, bench.py (I-track)
   annotators.py    Annotator, Validator, Feedback, LLMAnnotator, LLMValidator
-  judges.py        Judge, CodeJudge, code_judge; Gate, Weighted, Vote, Fallback (Phase 1)
+  judges.py        Judge, CodeJudge, code_judge; code_validator, Gate, Weighted, Vote, Fallback (Phase 1)
   lean/            LeanProject, LeanProblem, LeanAttempt, REPL pool, comparator, Lean judges
   labeler.py       Labeler, LabelRecord and its variants, Attempt
-  sources.py       ItemSource, JsonlSource
-  stores.py        RecordStore, RunDirectory
   runner.py        label_dataset, label_dataset_sync, RunSummary
-  testing.py       ScriptedBackend, assert_deterministic
+  testing/         ScriptedBackend, MemoryStore, assert_deterministic; contracts/ with one suite per family
   tasks/text.py    text classifier, response rubric judge, text code judges
   tasks/image.py   (M.1) ImageItem, captioning and classification
 ```
@@ -740,5 +920,9 @@ the checks above fail it otherwise.
 | Python 3.11+ | 3.10 is end-of-life. `asyncio.TaskGroup` is available. |
 | hatchling and pip/uv instead of Poetry | Standard PEP 621 metadata. |
 | Async core with a sync wrapper | Labeling is I/O-bound, so concurrency is the main throughput lever. |
-| `RecordStore` and `ItemSource` protocols with one implementation each | The platform's Postgres store and object-store sources are planned second implementations. The protocols are a few lines and keep the runner free of storage details. |
+| Connector families as abstract bases with fixed templates | A new provider, sandbox, store, or deploy target writes only its hooks and passes its family's contract suite. Retries, error mapping, the fingerprint check, and security gates live once, in the base, so an integration can't skip them. |
+| Each base ships with two implementations | A base with one implementation is shaped by that one. Stores have `RunDirectory` and `MemoryStore`; sources have `JsonlSource` and plain iterables. |
+| Sandboxes on Docker, Modal, AWS, and RunPod | Self-hosters run code where their compute is. No-network isolation is proved by the contract suite, not by configuration. |
+| AWS sandbox on ECS Fargate, not Lambda | Fargate gives each task a fresh microVM. Lambda reuses execution environments between invocations, so one job's code could persist into the next. |
+| Cloud serving on AWS and Modal | AWS for teams that already run there, with no public endpoint. Modal for GPUs without managing infrastructure. |
 | Run context and journal in Phase 0 | They change the annotator signature, so adding them later would break every annotator. In memory they cost nothing. |
