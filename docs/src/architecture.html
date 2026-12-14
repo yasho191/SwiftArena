@@ -275,7 +275,7 @@
   <div class="diagram" data-src="d-connectors"></div>
   <div class="notice"><b>Notice</b><ul>
     <li>Retries, error mapping, the fingerprint check, and the security gates live once, in the base. A new integration cannot forget them.</li>
-    <li>A contract suite earns a registry entry. A new integration's test module subclasses its family's contract and supplies a <code>connector</code> fixture.</li>
+    <li>A contract suite earns a registry entry. A new integration's test module subclasses its family's contract and supplies a <code>connector</code> fixture. The fixture returns a factory, so the suite can open a store twice or race two opens.</li>
   </ul></div>
   <div class="diagram" data-src="d-sandboxes"></div>
   <div class="notice"><b>Notice</b><ul>
@@ -603,12 +603,10 @@ flowchart LR
 
 <script type="text/x-mermaid" id="d-resume">
 flowchart TD
-  start(["label_dataset(labeler, items, RunDirectory(path))"]) --> has{"labeler.json exists?"}
-  has -- no --> write["write labeler.json<br/>temp file + rename"]
-  has -- yes --> same{"same fingerprint?<br/>runtime settings excluded"}
-  same -- no --> conflict["ResumeConflictError<br/>use a new directory"]:::bad
-  same -- yes --> repair
-  write --> repair["truncate a partial last line"]
+  start(["label_dataset(labeler, items, RunDirectory(path))"]) --> claim["claim labeler.json<br/>temp file + hard link, created only if absent<br/>racing runs agree on one owner"]
+  claim --> same{"stored fingerprint = ours?<br/>runtime settings excluded"}
+  same -- no --> conflict["ResumeConflictError<br/>nothing was touched"]:::bad
+  same -- yes --> repair["truncate a partial last line"]
   repair --> load["read records.jsonl<br/>done = ids whose latest record is not Failed"]
   load --> next{"next item"}
   next -- "already done or duplicate" --> skip["skip"] --> next
@@ -649,7 +647,7 @@ flowchart LR
     direction TB
     b1["Backend.complete<br/>retry · parse · usage"]
     b2["ItemSource.__aiter__<br/>validate · name the location"]
-    b3["RecordStore.open<br/>fingerprint check · conflict"]
+    b3["RecordStore.open<br/>claim · fingerprint check · conflict<br/>then open"]
     b4["Sandbox.run / session<br/>no network · limits · timeout · teardown"]
     b5["DeployTarget.deploy<br/>render · apply · security gates"]
   end
@@ -657,7 +655,7 @@ flowchart LR
     direction TB
     h1["_complete"]:::you
     h2["_rows"]:::you
-    h3["_claim · _records · _append"]:::you
+    h3["_claim · _records · _append<br/>optional _open · _close"]:::you
     h4["_create · _write · _exec · _destroy"]:::you
     h5["_render · _apply · _endpoint · _destroy"]:::you
   end
