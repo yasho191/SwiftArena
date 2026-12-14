@@ -122,7 +122,7 @@ class ComposeTarget(DeployTarget):
         await _compose(model, compose_file, "up", "--detach", "--wait")
         setup = ENGINES[model.engine].setup
         if setup is not None:
-            await _compose(model, compose_file, "exec", "--no-TTY", model.engine, *setup(model))
+            await _compose(model, compose_file, "exec", "-T", model.engine, *setup(model))
 
     async def _endpoint(self, model: ModelEntry) -> Provider:
         engine = ENGINES[model.engine]
