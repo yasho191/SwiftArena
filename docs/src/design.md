@@ -119,12 +119,32 @@ connector.
 |---|---|---|---|---|
 | Inference | `Backend` | retries, parsing into the output type, usage across attempts | `_complete` | `OpenAIBackend` (0.3); `AnthropicBackend`, `BedrockBackend` (N.1, N.2) |
 | Item source | `ItemSource` | validation into `item_type`, errors that name the row's location | `_rows` | `JsonlSource` (0.7); object stores and Hugging Face later |
-| Record store | `RecordStore` | the fingerprint check, `ResumeConflictError`, the stored header | `_claim`, `_records`, `_append` | `RunDirectory`, `MemoryStore` (0.7); Postgres (P.2) |
+| Record store | `RecordStore` | the fingerprint check, `ResumeConflictError`, the stored header, open and closed state | `_claim`, `_records`, `_append`; optional `_open`, `_close` | `RunDirectory`, `MemoryStore` (0.7); Postgres (P.2) |
 | Sandbox | `Sandbox` | no-network check, limits, client-side timeout, output truncation, teardown on every path, a session cap | `_create`, `_write`, `_exec`, `_destroy` | Docker (S.1), Modal (S.2), AWS (S.3), RunPod (S.4) |
 | Deploy target | `DeployTarget` | render, apply, readiness, the anonymous-refusal check, contract and bench gates, teardown when a gate fails | `_render`, `_apply`, `_endpoint`, `_destroy` | Compose (I.1), AWS (I.3), Modal (I.4) |
 
-`swiftannotate.connectors` holds what the families share: `RetryPolicy` and the
-`PerLoop` client helper. Every family base follows the same rules:
+`swiftannotate.connectors` holds what the families share:
+
+```python
+@dataclass(frozen=True)
+class RetryPolicy:
+    max_attempts: int = 4
+    base_delay: float = 1.0
+    max_delay: float = 30.0
+    def delay(self, attempt: int) -> float: ...   # full jitter: uniform(0, min(max_delay, base_delay * 2 ** (attempt - 1)))
+
+class PerLoop(Generic[ClientT]):
+    def __init__(self, open: Callable[[], ClientT], close: Callable[[ClientT], Awaitable[object]] | None = None): ...
+    async def get(self) -> ClientT: ...           # the running loop's client
+```
+
+`PerLoop.get` opens a client on the first call in each event loop and keeps it
+for that loop. When `asyncio.run` ends the loop, `close` runs on the loop's
+client while the loop can still run it. `open` is synchronous, so two tasks that
+ask at once can't open two clients. Pass `close=None` when the caller owns the
+client, as with `OpenAIBackend(http_client=...)`.
+
+Every family base follows the same rules:
 
 - **Hooks only.** The public methods live on the base and are not overridden. A
   hook does one provider operation and nothing else: no retry loop, no
@@ -148,7 +168,10 @@ connector.
   by the runner.
 - **A contract suite earns a registry entry.** `swiftannotate.testing.contracts`
   has one pytest class per family. An integration's test module subclasses it
-  and provides a `connector` fixture. Source and store contracts run offline.
+  and overrides the `connector` fixture. The fixture returns a function, because
+  a contract needs more than one connector per test: `SourceContract` calls it
+  with rows to get a source over them, and `StoreContract` calls it for each new
+  handle onto one store. Source and store contracts run offline.
   Backend, sandbox, and deploy-target contracts run against real services in the
   contract workflow.
 
@@ -223,12 +246,6 @@ class Sandbox(Connector):
 ## Backends (`swiftannotate.backends`)
 
 ```python
-@dataclass(frozen=True)
-class RetryPolicy:
-    max_attempts: int = 4
-    base_delay: float = 1.0
-    max_delay: float = 30.0
-
 class Backend(ABC):                     # the inference connector family
     def __init__(self, *, retry: RetryPolicy = RetryPolicy()): ...
     async def complete(self, messages: Sequence[Message], output_type: type[ModelT]) -> Output[ModelT]: ...
@@ -303,10 +320,10 @@ OpenAIBackend(model, *, provider: str | Provider = "openai", base_url=None, api_
 - `http_client` takes an `httpx2.AsyncClient` for proxies, custom TLS, or a
   mock transport in tests. The backend still owns the URL, key, timeout, and
   retries (SDK retries off). The caller owns the client and closes it.
-- Each event loop gets its own SDK client, because pooled connections belong to
-  the loop that opened them. The backend closes a loop's client when
-  `asyncio.run` shuts that loop down, so one backend serves successive
-  `label_dataset_sync` calls.
+- Each event loop gets its own SDK client through `PerLoop`, because pooled
+  connections belong to the loop that opened them. The backend closes a loop's
+  client when `asyncio.run` shuts that loop down, so one backend serves
+  successive `label_dataset_sync` calls.
 - Native backends map their own errors into the same `BackendError` tree and
   share `RetryPolicy`.
 - Rejected alternative: LiteLLM as the only backend. It covers more providers,
@@ -395,7 +412,7 @@ SwiftAnnotateError
 │   │   └── OutputParseError         retryable = True (output failed schema validation)
 │   └── SandboxError             retryable = False (Phase 1; bad image, rejected limits)
 │       └── TransientSandboxError    retryable = True (provider capacity, lost session)
-└── ResumeConflictError          run directory belongs to a different labeler config
+└── ResumeConflictError          the record store belongs to a different labeler config
 ```
 
 Each connector family adds its error classes under this tree. `RetryPolicy`
@@ -676,7 +693,10 @@ def spec_of(component, *, runtime=None, **params) -> ComponentSpec   # what ever
 ```
 
 - `BUILTINS` in `components.py` maps each registry name to an import path,
-  so `build` imports a module only when a spec names it.
+  so `build` imports a module only when a spec names it. `spec_of` maps the
+  path back to the name, so a test checks that each path is where its target is
+  defined. A class that moves modules would otherwise change the type, and the
+  fingerprint, of every spec that names it.
 - `spec_of` encodes every constructor argument as JSON. A value with a `spec()`
   method becomes its spec as a nested object `{"type": ..., "version": ...,
   "params": ..., "runtime": ...}`. That covers components and value objects such
@@ -747,11 +767,11 @@ class Row:
     location: str                    # where the row came from, such as "data.jsonl:12"
     data: str | bytes | JsonDict     # one item as JSON text or a decoded object
 
-class ItemSource(ABC, Generic[ItemT]):
-    item_type: type[ItemT]
-    def __aiter__(self) -> AsyncIterator[ItemT]: ...     # template: validates each row, errors name its location
+class ItemSource(ABC, Generic[ItemT_co]):            # covariant, like Iterable
+    item_type: type[ItemT_co]
+    def __aiter__(self) -> AsyncIterator[ItemT_co]: ...  # template: validates each row, errors name its location
     def spec(self) -> ComponentSpec: ...                 # abstract
-    def _rows(self) -> AsyncIterator[Row]: ...           # hook
+    def _rows(self) -> AsyncIterator[Row]: ...           # hook: every row in order, once per pass
 
 class StoreHeader(BaseModel):        # labeler.json
     fingerprint: str
@@ -759,32 +779,43 @@ class StoreHeader(BaseModel):        # labeler.json
     swiftannotate: str               # version that created the store
 
 class RecordStore(ABC):
-    async def open(self, fingerprint: str, spec: ComponentSpec) -> None: ...   # template: claim, then raise ResumeConflictError on a mismatch
-    def existing(self) -> AsyncIterator[LabelRecord]: ...
-    async def append(self, record: LabelRecord) -> None: ...
+    async def open(self, fingerprint: str, spec: ComponentSpec) -> StoreHeader: ...   # template: claim, compare, then _open
+    def existing(self) -> AsyncIterator[LabelRecord]: ...      # in append order
+    async def append(self, record: LabelRecord) -> None: ...   # durable when it returns
     async def close(self) -> None: ...
     def spec(self) -> ComponentSpec: ...                       # abstract
-    async def _open(self) -> None: ...                         # optional hook
-    async def _close(self) -> None: ...                        # optional hook
     async def _claim(self, header: StoreHeader) -> StoreHeader: ...   # hook: store the header if none exists; return the stored one
     def _records(self) -> AsyncIterator[LabelRecord]: ...      # hook
     async def _append(self, record: LabelRecord) -> None: ...  # hook
+    async def _open(self) -> None: ...                         # optional hook: runs only after a successful claim
+    async def _close(self) -> None: ...                        # optional hook: runs only after _open
 ```
 
 - **One conflict rule for every store.** `open` builds the header, calls
-  `_claim`, and compares the stored fingerprint with its own. `_claim` is
-  create-if-absent, so two processes that open one store at the same time agree
-  on a single owner.
+  `_claim`, and compares the stored fingerprint with its own. On a mismatch it
+  raises `ResumeConflictError` before `_open` runs, so a conflicting open changes
+  nothing in another labeler's store. `_claim` is create-if-absent, so two
+  processes that open one store at the same time agree on a single owner. `open`
+  returns the stored header, which keeps the first run's runtime settings.
+- The base tracks whether the store is open. `existing` and `append` raise
+  `RuntimeError` on a closed store, and `close` on a closed store does nothing.
+  `_claim` holds nothing open when it returns, so a store needs no cleanup after
+  a conflict.
 - `label_dataset` calls `close()` when the run ends, even on error.
 - **Two implementations of each base.** Sources: `JsonlSource(path, item_type)`,
   plus any plain iterable, which `label_dataset` accepts for lists and
-  generators. Stores: `RunDirectory(path)` and `MemoryStore` in
-  `swiftannotate.testing`. Both stores pass the store contract. The platform
+  generators. Stores: `RunDirectory(path)` and `MemoryStore()` in
+  `swiftannotate.testing`. A `MemoryStore` is reopened by opening the same
+  object again. Both stores pass the store contract. The platform
   adds object-store sources and a Postgres store behind the same bases.
-- `RunDirectory`'s `_claim` writes `labeler.json` atomically: a temp file, then a
-  rename. `_open` truncates a partially written last line of `records.jsonl` and
-  opens one append handle. Each record is flushed as it is written. Opening the
-  file per record cost more CPU than the rest of the runner per item.
+- `RunDirectory`'s `_claim` writes `labeler.json` to a temp file, then hard-links
+  it into place. The link fails when `labeler.json` exists, so of two racing
+  runs exactly one claims the directory, and no reader sees a half-written file.
+  A rename would replace an existing `labeler.json` and let both runs believe
+  they own it. `_open` truncates a partially written last line of
+  `records.jsonl` and opens one append handle. Each record is flushed as it is
+  written. Opening the file per record cost more CPU than the rest of the runner
+  per item.
 - `JsonlSource` reads lazily and skips blank lines. A line that doesn't parse as
   `item_type` raises `ValueError` naming `path:line`.
 - A class in a spec, such as `item_type`, encodes as
@@ -808,7 +839,7 @@ settings are the first run's.
 - **Concurrency.** A semaphore caps items in flight. The producer waits on it
   before it starts a task, so memory doesn't grow with the size of the dataset.
 - **Resume.** Running the same command again converges. A new run directory gets
-  `labeler.json`, written atomically (temp file and rename). If `labeler.json`
+  `labeler.json`, created atomically (temp file and hard link). If `labeler.json`
   exists with another fingerprint, the run raises `ResumeConflictError`. Runtime
   settings such as a timeout or a retry policy are not part of the fingerprint,
   so changing them still resumes. A partially written last line in
@@ -871,7 +902,7 @@ swiftannotate/
   lean/            LeanProject, LeanProblem, LeanAttempt, REPL pool, comparator, Lean judges
   labeler.py       Labeler, LabelRecord and its variants, Attempt
   runner.py        label_dataset, label_dataset_sync, RunSummary
-  testing/         ScriptedBackend, MemoryStore, assert_deterministic; contracts/ with one suite per family
+  testing/         ScriptedBackend, MemoryStore, assert_deterministic; contracts/ with one suite per family (SourceContract, StoreContract)
   tasks/text.py    text classifier, response rubric judge, text code judges
   tasks/image.py   (M.1) ImageItem, captioning and classification
 ```
