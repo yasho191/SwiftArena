@@ -394,8 +394,8 @@ after any failure, so a hook never cleans up after itself.
 
 This skeleton deploys to a made-up hosting API. `PUT /apps/{name}` runs an app
 from a JSON spec, `DELETE /apps/{name}` removes it, and each app serves its
-engine under `/apps/{name}/v1`. The API reads a stored secret and passes it to
-the engine as an environment variable, which vLLM reads its key from:
+engine under `/apps/{name}/v1`. The API copies a stored secret into the
+engine's `VLLM_API_KEY` environment variable, where vLLM reads its key:
 
 ```python
 import json
@@ -468,10 +468,10 @@ class HostedTarget(DeployTarget):
 
 Its test module subclasses `DeployTargetContract`. The `connector` fixture
 returns a function that opens a new handle onto one hosting account. The
-`http_client` fixture is how the suite reaches each endpoint, and here it is a
-mock transport. In it, a `ScriptedEngine` from `swiftannotate.testing.serving`
-answers for each app the way an OpenAI-compatible engine does, and refuses a
-request without the key:
+suite reaches each endpoint through the `http_client` fixture, which here wraps
+a mock transport. Behind it, a `ScriptedEngine` from
+`swiftannotate.testing.serving` answers for each app the way an
+OpenAI-compatible engine does, and it refuses a request without the key:
 
 ```python
 import json
