@@ -25,7 +25,7 @@ BUILTINS: Mapping[str, str] = MappingProxyType(
         "labeler": "swiftannotate.labeler:Labeler",
         "openai": "swiftannotate.backends.openai:OpenAIBackend",
         "provider": "swiftannotate.backends.providers:Provider",
-        "retry_policy": "swiftannotate.backends.base:RetryPolicy",
+        "retry_policy": "swiftannotate.connectors:RetryPolicy",
         "rubric_judge": "swiftannotate.tasks.text:RubricJudge",
         "scripted": "swiftannotate.testing:ScriptedBackend",
         "text_classifier": "swiftannotate.tasks.text:TextClassifier",

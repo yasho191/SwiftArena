@@ -1,13 +1,12 @@
 import asyncio
-import random
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from dataclasses import dataclass
 from typing import TypeVar
 
 from pydantic import BaseModel, JsonValue, ValidationError
 
-from swiftannotate.components import ComponentSpec, spec_of
+from swiftannotate.components import ComponentSpec
+from swiftannotate.connectors import DEFAULT_RETRY, RetryPolicy
 from swiftannotate.errors import BackendError, OutputParseError
 from swiftannotate.types import JsonDict, Message, Output, Usage
 
@@ -32,34 +31,6 @@ _CONSTRAINT_KEYWORDS = frozenset(
     }
 )
 _NAME_MAPS = frozenset({"$defs", "definitions", "properties"})
-
-
-@dataclass(frozen=True)
-class RetryPolicy:
-    """Exponential backoff with full jitter for retryable backend errors."""
-
-    max_attempts: int = 4
-    base_delay: float = 1.0
-    max_delay: float = 30.0
-
-    def __post_init__(self) -> None:
-        if self.max_attempts < 1:
-            raise ValueError("max_attempts must be at least 1")
-
-    def delay(self, attempt: int) -> float:
-        """Seconds to wait after failed attempt number `attempt`, counting from 1."""
-        return random.uniform(0.0, min(self.max_delay, self.base_delay * 2 ** (attempt - 1)))
-
-    def spec(self) -> ComponentSpec:
-        return spec_of(
-            self,
-            max_attempts=self.max_attempts,
-            base_delay=float(self.base_delay),
-            max_delay=float(self.max_delay),
-        )
-
-
-DEFAULT_RETRY = RetryPolicy()
 
 
 class Backend(ABC):

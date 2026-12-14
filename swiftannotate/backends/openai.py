@@ -1,10 +1,9 @@
-import asyncio
 import json
 import os
-from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from types import MappingProxyType
-from weakref import WeakKeyDictionary
 
 import httpx2
 import openai
@@ -15,9 +14,10 @@ from openai.types.chat.chat_completion_message_function_tool_call import (
 )
 from pydantic import BaseModel, JsonValue
 
-from swiftannotate.backends.base import DEFAULT_RETRY, Backend, RetryPolicy, strip_constraints
+from swiftannotate.backends.base import Backend, strip_constraints
 from swiftannotate.backends.providers import PROVIDERS, Provider, StructuredOutput
 from swiftannotate.components import ComponentSpec, spec_of
+from swiftannotate.connectors import DEFAULT_RETRY, PerLoop, RetryPolicy
 from swiftannotate.errors import BackendError, OutputParseError, TransientBackendError
 from swiftannotate.types import JsonDict, Message, Output, Usage
 
@@ -116,37 +116,17 @@ class OpenAIBackend(Backend):
         self.params = dict(params or {})
         self.timeout = float(timeout)
         self._strategy = STRATEGIES[self.provider.structured_output]
-        self._api_key = _api_key(self.provider, api_key)
-        self._http_client = http_client
-        self._clients: WeakKeyDictionary[
-            asyncio.AbstractEventLoop, tuple[openai.AsyncOpenAI, AsyncGenerator[None]]
-        ] = WeakKeyDictionary()
-
-    async def _client(self) -> openai.AsyncOpenAI:
-        # Pooled connections belong to the event loop that opened them, so each loop gets its
-        # own client. A second `asyncio.run` would otherwise fail with "Event loop is closed".
-        loop = asyncio.get_running_loop()
-        if loop not in self._clients:
-            client = openai.AsyncOpenAI(
-                api_key=self._api_key,
-                base_url=self.base_url or self.provider.base_url,
+        self._client = PerLoop(
+            partial(
+                openai.AsyncOpenAI,
+                api_key=_api_key(self.provider, api_key),
+                base_url=base_url or self.provider.base_url,
                 timeout=self.timeout,
                 max_retries=0,
-                http_client=self._http_client,
-            )
-            lifetime = self._close_at_loop_shutdown(client)
-            await anext(lifetime)
-            self._clients[loop] = (client, lifetime)
-        return self._clients[loop][0]
-
-    async def _close_at_loop_shutdown(self, client: openai.AsyncOpenAI) -> AsyncGenerator[None]:
-        # `asyncio.run` finalizes live async generators before it closes the loop, so this
-        # `finally` closes the loop's connections while the loop can still run.
-        try:
-            yield
-        finally:
-            if self._http_client is None:
-                await client.close()
+                http_client=http_client,
+            ),
+            close=openai.AsyncOpenAI.close if http_client is None else None,
+        )
 
     async def _complete(
         self, messages: Sequence[Message], output_type: type[BaseModel]
@@ -158,7 +138,7 @@ class OpenAIBackend(Backend):
             **self._strategy.build_request(wire_messages, output_type),
         }
         try:
-            client = await self._client()
+            client = await self._client.get()
             completion = await client.post("/chat/completions", body=body, cast_to=ChatCompletion)
         except openai.OpenAIError as error:
             raise _backend_error(error) from error

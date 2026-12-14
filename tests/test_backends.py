@@ -3,8 +3,9 @@ from collections.abc import Sequence
 import pytest
 from pydantic import BaseModel, JsonValue
 
-from swiftannotate.backends import Backend, RetryPolicy
+from swiftannotate.backends import Backend
 from swiftannotate.components import ComponentSpec
+from swiftannotate.connectors import RetryPolicy
 from swiftannotate.errors import BackendError, OutputParseError, TransientBackendError
 from swiftannotate.testing import ScriptedBackend
 from swiftannotate.types import Message, Output, Usage

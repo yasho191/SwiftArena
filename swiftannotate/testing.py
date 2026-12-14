@@ -6,8 +6,9 @@ from typing import TypeVar
 from pydantic import BaseModel, JsonValue
 
 from swiftannotate.annotators import Annotator
-from swiftannotate.backends.base import Backend, RetryPolicy
+from swiftannotate.backends.base import Backend
 from swiftannotate.components import ComponentSpec, RunContext, spec_of
+from swiftannotate.connectors import RetryPolicy
 from swiftannotate.types import Item, Message, Output, Usage
 
 ItemT = TypeVar("ItemT", bound=Item)

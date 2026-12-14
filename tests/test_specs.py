@@ -2,8 +2,9 @@ import pytest
 from pydantic import BaseModel
 
 from swiftannotate.annotators import LLMAnnotator, LLMValidator
-from swiftannotate.backends import OpenAIBackend, Provider, RetryPolicy
+from swiftannotate.backends import OpenAIBackend, Provider
 from swiftannotate.components import Component, ComponentSpec, build
+from swiftannotate.connectors import RetryPolicy
 from swiftannotate.judges import code_judge
 from swiftannotate.labeler import Labeler
 from swiftannotate.tasks import (

@@ -11,8 +11,9 @@ import httpx2
 import pytest
 from pydantic import BaseModel, Field
 
-from swiftannotate.backends import OpenAIBackend, Provider, RetryPolicy, StructuredOutput
+from swiftannotate.backends import OpenAIBackend, Provider, StructuredOutput
 from swiftannotate.components import ComponentSpec, build
+from swiftannotate.connectors import RetryPolicy
 from swiftannotate.errors import (
     BackendError,
     OutputParseError,

@@ -5,10 +5,10 @@ from swiftannotate.backends import (
     Backend,
     OpenAIBackend,
     Provider,
-    RetryPolicy,
     StructuredOutput,
 )
 from swiftannotate.components import ComponentSpec, InMemoryJournal, Journal, RunContext, build
+from swiftannotate.connectors import PerLoop, RetryPolicy
 from swiftannotate.errors import (
     BackendError,
     ItemError,
@@ -82,6 +82,7 @@ __all__ = [
     "OpenAIBackend",
     "Output",
     "OutputParseError",
+    "PerLoop",
     "PromptResponse",
     "Provider",
     "RecordStore",
