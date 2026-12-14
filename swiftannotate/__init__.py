@@ -29,6 +29,7 @@ from swiftannotate.labeler import (
     Unvalidated,
 )
 from swiftannotate.runner import RunSummary, label_dataset, label_dataset_sync
+from swiftannotate.serving import DeployError, DeployTarget, GateError, ModelEntry, load_models
 from swiftannotate.sources import ItemSource, JsonlSource, Row
 from swiftannotate.stores import RecordStore, RunDirectory, StoreHeader
 from swiftannotate.tasks import (
@@ -64,8 +65,11 @@ __all__ = [
     "ClassificationValidator",
     "CodeJudge",
     "ComponentSpec",
+    "DeployError",
+    "DeployTarget",
     "Failed",
     "Feedback",
+    "GateError",
     "InMemoryJournal",
     "Item",
     "ItemError",
@@ -79,6 +83,7 @@ __all__ = [
     "LabelRecord",
     "Labeler",
     "Message",
+    "ModelEntry",
     "OpenAIBackend",
     "Output",
     "OutputParseError",
@@ -113,6 +118,7 @@ __all__ = [
     "json_valid",
     "label_dataset",
     "label_dataset_sync",
+    "load_models",
     "prompt_responses",
     "regex_answer",
 ]

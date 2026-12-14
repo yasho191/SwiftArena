@@ -1,8 +1,15 @@
+import asyncio
+import ipaddress
+import logging
+from abc import ABC, abstractmethod
 from collections.abc import Mapping
+from contextlib import AsyncExitStack
 from pathlib import Path
 from types import MappingProxyType
 from typing import Literal, Self
+from urllib.parse import urlsplit
 
+import httpx2
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -13,7 +20,26 @@ from pydantic import (
     model_validator,
 )
 
+from swiftannotate.backends.openai import OpenAIBackend
+from swiftannotate.backends.providers import Provider
+from swiftannotate.components import ComponentSpec
+from swiftannotate.connectors import RetryPolicy
+from swiftannotate.errors import BackendError, SwiftAnnotateError
+from swiftannotate.serving.bench import bench, key_headers
+from swiftannotate.types import Message, Score
+
+logger = logging.getLogger("swiftannotate")
+
 Engine = Literal["vllm", "ollama"]
+Gate = Literal["anonymous", "contract", "bench"]
+
+BENCH_FLOOR = 0.8
+_POLL_S = 2.0
+_CONTRACT_RETRY = RetryPolicy(max_attempts=3, base_delay=0.5)
+_CONTRACT_PROMPT = [
+    Message.system("Score how well the reply answers the question, from 0 to 1."),
+    Message.user("Question: What is 2 + 2?\nReply: 4"),
+]
 
 
 class ModelEntry(BaseModel):
@@ -61,3 +87,177 @@ def load_models(path: str | Path) -> Mapping[str, ModelEntry]:
         except ValidationError as error:
             raise ValueError(f"{path}: {name}: {error}") from error
     return MappingProxyType(entries)
+
+
+class DeployError(SwiftAnnotateError):
+    """A deploy or teardown step failed."""
+
+
+class GateError(DeployError):
+    """A deployed endpoint failed the gate that `gate` names; the deploy was torn down."""
+
+    def __init__(self, gate: Gate, message: str) -> None:
+        super().__init__(f"{gate} gate: {message}")
+        self.gate: Gate = gate
+
+
+class DeployTarget(ABC):
+    """Serves models on infrastructure it creates and names; a subclass writes the hooks."""
+
+    def __init__(
+        self, *, ready_timeout: float = 1800.0, http_client: httpx2.AsyncClient | None = None
+    ) -> None:
+        self.ready_timeout = float(ready_timeout)
+        self.http_client = http_client
+
+    def render(self, model: ModelEntry) -> Mapping[str, str]:
+        """The files that serve `model`, by path; they name credentials and never hold one."""
+        return MappingProxyType(dict(self._render(model)))
+
+    async def deploy(self, model: ModelEntry) -> Provider:
+        """Serve `model`, pass the gates, and return its endpoint; any failure tears it down."""
+        files = self.render(model)
+        try:
+            await self._apply(model, files)
+            provider = await self._endpoint(model)
+            async with AsyncExitStack() as stack:
+                http = self.http_client
+                if http is None:
+                    http = await stack.enter_async_context(httpx2.AsyncClient())
+                await _wait_until_listed(http, provider, model, self.ready_timeout)
+                await _refuses_anonymous(http, provider)
+                await _passes_contract(http, provider, model)
+                await _meets_baseline(http, provider, model)
+        except BaseException:
+            await self._destroy(model)
+            raise
+        return provider
+
+    async def teardown(self, model: ModelEntry) -> None:
+        """Remove what this target created for `model`; with nothing deployed, do nothing."""
+        await self._destroy(model)
+
+    @abstractmethod
+    def spec(self) -> ComponentSpec: ...
+
+    @abstractmethod
+    def _render(self, model: ModelEntry) -> Mapping[str, str]:
+        """The files that serve `model`, from the entry alone, so the output is golden-tested."""
+
+    @abstractmethod
+    async def _apply(self, model: ModelEntry, files: Mapping[str, str]) -> None:
+        """Create or update what serves `model` from `files`, named so `_destroy` finds it."""
+
+    @abstractmethod
+    async def _endpoint(self, model: ModelEntry) -> Provider:
+        """Where `model` is served and which env var holds its key, read from what is running."""
+
+    @abstractmethod
+    async def _destroy(self, model: ModelEntry) -> None:
+        """Remove what `_apply` created for `model` and nothing else; absent resources are fine."""
+
+
+class _Listed(BaseModel):
+    id: str
+
+
+class _Models(BaseModel):
+    data: list[_Listed]
+
+
+async def _wait_until_listed(
+    http: httpx2.AsyncClient, provider: Provider, model: ModelEntry, timeout: float
+) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not await _lists(http, provider, model):
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            raise DeployError(f"{provider.base_url} did not list {model.model} in {timeout:g} s")
+        await asyncio.sleep(min(_POLL_S, remaining))
+
+
+async def _lists(http: httpx2.AsyncClient, provider: Provider, model: ModelEntry) -> bool:
+    try:
+        response = await http.get(f"{provider.base_url}/models", headers=key_headers(provider))
+    except httpx2.TransportError:
+        return False
+    if response.status_code in (401, 403):
+        raise DeployError(f"{provider.base_url} refused the key in {provider.api_key_env}")
+    if response.status_code != 200:
+        return False
+    try:
+        listed = _Models.model_validate_json(response.content)
+    except ValidationError:
+        return False
+    return model.model in {entry.id for entry in listed.data}
+
+
+async def _refuses_anonymous(http: httpx2.AsyncClient, provider: Provider) -> None:
+    if provider.api_key_env is None:
+        if not _is_loopback(provider.base_url):
+            raise GateError(
+                "anonymous", f"{provider.base_url} takes no key, so it must be on loopback"
+            )
+        return
+    probes = [
+        http.build_request("GET", f"{provider.base_url}/models"),
+        http.build_request(
+            "POST",
+            f"{provider.base_url}/chat/completions",
+            json={"model": "any", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1},
+        ),
+    ]
+    for probe in probes:
+        try:
+            response = await http.send(probe)
+        except httpx2.TransportError as error:
+            raise GateError("anonymous", f"{probe.url} without a key: {error!r}") from error
+        if response.status_code not in (401, 403):
+            raise GateError(
+                "anonymous", f"{probe.url} answered a request without a key: {response.status_code}"
+            )
+
+
+def _is_loopback(url: str) -> bool:
+    try:
+        return ipaddress.ip_address(urlsplit(url).hostname or "").is_loopback
+    except ValueError:
+        return False
+
+
+async def _passes_contract(http: httpx2.AsyncClient, provider: Provider, model: ModelEntry) -> None:
+    backend = OpenAIBackend(model.model, provider=provider, http_client=http, retry=_CONTRACT_RETRY)
+    try:
+        output = await backend.complete(_CONTRACT_PROMPT, Score)
+    except BackendError as error:
+        raise GateError("contract", f"a structured call failed: {error}") from error
+    if output.usage.output_tokens == 0:
+        raise GateError("contract", "a structured call reported no output tokens")
+
+
+async def _meets_baseline(http: httpx2.AsyncClient, provider: Provider, model: ModelEntry) -> None:
+    try:
+        result = await bench(provider, model.model, http_client=http)
+    except httpx2.HTTPError as error:
+        raise GateError("bench", repr(error)) from error
+    measured = result.output_tokens_per_s
+    if model.baseline_tokens_per_s is None:
+        logger.warning(
+            "%s has no baseline: it served %.1f output tokens/s; record "
+            "baseline_tokens_per_s: %.1f in its models.yaml entry",
+            model.name,
+            measured,
+            measured,
+        )
+        return
+    floor = BENCH_FLOOR * model.baseline_tokens_per_s
+    if measured < floor:
+        raise GateError(
+            "bench",
+            f"{measured:.1f} output tokens/s is below {floor:.1f}, "
+            f"{BENCH_FLOOR:.0%} of the {model.baseline_tokens_per_s:g} baseline",
+        )
+    logger.info(
+        "%s served %.1f output tokens/s against a floor of %.1f", model.name, measured, floor
+    )
