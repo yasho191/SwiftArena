@@ -25,6 +25,48 @@ jobs:
       - run: docker version
       - run: pytest -m live tests/sandboxes -v
 
+  sandbox-modal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # One run at a time, so the contract's count of open sandboxes in the app sees only its own.
+    concurrency:
+      group: sandbox-modal
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[dev,modal]"
+      - name: Type-check the Modal calls against the real SDK, and run the offline tests with it
+        run: mypy && pytest tests/sandboxes/test_modal_sandbox.py
+      - name: Check for the Modal token
+        id: token
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: |
+          if [ -n "$MODAL_TOKEN_ID" ] && [ -n "$MODAL_TOKEN_SECRET" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          elif [ -z "$MODAL_TOKEN_ID" ] && [ -z "$MODAL_TOKEN_SECRET" ]; then
+            message="Skipped the live Modal contract: the MODAL_TOKEN_ID and MODAL_TOKEN_SECRET repository secrets are not set"
+            echo "$message"
+            echo "::notice title=sandbox-modal::$message"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error title=sandbox-modal::Only one of MODAL_TOKEN_ID and MODAL_TOKEN_SECRET is set; set both"
+            exit 1
+          fi
+      - name: Run the sandbox contract on Modal
+        if: steps.token.outputs.present == 'true'
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: pytest -m live tests/sandboxes/test_modal_sandbox_live.py -v
+
   serving-compose:
     runs-on: ubuntu-latest
     timeout-minutes: 40
