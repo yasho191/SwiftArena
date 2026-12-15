@@ -17,8 +17,8 @@ GITHUB_THUMBPRINTS = (
 )
 HEADER = """\
 # The AWS stack FargateSandbox runs jobs on. Rendered from swiftarena/sandboxes/fargate_stack.py by
-# scripts/render_golden.py; edit that file, not this one. Deploy it with your own credentials:
-# see "Setting up AWS" under FargateSandbox in docs/src/design.md.
+# scripts/render_golden.py; edit that file, not this one. Deploy it with your own credentials,
+# as docs/src/design.md#fargate-aws-setup describes.
 """
 VERSION = "2012-10-17"
 

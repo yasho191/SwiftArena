@@ -160,10 +160,18 @@ teardown after a failure, and an egress probe that must fail to connect.
 - [ ] Live: the contract suite against Docker in the `sandbox-docker` job of `.github/workflows/live.yml`.
 - [ ] Perf: one-shot job latency, and job throughput at `max_sessions` 1, 4, and 8, recorded as the baseline.
 
-### S.2 Modal, S.3 AWS Fargate, S.4 RunPod
-- [ ] Files: `swiftarena/sandboxes/{modal,fargate,runpod}.py`, extras, contract entries.
-- [ ] Change: one subclass each. S.3 decides how jobs are delivered and collected, keeping a subnet with no route out, no task IAM role, and results read from outside the task.
+### S.2 Modal, S.4 RunPod
+- [ ] Files: `swiftarena/sandboxes/{modal,runpod}.py`, extras, contract entries.
+- [ ] Change: one subclass each.
 - [ ] Live: the contract suite against each service. RunPod ships only if its egress probe passes.
+- [ ] Perf: job latency and throughput against the S.1 baseline.
+
+### S.3 AWS Fargate
+- [x] Files: `swiftarena/sandboxes/{fargate,fargate_stack}.py`, `infra/aws/fargate-sandbox.yaml`, the `aws` extra, `scripts/render_golden.py`, the `sandbox-fargate` job in `.github/workflows/live.yml`, tests.
+- [x] Change: `FargateSandbox`, one Fargate task per session from the stack's task definition. Jobs arrive in `RunTask` overrides; the exit code comes from `DescribeTasks` and the output from a relay container's log stream. The base gains one-command sessions, the `_launch` hook, and timeouts the provider enforces.
+- [x] Result: run agent-written code in a fresh microVM with no task role, on a subnet whose only reachable addresses are the ECR, S3, and CloudWatch Logs endpoints, with results the job can't forge.
+- [x] Unit: the real relay and job scripts under `sh` against a local stand-in for ECS, CloudFormation, and CloudWatch Logs checked against botocore's models: files, stdin, exit codes, frame-shaped and binary output, truncation, timeouts, task sizes, the overrides cap, the image and task definition checks, error mapping, and stopped tasks on cancel and on a lost `RunTask` reply. The rendered template matches the committed one and keeps its network and IAM rules.
+- [ ] Live: the contract suite and the task probes in the `sandbox-fargate` job, once the owner deploys the stack and sets its variables.
 - [ ] Perf: job latency and throughput against the S.1 baseline.
 
 ## Verifier packs

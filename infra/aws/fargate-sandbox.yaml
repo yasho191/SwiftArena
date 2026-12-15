@@ -1,6 +1,6 @@
 # The AWS stack FargateSandbox runs jobs on. Rendered from swiftarena/sandboxes/fargate_stack.py by
-# scripts/render_golden.py; edit that file, not this one. Deploy it with your own credentials:
-# see "Setting up AWS" under FargateSandbox in docs/src/design.md.
+# scripts/render_golden.py; edit that file, not this one. Deploy it with your own credentials,
+# as docs/src/design.md#fargate-aws-setup describes.
 AWSTemplateFormatVersion: '2010-09-09'
 Description: 'SwiftArena FargateSandbox: one task per job, no task role, and a subnet whose only reachable
   addresses are the ECR, S3, and CloudWatch Logs endpoints.'
