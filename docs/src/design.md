@@ -252,7 +252,7 @@ connector.
 | Inference | `Backend` | retries, parsing into the output type, usage across attempts | `_complete` | `OpenAIBackend` (0.3); `AnthropicBackend`, `BedrockBackend` (N.1, N.2) |
 | Item source | `ItemSource` | validation into `item_type`, errors that name the row's location | `_rows` | `JsonlSource` (0.7); object stores and Hugging Face later |
 | Record store, in `swiftarena.annotate` | `RecordStore` | the fingerprint check, `ResumeConflictError`, the stored header, open and closed state | `_claim`, `_records`, `_append`; optional `_open`, `_close` | `RunDirectory`, `MemoryStore` (0.7); Postgres (P.2) |
-| Sandbox | `Sandbox` | the pinned-image check, file paths kept in `/workspace`, the client-side timeout, output truncation, teardown on every path, a session cap, retries of whole one-shot jobs | `_create`, `_write`, `_exec`, `_destroy` | `DockerSandbox`, `ScriptedSandbox` (S.1); Modal (S.2), AWS (S.3), RunPod (S.4) |
+| Sandbox | `Sandbox` | the pinned-image check, file paths kept in `/workspace`, the client-side timeout, output truncation, teardown on every path, a session cap, retries of whole one-shot jobs, one-command sessions | `_create`, `_write`, `_exec`, `_destroy`; optional `_launch` | `DockerSandbox`, `ScriptedSandbox` (S.1); Modal (S.2), AWS (S.3), RunPod (S.4) |
 | Deploy target | `DeployTarget` | render, apply, readiness, the anonymous-refusal check, contract and bench gates, teardown when any step fails | `_render`, `_apply`, `_endpoint`, `_destroy` | `ComposeTarget` (I.1); AWS (I.3), Modal (I.4) |
 
 `swiftarena.connectors` holds what the families share:
@@ -384,14 +384,16 @@ class JobResult:
 
 class Sandbox(ABC):
     timeout_grace_s: ClassVar[float] = 2.0
+    single_command: ClassVar[bool] = False    # each session runs one command
     def __init__(self, *, max_sessions: int = 4, retry: RetryPolicy = RetryPolicy()): ...
     async def run(self, job: Job) -> JobResult: ...       # template: a fresh session, write, exec, destroy
     def session(self, image: str, limits: Limits = Limits()) -> AsyncContextManager[Session]: ...   # template: one warm container
     def spec(self) -> ComponentSpec: ...                  # abstract
     async def _create(self, image: str, limits: Limits) -> str: ...                 # hook: an isolated session with no network; returns its id
     async def _write(self, session: str, files: Mapping[str, bytes]) -> None: ...   # hook: relative paths under /workspace
+    async def _launch(self, session: str, command: Sequence[str], stdin: bytes) -> None: ...  # optional hook: boot before timeout_s counts
     async def _exec(self, session: str, command: Sequence[str], stdin: bytes,
-                    stdout: OutputCapture, stderr: OutputCapture) -> int: ...       # hook: streams output, returns the exit code
+                    stdout: OutputCapture, stderr: OutputCapture) -> int | None: ...  # hook: streams output, returns the exit code, or None if the provider stopped it at timeout_s
     async def _destroy(self, session: str) -> None: ...                             # hook: a session already gone is not an error
 
 class Session:
@@ -410,7 +412,10 @@ class OutputCapture:                      # one output stream, kept up to a byte
   as a sandbox.
 - **Fresh per session.** Nothing one job writes is visible to a later job. A
   session is one warm container. Its files and processes stay between `exec`
-  calls until its `async with` block ends, and two sessions share nothing.
+  calls until its `async with` block ends, and two sessions share nothing. A
+  provider that can't reach a machine once it boots sets `single_command`.
+  Then each session runs one command, and a second `exec` or `write` raises
+  `RuntimeError`.
 - **Results are collected from outside.** The exit code and output come from the
   provider's API, never from a file the job wrote. What the job prints is still
   under its control, so judges that run tests own their exploit fixtures, as the
@@ -420,8 +425,11 @@ class OutputCapture:                      # one output stream, kept up to a byte
   implementation's `timeout_grace_s`, which covers the provider's time to start
   and stop a command. After that, it returns `timed_out=True` with the output
   printed so far. A `TimeoutError` that a hook raises is an error, not a timed-out
-  job. The provider may still run a timed-out command, so the session then
-  refuses more commands with `RuntimeError`. Open a new session.
+  job. A provider that enforces the timeout itself returns `None` from `_exec`,
+  which is a timed-out command too. A provider that boots a machine per command
+  does it in `_launch`, before `timeout_s` and `seconds` start counting. The
+  provider may still run a timed-out command, so the session then refuses more
+  commands with `RuntimeError`. Open a new session.
 - **Retries.** `run` reruns the whole job in a new session when a hook raises
   `TransientSandboxError`. A session is never retried, because its state can't
   be replayed. A `_destroy` that fails raises a non-retryable `SandboxError`,
@@ -443,8 +451,9 @@ class OutputCapture:                      # one output stream, kept up to a byte
   IPv6, the cloud metadata address, a DNS lookup, and a DNS query over UDP. Each
   must fail while a loopback connection works. The suite also checks the memory
   limit, the timeout, truncation, isolation between jobs and between sessions,
-  and that no session outlives a job that passes, fails, times out, is
-  cancelled, or raises in its block. The `sandbox-docker` job in
+  files kept between the commands of a warm session or a second command refused
+  in a one-command session, and that no session outlives a job that passes,
+  fails, times out, is cancelled, or raises in its block. The `sandbox-docker` job in
   `.github/workflows/live.yml` runs `pytest -m live tests/sandboxes` on every
   pull request and push to `main`. Without Docker, the live tests skip, except
   in CI, where they fail.
@@ -514,7 +523,7 @@ job's image:
   client reads it with `GetLogEvents` and takes the exit code of the `job`
   container from `DescribeTasks`.
 - **Timeouts.** A session runs one command, so `single_command` is true. The
-  new `_start` hook boots the task and returns once the `job` container runs,
+  new `_launch` hook boots the task and returns once the `job` container runs,
   so neither the boot nor the image pull counts against `timeout_s` or
   `seconds`. Then `_exec` polls the task. At `timeout_s` it stops the task,
   collects the output printed so far, and returns `None`, which the base
