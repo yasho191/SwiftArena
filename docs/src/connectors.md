@@ -11,7 +11,7 @@ to add one. This page gives you the code to start from: a skeleton for each
 family, with its test module. The docs tests run every skeleton and its tests,
 so the skeletons can't drift from the bases.
 
-[Connectors](design.md#connectors-swiftarenaconnectors) in the design lists
+[Connectors](design.md#connectors) in the design lists
 each family's template and hooks. The
 [connector diagram](architecture.md#every-connector-fills-in-the-same-template)
 shows them side by side.
@@ -270,9 +270,10 @@ class TestJsonDirectorySource(SourceContract):
 
 ## Record store
 
-A record store keeps one labeler configuration's records. Write `_claim`,
-`_records`, `_append`, and `spec()`, plus `_open` and `_close` if the store holds
-a connection:
+A record store keeps one labeler configuration's records. Its base lives in
+SwiftAnnotate, `swiftarena.annotate`, because a store holds label records. Write
+`_claim`, `_records`, `_append`, and `spec()`, plus `_open` and `_close` if the
+store holds a connection:
 
 - `_claim` stores the header only if the store has none, in one atomic step, and
   returns the stored header. Two processes that claim at once must agree on one
@@ -293,8 +294,8 @@ from pathlib import Path
 
 from swiftarena import ComponentSpec
 from swiftarena.annotate import LabelRecord, RecordStore, StoreHeader
-from swiftarena.components import spec_of
 from swiftarena.annotate.labeler import LABEL_RECORD
+from swiftarena.components import spec_of
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS header (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL);
@@ -639,7 +640,7 @@ class TestJobsApiSandboxContract(SandboxContract):
         return listed
 ```
 
-See [Sandboxes](design.md#sandboxes-swiftarenasandboxes) in the design.
+See [Sandboxes](design.md#sandboxes) in the design.
 
 ## Deploy target
 

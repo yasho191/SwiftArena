@@ -1,11 +1,57 @@
 # Design
 
-SwiftAnnotate is an open-source, self-hostable framework for producing training
-signal for RL on LLMs and LLM agents: rewards, preferences, and step-level labels,
-plus quality control on that signal. Text comes first: prompt and response pairs,
-then multi-turn agent trajectories. Images, audio, and video come later, using
-the same core. Offline labeling comes first. Online reward serving reuses the
-same components later.
+SwiftArena is an open-source, self-hostable RL gym framework for LLM agents. It
+gives a training loop what it needs from outside the trainer: items to learn
+from, models to call, sandboxes for untrusted code, inference infra for open
+models, and rewards and labels on what the models produce. Training is out of
+scope. TRL, verl, or OpenRLHF train on what SwiftArena emits.
+
+SwiftArena is one distribution, `swiftarena`, made of a core and the components
+built on it. SwiftAnnotate, in `swiftarena.annotate`, is the first component. It
+is the labeling and reward layer: judges, validators, the labeler, record
+stores, and dataset runs that resume after a crash. Text comes first: prompt and
+response pairs, then multi-turn agent trajectories. Images, audio, and video
+come later on the same core. Offline labeling comes first. Online reward serving
+reuses the same components later.
+
+This page has two parts. [Core](#core) covers the `swiftarena` package, and
+[Annotate](#annotate) covers SwiftAnnotate.
+
+## Packages and the dependency rule
+
+| Package | Part | Holds | Public API |
+|---|---|---|---|
+| `swiftarena` | Core | What any RL-gym component needs: types, errors, component specs and the registry, connector helpers, backends, sources, sandboxes, serving, and the scripted fakes and contract suites in `swiftarena.testing` | `swiftarena.__all__` |
+| `swiftarena.annotate` | Annotate (SwiftAnnotate) | Labels and rewards: annotators, validators, judges, the run context, the labeler and its records, record stores, dataset runs, and tasks. `swiftarena.annotate.testing` holds `MemoryStore`, `assert_deterministic`, and `StoreContract`. The Lean pack and the other verifier packs land here. | `swiftarena.annotate.__all__` |
+
+Dependencies point one way. A component imports the core, and the core never
+imports a component, not even under `TYPE_CHECKING`. `tests/test_layering.py`
+enforces the rule in two ways. No core file imports `swiftarena.annotate`, and
+importing every core module loads no `swiftarena.annotate` module.
+
+The registry is the one place where the core names a component. `BUILTINS`
+maps names such as `labeler` to import-path strings, and `build` imports a
+module only when a spec names it. A stored spec therefore rebuilds without the
+caller importing the component first.
+
+A module belongs in the core when a component other than SwiftAnnotate would
+need it. Otherwise it belongs to the component that uses it. Each borderline
+name went where its users are:
+
+- `Item` and `PromptResponse` stay in the core. Sources yield them, and the
+  source contract runs on them.
+- `Score` lives in `swiftarena.annotate`. Judges return it, validators return
+  it, and the run context rebuilds it from the journal. No core module reads it.
+- `RunContext` and the journal live in `swiftarena.annotate`. Their methods run
+  annotators and validators.
+- `Undecidable` and `ResumeConflictError` live in `swiftarena.annotate.errors`.
+  Judges raise the first, and record stores raise the second.
+- The scripted fakes split by what they fake. `ScriptedBackend` and
+  `ScriptedSandbox` fake core connectors, so they stay in `swiftarena.testing`.
+  `MemoryStore` holds label records, so it lives in `swiftarena.annotate.testing`.
+
+A name moves down into the core when a second component needs it. A move down
+keeps dependencies one-way, so it needs no other change.
 
 ## Goals
 
@@ -16,9 +62,9 @@ same components later.
   resume and duplicate detection. Beyond tens of millions of items, shard the run.
 - Every label traces back to the models, prompts, and settings that produced it.
 - Tests run without network or GPUs.
-- The core knows no modality and no domain. Text tasks ship first. Other
-  modalities (images, audio, video) and domain verifier packs (math, code, Lean)
-  plug in without changing the core.
+- Neither the core nor SwiftAnnotate knows a modality or a domain. Text tasks
+  ship first. Other modalities (images, audio, video) and domain verifier packs
+  (math, code, Lean) plug in without changing either.
 
 ## Non-goals
 
@@ -37,23 +83,29 @@ items ──▶ label_dataset ──▶ Labeler ──▶ Annotator ──▶ Ba
          run directory (labeler.json, records.jsonl)
 ```
 
-| Piece | Owns | Depends on |
-|---|---|---|
-| `Backend` | One model call that returns validated structured output. Retries and provider quirks. | Messages, output type |
-| `Annotator` | Turns an item into a label. A judge is an annotator whose label is a `Score`. Code or model. | Backend, or nothing for code |
-| `Validator` | Scores a label in `[0, 1]` with a reason. Code or model. | Backend, or nothing for code |
-| `Labeler` | Per-item policy. Annotate, validate, retry with the critique as feedback. | Annotator, Validator |
-| `label_dataset` | Streaming, concurrency, resume, progress, the run directory. | Labeler |
+| Piece | Part | Owns | Depends on |
+|---|---|---|---|
+| `Backend` | Core | One model call that returns validated structured output. Retries and provider quirks. | Messages, output type |
+| `Annotator` | Annotate | Turns an item into a label. A judge is an annotator whose label is a `Score`. Code or model. | Backend, or nothing for code |
+| `Validator` | Annotate | Scores a label in `[0, 1]` with a reason. Code or model. | Backend, or nothing for code |
+| `Labeler` | Annotate | Per-item policy. Annotate, validate, retry with the critique as feedback. | Annotator, Validator |
+| `label_dataset` | Annotate | Streaming, concurrency, resume, progress, the run directory. | Labeler |
 
-The Labeler labels one item at a time, so it can serve as an online reward
-function without a dataset run.
+The items come from a core `ItemSource` or any iterable, and the run directory
+is an annotate `RecordStore`. The Labeler labels one item at a time, so it can
+serve as an online reward function without a dataset run.
 
-## Types
+## Core (`swiftarena`) {#core}
+
+This part covers the `swiftarena` package. Everything in it is public through
+`swiftarena.__all__`, except the test helpers in `swiftarena.testing`.
+
+### Types (`swiftarena.types`) {#types}
 
 Pydantic models for anything serialized or parsed at a boundary. Frozen
 dataclasses for runtime values.
 
-### `swiftarena.types`
+
 
 ```pyi
 JsonDict = dict[str, JsonValue]
@@ -91,7 +143,7 @@ breaking callers. M.1 adds `ImagePart(source, detail)`, where `source` is a path
 an http(s) URL, or a data URI that is read only when sent. M.2 and M.3 add audio
 and video parts the same way.
 
-### Trajectories (Phase 1, `swiftarena.trajectory`)
+#### Trajectories (Phase 1, `swiftarena.trajectory`)
 
 Phase 1 adds `role="tool"`, `ToolCall`, and `tool_calls` / `tool_call_id` to
 `Message`, so prompts and agent transcripts share one conversation model.
@@ -105,7 +157,87 @@ class Trajectory(Item):      task: TaskSpec; messages: list[Message]; outcome: O
 A step is one assistant message plus the tool results that answer it.
 `Trajectory.steps()` derives them, and step labels refer to steps by index.
 
-## Connectors (`swiftarena.connectors`)
+### Errors (`swiftarena.errors`) {#errors}
+
+```
+SwiftArenaError
+├── ItemError                    this item cannot be processed; recorded as failed, run continues
+│   ├── Undecidable              annotate: a judge cannot score this item; Fallback catches it
+│   ├── BackendError             retryable = False (auth, bad request)
+│   │   ├── TransientBackendError    retryable = True (408, 409, 429, 5xx, timeout, connection)
+│   │   └── OutputParseError         retryable = True (output failed schema validation)
+│   └── SandboxError             retryable = False (bad or unpinned image, rejected job, a failed teardown)
+│       └── TransientSandboxError    retryable = True (provider capacity, lost session)
+├── DeployError                  a deploy or teardown step failed; a failed deploy is torn down
+│   └── GateError                a deployed endpoint failed a gate; `gate` names which one
+├── BenchError                   GuideLLM could not serve the bench workload; the bench gate raises it as a GateError
+└── ResumeConflictError          annotate: the record store belongs to a different labeler config
+```
+
+`swiftarena.errors` holds the base, `ItemError`, and the backend and sandbox
+errors. `swiftarena.serving` holds `DeployError`, `GateError`, and
+`BenchError`. The two classes marked annotate live in
+`swiftarena.annotate.errors`. Each connector family adds its error classes
+under this tree. `RetryPolicy` retries an error when its `retryable` is true,
+using exponential backoff with full jitter. The Labeler catches only
+`ItemError`. Any other exception is a bug and stops the run.
+
+### Components and specs (`swiftarena.components`) {#components-and-specs}
+
+A spec is a component's registry name and constructor arguments as JSON. Specs
+let the same components run from Python today and from YAML pipelines and
+distributed workers later.
+
+```pyi
+class ComponentSpec(BaseModel):   # frozen
+    type: str                      # registry name ("openai", "rubric_judge") or import path ("pkg.judges:exact_match")
+    version: str | None = None     # the component's `version` attribute, for code the params can't describe
+    params: dict[str, JsonValue]   # constructor arguments; nested components appear as nested specs
+    runtime: dict[str, JsonValue] = {}   # constructor arguments that can't change a label
+    def fingerprint(self) -> str: ...   # sha256 of the canonical JSON without runtime
+
+def build(spec: ComponentSpec) -> Any   # registry lookup, construct from params and runtime, check version
+def spec_of(component, *, runtime=None, **params) -> ComponentSpec   # what every spec() calls
+```
+
+- `BUILTINS` in `swiftarena/components.py` maps each registry name to an import path,
+  so `build` imports a module only when a spec names it. `spec_of` maps the
+  path back to the name, so a test checks that each path is where its target is
+  defined. A class that moves modules would otherwise change the type, and the
+  fingerprint, of every spec that names it.
+- `spec_of` encodes every constructor argument as JSON. A value with a `spec()`
+  method becomes its spec as a nested object `{"type": ..., "version": ...,
+  "params": ..., "runtime": ...}`. That covers components and value objects such
+  as `RetryPolicy` and `Provider`. `build` turns every object whose keys are
+  `type`, `params`, and optionally `version` and `runtime` back into a component
+  before it calls the constructor.
+- `build` imports the modules that a spec names, so build only specs you trust.
+
+- Every component's `spec()` satisfies `build(c.spec())` ≅ `c`. A test asserts
+  this for every built-in component, so a spec can never silently lose a setting.
+- The fingerprint is the hash of the canonical spec with `runtime` left out, in
+  the spec and in every nested spec. Runtime settings are the arguments that can't
+  change a label: `OpenAIBackend`'s `timeout` and `retry`, and `ScriptedBackend`'s
+  `latency` and `retry`. Every other argument is in `params` and changes the
+  fingerprint. The spec keeps both, so provenance and reconstruction are the same
+  data.
+- Secrets never appear in a spec. Backends store the name of the environment
+  variable that holds the key.
+- `version` stands for the code that turns an item into a label, which params
+  can't describe. `spec_of` copies a component's `version` attribute into the
+  spec, and the fingerprint includes it. `build` raises `ValueError` when the
+  built component's `version` differs from the spec's. Code judges take `version`
+  in `@code_judge`. Model-backed tasks, meaning `LLMAnnotator`, `LLMValidator`,
+  and every task built on them, set the class attribute `version`. Bump it
+  whenever that code changes, so a run directory never mixes labels from two
+  versions.
+- Code judges serialize as `type: "code_judge"` with their `version`, the
+  function's import path, and `options`. `build` imports the `@code_judge` at that
+  path.
+- Phase 0 resolves built-in names and import paths. Plugin discovery through the
+  `swiftarena.components` entry-point group arrives with the CLI (P.1).
+
+### Connectors (`swiftarena.connectors`) {#connectors}
 
 A connector is anything that talks to a system outside the process: a model
 provider, a sandbox, a dataset location, a record store, or a deploy target. Each
@@ -119,7 +251,7 @@ connector.
 |---|---|---|---|---|
 | Inference | `Backend` | retries, parsing into the output type, usage across attempts | `_complete` | `OpenAIBackend` (0.3); `AnthropicBackend`, `BedrockBackend` (N.1, N.2) |
 | Item source | `ItemSource` | validation into `item_type`, errors that name the row's location | `_rows` | `JsonlSource` (0.7); object stores and Hugging Face later |
-| Record store | `RecordStore` | the fingerprint check, `ResumeConflictError`, the stored header, open and closed state | `_claim`, `_records`, `_append`; optional `_open`, `_close` | `RunDirectory`, `MemoryStore` (0.7); Postgres (P.2) |
+| Record store, in `swiftarena.annotate` | `RecordStore` | the fingerprint check, `ResumeConflictError`, the stored header, open and closed state | `_claim`, `_records`, `_append`; optional `_open`, `_close` | `RunDirectory`, `MemoryStore` (0.7); Postgres (P.2) |
 | Sandbox | `Sandbox` | the pinned-image check, file paths kept in `/workspace`, the client-side timeout, output truncation, teardown on every path, a session cap, retries of whole one-shot jobs | `_create`, `_write`, `_exec`, `_destroy` | `DockerSandbox`, `ScriptedSandbox` (S.1); Modal (S.2), AWS (S.3), RunPod (S.4) |
 | Deploy target | `DeployTarget` | render, apply, readiness, the anonymous-refusal check, contract and bench gates, teardown when any step fails | `_render`, `_apply`, `_endpoint`, `_destroy` | `ComposeTarget` (I.1); AWS (I.3), Modal (I.4) |
 
@@ -167,8 +299,10 @@ Every family base follows the same rules:
   `PerLoop` helper. A run-level connector, such as a store, is opened and closed
   by the runner.
 - **A contract suite earns a registry entry.** `swiftarena.testing.contracts`
-  has one pytest class per family. An integration's test module subclasses it
-  and overrides the `connector` fixture. The fixture returns a function, because
+  has one pytest class per core family, and
+  `swiftarena.annotate.testing.contracts` has `StoreContract`. An integration's
+  test module subclasses its family's class and overrides the `connector`
+  fixture. The fixture returns a function, because
   a contract needs more than one connector per test: `SourceContract` calls it
   with rows to get a source over them, and `StoreContract` calls it for each new
   handle onto one store. Source and store contracts run offline.
@@ -177,20 +311,48 @@ Every family base follows the same rules:
   deselects. `DeployTargetContract` also runs offline against `ScriptedTarget`.
   The backend contract (I.2) runs in the contract workflow.
 
-### Adding an integration
+#### Adding an integration
 
-1. Create `swiftarena/<family>/<name>.py` with one subclass of the family base.
+1. Create `<name>.py` in the family's subpackage, such as
+   `swiftarena/sandboxes/`, or `swiftarena/annotate/stores/` for a store. It
+   holds one subclass of the family base.
 2. Write the hooks. Put constructor arguments in `spec()` by the rule above.
 3. Map the provider's errors into the family's error classes.
 4. Add the registry name to `BUILTINS` and the SDK to an extra in `pyproject.toml`.
-5. Add `tests/<family>/test_<name>.py`, subclass the family contract, and add a
-   row to the family table in this document.
+5. Add `test_<name>.py` to the family's test folder, such as `tests/sandboxes/`
+   or `tests/annotate/stores/`. Subclass the family contract, and add a row to
+   the family table in this document.
 
 `docs/src/connectors.md` holds a runnable skeleton and its test module for each
 built family. The docs tests run them, so the skeletons can't drift from the
 bases.
 
-### Sandboxes (`swiftarena.sandboxes`)
+### Sources (`swiftarena.sources`) {#sources}
+
+Item sources are a connector family (see [Connectors](#connectors)).
+
+```pyi
+@dataclass(frozen=True)
+class Row:
+    location: str                    # where the row came from, such as "data.jsonl:12"
+    data: str | bytes | JsonDict     # one item as JSON text or a decoded object
+
+class ItemSource(ABC, Generic[ItemT_co]):            # covariant, like Iterable
+    item_type: type[ItemT_co]
+    def __aiter__(self) -> AsyncIterator[ItemT_co]: ...  # template: validates each row, errors name its location
+    def spec(self) -> ComponentSpec: ...                 # abstract
+    def _rows(self) -> AsyncIterator[Row]: ...           # hook: every row in order, once per pass
+```
+
+- **Two implementations.** `JsonlSource(path, item_type)`, plus any plain
+  iterable, which `label_dataset` accepts for lists and generators. The
+  platform adds object-store sources behind the same base.
+- `JsonlSource` reads lazily and skips blank lines. A line that doesn't parse as
+  `item_type` raises `ValueError` naming `path:line`.
+- A class in a spec, such as `item_type`, encodes as
+  `{"type": "import", "params": {"path": "module:Name"}}`, and `build` imports it.
+
+### Sandboxes (`swiftarena.sandboxes`) {#sandboxes}
 
 Untrusted code, such as a patch or a script an agent wrote, never runs
 in-process. Judges run it through a `Sandbox`.
@@ -318,7 +480,7 @@ class OutputCapture:                      # one output stream, kept up to a byte
   image belongs to each job, so it is in the spec of the judge that builds the
   job.
 
-## Backends (`swiftarena.backends`)
+### Backends (`swiftarena.backends`) {#backends}
 
 ```pyi
 class Backend(ABC):                     # the inference connector family
@@ -340,7 +502,7 @@ class Backend(ABC):                     # the inference connector family
   providers support them unevenly. Pydantic still enforces them on parse.
 - `CachingBackend` (Phase 3) wraps any backend.
 
-### Provider compatibility
+#### Provider compatibility
 
 Every inference provider is reached through one of three backends. A provider is
 data, not a class.
@@ -406,7 +568,7 @@ OpenAIBackend(model, *, provider: str | Provider = "openai", base_url=None, api_
   layers), and provider bugs we can't fix. We revisit it only if a provider can't
   be reached through the three backends.
 
-### Contract tests
+#### Contract tests
 
 `tests/contract/` holds one parametrized suite that every provider entry must
 pass: strict structured output, image input once M.1 lands, error
@@ -419,7 +581,7 @@ mapping for a bad key, and usage reporting. It runs against real endpoints.
 - The default test run (`pytest`) excludes contract tests, so local and PR runs
   stay offline.
 
-## Inference infra (`swiftarena.serving`, `infra/`)
+### Inference infra (`swiftarena.serving`, `infra/`) {#inference-infra}
 
 Open-source models are served by infra we maintain. Deploy targets are a
 connector family, so local, AWS, and Modal serving share one template and one
@@ -559,7 +721,7 @@ infra/
   credential chain, or Modal's token environment variables. The docs list the
   least-privilege IAM policy that the AWS target needs.
 
-### Compose target
+#### Compose target
 
 - `render` returns one `compose.yaml` per entry, whose project name is
   `swiftarena-` and the entry's name. Every `docker compose` command gets that
@@ -608,29 +770,13 @@ checks that the published port listens on `127.0.0.1` only, and that teardown
 left no container, volume, or network behind. vLLM needs a GPU, so the golden
 files are its only test.
 
-### Errors
+## Annotate (SwiftAnnotate) {#annotate}
 
-```
-SwiftArenaError
-├── ItemError                    this item cannot be labeled; recorded as failed, run continues
-│   ├── Undecidable              a judge cannot score this item; Fallback catches it
-│   ├── BackendError             retryable = False (auth, bad request)
-│   │   ├── TransientBackendError    retryable = True (408, 409, 429, 5xx, timeout, connection)
-│   │   └── OutputParseError         retryable = True (output failed schema validation)
-│   └── SandboxError             retryable = False (bad or unpinned image, rejected job, a failed teardown)
-│       └── TransientSandboxError    retryable = True (provider capacity, lost session)
-├── DeployError                  a deploy or teardown step failed; a failed deploy is torn down
-│   └── GateError                a deployed endpoint failed a gate; `gate` names which one
-├── BenchError                   GuideLLM could not serve the bench workload; the bench gate raises it as a GateError
-└── ResumeConflictError          the record store belongs to a different labeler config
-```
+This part covers SwiftAnnotate, the `swiftarena.annotate` package. Everything
+in it is public through `swiftarena.annotate.__all__`, except the test helpers
+in `swiftarena.annotate.testing`.
 
-Each connector family adds its error classes under this tree. `RetryPolicy`
-retries an error when its `retryable` is true, using
-exponential backoff with full jitter. The Labeler catches only `ItemError`. Any
-other exception is a bug and stops the run.
-
-## Annotation and judges (`swiftarena.annotate.annotators`, `swiftarena.annotate.judges`)
+### Annotation and judges (`swiftarena.annotate.annotators`, `swiftarena.annotate.judges`) {#annotation-and-judges}
 
 Two roles and two kinds of execution give four cases. One interface covers each role.
 
@@ -642,7 +788,7 @@ Two roles and two kinds of execution give four cases. One interface covers each 
 A **judge** is an annotator whose label is a `Score`. RL rewards come from judges.
 
 ```pyi
-class Score(BaseModel):              # frozen, in swiftarena.types
+class Score(BaseModel):              # frozen
     value: float                       # [0, 1], enforced on parse
     reason: str
     breakdown: dict[str, float] = {}   # scores by sub-judge or criterion; left out of the JSON schema
@@ -665,12 +811,12 @@ class Feedback(Generic[LabelT]):  previous: LabelT; critique: str
 ```
 
 `Score` is both a judge's reward and a validator's verdict, so there is one
-scoring type everywhere. It lives in `swiftarena.types` because the run
-context rebuilds it from the journal. `breakdown` is filled by code, so a model
-asked for a `Score` sees only `value` and `reason`, which keeps the schema
-strict-mode compatible.
+scoring type everywhere. It lives in `swiftarena.annotate.annotators`, next to
+the run context that rebuilds it from the journal. `breakdown` is filled by
+code, so a model asked for a `Score` sees only `value` and `reason`, which keeps
+the schema strict-mode compatible.
 
-### `deterministic` is a contract
+#### `deterministic` is a contract
 
 - A deterministic component returns the same output for the same item and the
   same `spec()`. Code judges set it to true. LLM components always set it to
@@ -681,11 +827,11 @@ strict-mode compatible.
   `max_attempts` stays valid for `Labeler(code_judge)`.
 - `Vote` (Phase 1) rejects a deterministic judge for the same reason.
 - Deterministic results can be cached by `(fingerprint, item id)` forever (Phase 3).
-- `await swiftarena.testing.assert_deterministic(judge, items)` runs a judge
+- `await swiftarena.annotate.testing.assert_deterministic(judge, items)` runs a judge
   twice and compares, which catches a judge that quietly reads the clock or
   randomness.
 
-### Code judges
+#### Code judges
 
 ```pyi
 @code_judge(version="1")
@@ -712,14 +858,14 @@ longer_than.with_options(words=200)    # options reach the function as keyword a
   are checked against the function's signature when set, and go into `spec()`.
 - Untrusted code, such as a patch the agent wrote, never runs in-process. Judges
   that execute it run it through a `Sandbox`, described in
-  [Sandboxes](#sandboxes-swiftarenasandboxes).
+  [Sandboxes](#sandboxes).
 - `@code_validator` (Phase 1) is the code form of `Validator`. It wraps
   `def f(item, label) -> Score` with the same machinery as `@code_judge`:
   `version`, options, thread or process execution, and spec round-trip.
 - A judge that can't decide raises `Undecidable` (an `ItemError`), for example
   when no final answer can be extracted.
 
-### Composing judges (Phase 1)
+#### Composing judges (Phase 1)
 
 Every combinator is itself a judge. Combinators nest, and a combinator is
 deterministic exactly when all its children are.
@@ -735,7 +881,7 @@ deterministic exactly when all its children are.
 reward-hacking detection compares, for example a judge that disagrees with the
 tests.
 
-### Lean formal verification (`swiftarena.lean`, L-track)
+#### Lean formal verification (`swiftarena.annotate.lean`, L-track) {#lean-formal-verification}
 
 A Lean proof checked by the Lean kernel is the strongest reward an RL gym can
 have. It is binary, exact, and needs no model. Lean judges are code judges, so
@@ -815,7 +961,7 @@ right verdict on each one, and new exploits are added as they are found:
 | `#eval` with file or network IO | sandbox: no network, read-only root |
 | a tactic that never terminates | heartbeats (deterministic 0), wall timeout (`Undecidable`) |
 
-### LLM base classes
+#### LLM base classes
 
 `LLMAnnotator` and `LLMValidator` are the model-backed base classes. A task sets
 `default_instructions` and `label_type`, then implements `build_prompt`. The base
@@ -831,7 +977,7 @@ that edit, the same rule as for code judges. `RubricJudge` is an
 `LLMAnnotator` whose output is a `Score`, and whose overall value is a weighted
 sum computed in code from the per-criterion scores.
 
-### Text tasks (`swiftarena.annotate.tasks.text`)
+#### Text tasks (`swiftarena.annotate.tasks.text`)
 
 | Component | Kind | Does |
 |---|---|---|
@@ -851,101 +997,10 @@ sum computed in code from the per-criterion scores.
 - Rubric criterion names become JSON keys through field aliases, so any string
   works as a name.
 
-### Labeler (`swiftarena.annotate.labeler`)
+### The run context and journal {#run-context}
 
 ```pyi
-class Labeler(Generic[ItemT, LabelT]):
-    def __init__(self, annotator, validator=None, *, threshold=0.5, max_attempts=3): ...
-    async def label(self, item: ItemT, journal: Journal | None = None) -> LabelRecord: ...
-    def spec(self) -> ComponentSpec: ...   # annotator, validator, threshold, max_attempts
-    fingerprint: str                       # property: spec().fingerprint()
-```
-
-The Labeler is a component like any other, so `build(labeler.spec())` rebuilds
-it. The spec leaves out the SwiftAnnotate version so that upgrading the package
-doesn't orphan a run directory. `RunDirectory` records the version in
-`labeler.json` for provenance instead.
-
-```pyi
-class Attempt(BaseModel):      label: JsonDict; validation: Score
-
-class Accepted(BaseModel):     status: Literal["accepted"];    item_id; label; validation; previous_attempts; usage
-class Rejected(BaseModel):     status: Literal["rejected"];    item_id; label; validation; previous_attempts; usage
-class Unvalidated(BaseModel):  status: Literal["unvalidated"]; item_id; label; usage
-class Failed(BaseModel):       status: Literal["failed"];      item_id; error: str; previous_attempts; usage
-
-LabelRecord = Annotated[Accepted | Rejected | Unvalidated | Failed, Field(discriminator="status")]
-```
-
-| Situation | Record |
-|---|---|
-| No validator | `Unvalidated` (the normal case for a judge producing rewards) |
-| `validation.value >= threshold` | `Accepted` |
-| All `max_attempts` rejected | `Rejected` (final label and validation, earlier ones in `previous_attempts`) |
-| `ItemError` | `Failed` |
-
-`usage` sums every model call for the item. A run of code judges has zero usage.
-
-## Components, specs, and the run context (`swiftarena.components`)
-
-Two hooks let the same core run from Python today and from YAML pipelines and
-distributed workers later.
-
-### Specs round-trip
-
-```pyi
-class ComponentSpec(BaseModel):   # frozen
-    type: str                      # registry name ("openai", "rubric_judge") or import path ("pkg.judges:exact_match")
-    version: str | None = None     # the component's `version` attribute, for code the params can't describe
-    params: dict[str, JsonValue]   # constructor arguments; nested components appear as nested specs
-    runtime: dict[str, JsonValue] = {}   # constructor arguments that can't change a label
-    def fingerprint(self) -> str: ...   # sha256 of the canonical JSON without runtime
-
-def build(spec: ComponentSpec) -> Any   # registry lookup, construct from params and runtime, check version
-def spec_of(component, *, runtime=None, **params) -> ComponentSpec   # what every spec() calls
-```
-
-- `BUILTINS` in `components.py` maps each registry name to an import path,
-  so `build` imports a module only when a spec names it. `spec_of` maps the
-  path back to the name, so a test checks that each path is where its target is
-  defined. A class that moves modules would otherwise change the type, and the
-  fingerprint, of every spec that names it.
-- `spec_of` encodes every constructor argument as JSON. A value with a `spec()`
-  method becomes its spec as a nested object `{"type": ..., "version": ...,
-  "params": ..., "runtime": ...}`. That covers components and value objects such
-  as `RetryPolicy` and `Provider`. `build` turns every object whose keys are
-  `type`, `params`, and optionally `version` and `runtime` back into a component
-  before it calls the constructor.
-- `build` imports the modules that a spec names, so build only specs you trust.
-
-- Every component's `spec()` satisfies `build(c.spec())` ≅ `c`. A test asserts
-  this for every built-in component, so a spec can never silently lose a setting.
-- The fingerprint is the hash of the canonical spec with `runtime` left out, in
-  the spec and in every nested spec. Runtime settings are the arguments that can't
-  change a label: `OpenAIBackend`'s `timeout` and `retry`, and `ScriptedBackend`'s
-  `latency` and `retry`. Every other argument is in `params` and changes the
-  fingerprint. The spec keeps both, so provenance and reconstruction are the same
-  data.
-- Secrets never appear in a spec. Backends store the name of the environment
-  variable that holds the key.
-- `version` stands for the code that turns an item into a label, which params
-  can't describe. `spec_of` copies a component's `version` attribute into the
-  spec, and the fingerprint includes it. `build` raises `ValueError` when the
-  built component's `version` differs from the spec's. Code judges take `version`
-  in `@code_judge`. Model-backed tasks, meaning `LLMAnnotator`, `LLMValidator`,
-  and every task built on them, set the class attribute `version`. Bump it
-  whenever that code changes, so a run directory never mixes labels from two
-  versions.
-- Code judges serialize as `type: "code_judge"` with their `version`, the
-  function's import path, and `options`. `build` imports the `@code_judge` at that
-  path.
-- Phase 0 resolves built-in names and import paths. Plugin discovery through the
-  `swiftarena.components` entry-point group arrives with the CLI (P.1).
-
-### The run context and journal
-
-```pyi
-class RunContext:
+class RunContext:                  # in swiftarena.annotate.annotators
     def __init__(self, item_id: str, journal: Journal | None = None, *, path: str = ""): ...
     async def annotate(self, key: str, annotator, item, feedback=None) -> Output[L]: ...
     async def validate(self, key: str, validator, item, label) -> Output[Score]: ...
@@ -970,26 +1025,51 @@ class Journal(Protocol):
 - `label_type` on every annotator lets the context rebuild typed labels from the
   journal's JSON.
 
-### Sources and stores
-
-Sources and stores are connector families (see [Connectors](#connectors-swiftarenaconnectors)).
+### Labeler (`swiftarena.annotate.labeler`) {#labeler}
 
 ```pyi
-@dataclass(frozen=True)
-class Row:
-    location: str                    # where the row came from, such as "data.jsonl:12"
-    data: str | bytes | JsonDict     # one item as JSON text or a decoded object
+class Labeler(Generic[ItemT, LabelT]):
+    def __init__(self, annotator, validator=None, *, threshold=0.5, max_attempts=3): ...
+    async def label(self, item: ItemT, journal: Journal | None = None) -> LabelRecord: ...
+    def spec(self) -> ComponentSpec: ...   # annotator, validator, threshold, max_attempts
+    fingerprint: str                       # property: spec().fingerprint()
+```
 
-class ItemSource(ABC, Generic[ItemT_co]):            # covariant, like Iterable
-    item_type: type[ItemT_co]
-    def __aiter__(self) -> AsyncIterator[ItemT_co]: ...  # template: validates each row, errors name its location
-    def spec(self) -> ComponentSpec: ...                 # abstract
-    def _rows(self) -> AsyncIterator[Row]: ...           # hook: every row in order, once per pass
+The Labeler is a component like any other, so `build(labeler.spec())` rebuilds
+it. The spec leaves out the SwiftArena version so that upgrading the package
+doesn't orphan a run directory. `RunDirectory` records the version in
+`labeler.json` for provenance instead.
 
+```pyi
+class Attempt(BaseModel):      label: JsonDict; validation: Score
+
+class Accepted(BaseModel):     status: Literal["accepted"];    item_id; label; validation; previous_attempts; usage
+class Rejected(BaseModel):     status: Literal["rejected"];    item_id; label; validation; previous_attempts; usage
+class Unvalidated(BaseModel):  status: Literal["unvalidated"]; item_id; label; usage
+class Failed(BaseModel):       status: Literal["failed"];      item_id; error: str; previous_attempts; usage
+
+LabelRecord = Annotated[Accepted | Rejected | Unvalidated | Failed, Field(discriminator="status")]
+```
+
+| Situation | Record |
+|---|---|
+| No validator | `Unvalidated` (the normal case for a judge producing rewards) |
+| `validation.value >= threshold` | `Accepted` |
+| All `max_attempts` rejected | `Rejected` (final label and validation, earlier ones in `previous_attempts`) |
+| `ItemError` | `Failed` |
+
+`usage` sums every model call for the item. A run of code judges has zero usage.
+
+### Stores (`swiftarena.annotate.stores`) {#stores}
+
+Record stores are a connector family (see [Connectors](#connectors)) whose base
+lives in SwiftAnnotate, because a store holds label records.
+
+```pyi
 class StoreHeader(BaseModel):        # labeler.json
     fingerprint: str
     spec: ComponentSpec
-    swiftarena: str               # version that created the store
+    swiftarena: str                  # the SwiftArena version that created the store
 
 class RecordStore(ABC):
     async def open(self, fingerprint: str, spec: ComponentSpec) -> StoreHeader: ...   # template: claim, compare, then _open
@@ -1015,12 +1095,10 @@ class RecordStore(ABC):
   `_claim` holds nothing open when it returns, so a store needs no cleanup after
   a conflict.
 - `label_dataset` calls `close()` when the run ends, even on error.
-- **Two implementations of each base.** Sources: `JsonlSource(path, item_type)`,
-  plus any plain iterable, which `label_dataset` accepts for lists and
-  generators. Stores: `RunDirectory(path)` and `MemoryStore()` in
-  `swiftarena.testing`. A `MemoryStore` is reopened by opening the same
-  object again. Both stores pass the store contract. The platform
-  adds object-store sources and a Postgres store behind the same bases.
+- **Two implementations.** `RunDirectory(path)`, and `MemoryStore()` in
+  `swiftarena.annotate.testing`. A `MemoryStore` is reopened by opening the
+  same object again. Both stores pass the store contract. The platform adds a
+  Postgres store behind the same base.
 - `RunDirectory`'s `_claim` writes `labeler.json` to a temp file, then hard-links
   it into place. The link fails when `labeler.json` exists, so of two racing
   runs exactly one claims the directory, and no reader sees a half-written file.
@@ -1029,12 +1107,8 @@ class RecordStore(ABC):
   `records.jsonl` and opens one append handle. Each record is flushed as it is
   written. Opening the file per record cost more CPU than the rest of the runner
   per item.
-- `JsonlSource` reads lazily and skips blank lines. A line that doesn't parse as
-  `item_type` raises `ValueError` naming `path:line`.
-- A class in a spec, such as `item_type`, encodes as
-  `{"type": "import", "params": {"path": "module:Name"}}`, and `build` imports it.
 
-## Dataset runs (`swiftarena.annotate.runner`)
+### Dataset runs (`swiftarena.annotate.runner`) {#dataset-runs}
 
 ```pyi
 async def label_dataset(labeler, items: ItemSource[ItemT] | Iterable[ItemT], store: RecordStore, *, concurrency=8, progress=True) -> RunSummary
@@ -1044,7 +1118,7 @@ def label_dataset_sync(...) -> RunSummary
 class RunSummary:  counts: Counter[str]; skipped: int; usage: Usage
 ```
 
-`RunDirectory` holds `labeler.json` (fingerprint, spec, and the SwiftAnnotate
+`RunDirectory` holds `labeler.json` (fingerprint, spec, and the SwiftArena
 version that created it) and `records.jsonl` (one record per line,
 append-only). A resumed run leaves `labeler.json` as it is, so its runtime
 settings are the first run's.
@@ -1095,29 +1169,34 @@ recorded here so the core hooks above stay pointed at it.
 ## Package layout
 
 Every connector family is a subpackage with the same shape: `base.py` holds the
-abstract base, and each other module is one integration.
+abstract base, and each other module is one integration. The annotate tests
+live in `tests/annotate/`.
 
 ```
 swiftarena/
-  __init__.py      public API
+  __init__.py      core public API
   _version.py
-  errors.py
-  types.py         Usage, Item, TextPart, Message, PromptResponse, JsonDict, Output, Score (ImagePart in M.1)
+  errors.py        SwiftArenaError, ItemError, and the backend and sandbox errors
+  types.py         Usage, Item, TextPart, Message, PromptResponse, JsonDict, Output (ImagePart in M.1)
   connectors.py    RetryPolicy, PerLoop
-  components.py    ComponentSpec, build, spec_of, BUILTINS, RunContext, Journal, InMemoryJournal
+  components.py    ComponentSpec, build, spec_of, BUILTINS
   backends/        base.py (Backend), providers.py (Provider, PROVIDERS), openai.py; anthropic.py, bedrock.py (N.1, N.2)
   sources/         base.py (ItemSource, Row), jsonl.py
-  stores/          base.py (RecordStore, StoreHeader), run_directory.py
   sandboxes/       base.py (Sandbox, Session, Job, Limits, JobResult, OutputCapture), docker.py; modal.py, fargate.py, runpod.py (S.2 to S.4)
   serving/         base.py (DeployTarget, ModelEntry, DeployError, GateError), bench.py (the GuideLLM adapter), compose.py (ComposeTarget); aws.py, modal.py (I.3, I.4)
-  annotators.py    Annotator, Validator, Feedback, LLMAnnotator, LLMValidator
-  judges.py        Judge, CodeJudge, code_judge; code_validator, Gate, Weighted, Vote, Fallback (Phase 1)
-  lean/            LeanProject, LeanProblem, LeanAttempt, REPL pool, comparator, Lean judges
-  labeler.py       Labeler, LabelRecord and its variants, Attempt
-  runner.py        label_dataset, label_dataset_sync, RunSummary
-  testing/         ScriptedBackend, MemoryStore, ScriptedSandbox, ScriptedResult, assert_deterministic; serving.py (ScriptedTarget, ScriptedEngine, ScriptedBench); contracts/ with one suite per family (SourceContract, StoreContract, SandboxContract, DeployTargetContract)
-  tasks/text.py    text classifier, response rubric judge, text code judges
-  tasks/image.py   (M.1) ImageItem, captioning and classification
+  testing/         ScriptedBackend, ScriptedSandbox, ScriptedResult; serving.py (ScriptedTarget, ScriptedEngine, ScriptedBench); contracts/ with one suite per core family (SourceContract, SandboxContract, DeployTargetContract)
+  annotate/        SwiftAnnotate
+    __init__.py    annotate public API
+    errors.py      Undecidable, ResumeConflictError
+    annotators.py  Score, Annotator, Validator, Feedback, RunContext, Journal, InMemoryJournal, LLMAnnotator, LLMValidator
+    judges.py      Judge, CodeJudge, code_judge; code_validator, Gate, Weighted, Vote, Fallback (Phase 1)
+    labeler.py     Labeler, LabelRecord and its variants, Attempt
+    runner.py      label_dataset, label_dataset_sync, RunSummary
+    stores/        base.py (RecordStore, StoreHeader), run_directory.py
+    tasks/text.py  text classifier, response rubric judge, text code judges
+    tasks/image.py (M.1) ImageItem, captioning and classification
+    lean/          (L-track) LeanProject, LeanProblem, LeanAttempt, REPL pool, comparator, Lean judges
+    testing/       MemoryStore, assert_deterministic; contracts/ (StoreContract)
 ```
 
 ## Quality bar
@@ -1143,7 +1222,7 @@ Docs drift when they're maintained by hand, so CI enforces sync:
 | `mkdocs build --strict` | broken links and anchors |
 | `tests/test_docs.py` runs every `python` block in `docs/src/` and `README.md` under pytest, offline, through `ScriptedBackend` | examples that no longer run |
 | API reference generated from docstrings (mkdocstrings) | signatures documented by hand |
-| `scripts/check_docs.py`: every backticked capitalized name, `swiftarena` path, or decorator in `design.md` is in `swiftarena.__all__` or is a public attribute of a `swiftarena` module, unless its line or nearest heading carries a phase marker such as "(Phase 1)", "M.1", or "S-track". The script's docstring has the full rule. | design names that the code renamed or dropped |
+| `scripts/check_docs.py`: every backticked capitalized name, `swiftarena` path, or decorator in `design.md` is in `swiftarena.__all__` or `swiftarena.annotate.__all__`, or is a public attribute of a `swiftarena` module, unless its line or nearest heading carries a phase marker such as "(Phase 1)", "M.1", or "S-track". The script's docstring has the full rule. | design names that the code renamed or dropped |
 | Every Mermaid diagram renders with `mmdc` | diagram syntax errors |
 | Generated tables (I.2, L.2): provider compatibility from contract runs, the Lean exploit table from the fixture files | tables that disagree with tests |
 
@@ -1161,11 +1240,13 @@ the checks above fail it otherwise.
 
 | Decision | Why |
 |---|---|
+| One distribution, a core, and components | One install and one version for every part, so the parts can't drift apart. A test, not a package boundary, keeps the core from importing a component. Components split into their own distributions only when they need their own release cycle. |
+| SwiftAnnotate is a component of SwiftArena | Labels and rewards are one layer of an RL gym. Sandboxes, inference infra, and future environments are others, and they need the same specs and connectors. |
 | Break the v0.1 API | The provider-by-task class grid does not scale. v0.1 stays at tag `v0.1-legacy`. |
 | Drop in-process transformers models | They make torch a core dependency and cannot run in CI. vLLM and Ollama serve the same models over HTTP. |
 | Drop OWLv2 and YOLOWorld detection | Out of scope for LLM-agent RL. Available in `v0.1-legacy`. |
 | Text first, other modalities as M-track PRs | Most RL training signal today is text. The parts union lets images, audio, and video arrive later without breaking callers. |
-| Code, math, and Lean as verifier packs | They are domains, not the product. Each pack is a set of code judges on the shared core. |
+| Code, math, and Lean as verifier packs | They are domains, not the product. Each pack is a set of code judges in SwiftAnnotate. |
 | Python 3.11+ | 3.10 is end-of-life. `asyncio.TaskGroup` is available. |
 | hatchling and pip/uv instead of Poetry | Standard PEP 621 metadata. |
 | Async core with a sync wrapper | Labeling is I/O-bound, so concurrency is the main throughput lever. |

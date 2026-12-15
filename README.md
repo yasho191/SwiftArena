@@ -1,20 +1,27 @@
-# SwiftAnnotate
-
-![SwiftAnnotate](https://github.com/yasho191/SwiftArena/blob/main/assets/swiftannotate-high-resolution-logo.png?raw=True)
+# SwiftArena
 
 <!-- --8<-- [start:about] -->
-SwiftAnnotate is an open-source, self-hostable annotator for RL gyms. It turns
-model outputs into training signal: rewards from code judges and LLM judges,
-labels, and the checks on those labels. Every record keeps the models, prompts,
-and settings that produced it, and a crashed run resumes where it stopped.
+SwiftArena is an open-source, self-hostable RL gym framework for LLM agents. It
+provides the parts of an RL gym that live outside the trainer, in two parts:
 
-Text comes first. Prompt and response pairs work today, and agent trajectories
-come next. Models are reached through any OpenAI-compatible API, hosted or
-self-hosted, such as OpenAI, vLLM, SGLang, or Ollama.
+- The core, `swiftarena`, holds what every gym component needs: types,
+  component specs, and connectors to models, datasets, sandboxes, and inference
+  infra. Models are reached through any OpenAI-compatible API, hosted or
+  self-hosted, such as OpenAI, vLLM, SGLang, or Ollama. Untrusted code runs in
+  Docker sandboxes with no network.
+- SwiftAnnotate, `swiftarena.annotate`, is the labeling and reward component. It
+  turns model outputs into training signal: rewards from code judges and LLM
+  judges, labels, and the checks on those labels. Every record keeps the models,
+  prompts, and settings that produced it, and a crashed run resumes where it
+  stopped.
+
+SwiftArena doesn't train. TRL, verl, or OpenRLHF train on the rewards and
+datasets that it produces. Text comes first. Prompt and response pairs work
+today, and agent trajectories come next.
 
 ## Install
 
-SwiftAnnotate needs Python 3.11 or later. Install it from the repository:
+SwiftArena needs Python 3.11 or later. Install it from the repository:
 
 ```bash
 pip install "swiftarena @ git+https://github.com/yasho191/SwiftArena"
@@ -22,9 +29,9 @@ pip install "swiftarena @ git+https://github.com/yasho191/SwiftArena"
 
 ## Quickstart
 
-This script scores two responses with a rubric judge and writes one record per
-response to `runs/quickstart`. `ScriptedBackend` stands in for the model, so the
-script runs offline and gives the same scores every time.
+This script uses SwiftAnnotate to score two responses with a rubric judge, and
+writes one record per response to `runs/quickstart`. `ScriptedBackend` stands in
+for the model, so the script runs offline and gives the same scores every time.
 
 ```python
 from pathlib import Path
@@ -98,7 +105,7 @@ configuration, so reusing `runs/quickstart` raises `ResumeConflictError`.
 
 - [Architecture](https://yasho191.github.io/SwiftArena/architecture/): the system in diagrams.
 - [Design](https://yasho191.github.io/SwiftArena/design/): the interfaces, types, and decisions.
-- [Connectors](https://yasho191.github.io/SwiftArena/connectors/): add a backend, source, or store.
+- [Connectors](https://yasho191.github.io/SwiftArena/connectors/): add a backend, source, store, sandbox, or deploy target.
 - [API reference](https://yasho191.github.io/SwiftArena/reference/): generated from the code.
 - [Roadmap](https://yasho191.github.io/SwiftArena/roadmap/): what ships next, PR by PR.
 

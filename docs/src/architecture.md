@@ -5,11 +5,13 @@ question. Read the "Notice" box under each diagram. It points out the design
 decision the picture shows. [Design](design.md) holds the interfaces and tables
 behind each picture.
 
-## Where SwiftAnnotate fits in an RL gym
+## Where SwiftArena fits in an RL gym
 
-An agent acts in an environment and leaves behind trajectories. SwiftAnnotate
-turns them into training signal. The trainer consumes that signal and updates
-the policy.
+An agent acts in an environment and leaves behind trajectories. SwiftAnnotate,
+the annotation component of SwiftArena, turns them into training signal. The
+trainer consumes that signal and updates the policy. SwiftAnnotate runs on the
+SwiftArena core, which holds what every component shares: model backends,
+sandboxes, inference infra, and component specs.
 
 ```mermaid
 flowchart TB
@@ -20,8 +22,13 @@ flowchart TB
     policy -- actions --> env
     env -- observations --> policy
   end
+  subgraph arena["SwiftArena"]
+    direction TB
+    sa["<b>SwiftAnnotate</b><br/>rewards · preferences · step labels · QA"]:::hero
+    core["<b>Core</b><br/>backends · sandboxes · inference infra · specs"]
+    sa -- uses --> core
+  end
   env == "recorded trajectories" ==> sa
-  sa["<b>SwiftAnnotate</b><br/>rewards · preferences · step labels · QA"]:::hero
   sa == "labeled dataset" ==> trainer["Trainer<br/>TRL · verl · OpenRLHF"]
   sa -. "Phase 3: online reward fn" .-> trainer
   trainer -- "new weights" --> policy
@@ -30,39 +37,56 @@ flowchart TB
 
 !!! note "Notice"
 
-    - SwiftAnnotate never trains. It only produces labels, so it works with any
-      trainer.
+    - SwiftArena never trains. SwiftAnnotate only produces labels and rewards,
+      so it works with any trainer.
     - Offline first (solid arrows). The dotted online path in Phase 3 reuses the
       same components.
 
 ## The layers, top to bottom
 
-Each box depends only on the box below it. Read it top-down, as one dataset run
-moving through the system.
-See [Architecture](design.md#architecture) in the design.
+Each box depends only on boxes below it. SwiftAnnotate sits on top of the core.
+Read it top-down, as one dataset run moving through the system.
+See [Packages and the dependency rule](design.md#packages-and-the-dependency-rule)
+and [Architecture](design.md#architecture) in the design.
 
 ```mermaid
 flowchart TB
-  items[("items<br/>text · agent trajectories<br/>later: images · audio · video")] --> run
-  run["<b>label_dataset</b><br/>streaming · concurrency · resume"] --> labeler
-  run --> dir[("run directory<br/>labeler.json · records.jsonl")]
-  labeler["<b>Labeler</b><br/>annotate → validate → retry"] --> ann & val
-  ann["<b>Annotator</b><br/>owns the prompt and label type"] --> be
-  val["<b>Validator</b><br/>score 0–1 with reasoning"] --> be
-  be["<b>Backend</b><br/>structured output · retries"]
-  be --> oa["OpenAIBackend"] & an["AnthropicBackend"] & br["BedrockBackend"]
+  subgraph annotate["SwiftAnnotate · swiftarena.annotate"]
+    run["<b>label_dataset</b><br/>streaming · concurrency · resume"]
+    dir[("run directory<br/>labeler.json · records.jsonl")]
+    labeler["<b>Labeler</b><br/>annotate → validate → retry"]
+    ann["<b>Annotator</b><br/>owns the prompt and label type"]
+    val["<b>Validator</b><br/>score 0–1 with reasoning"]
+  end
+  subgraph core["Core · swiftarena"]
+    items[("item source<br/>text · agent trajectories<br/>later: images · audio · video")]
+    be["<b>Backend</b><br/>structured output · retries"]
+    oa["OpenAIBackend"]
+    an["AnthropicBackend"]
+    br["BedrockBackend"]
+  end
+  run -- reads --> items
+  run -- writes --> dir
+  run --> labeler
+  labeler --> ann & val
+  ann --> be
+  val --> be
+  be --> oa & an & br
   oa --> hosted["hosted APIs<br/>OpenAI · Gemini · Groq · Together · …"]
   oa --> selfhosted["self-hosted<br/>vLLM · SGLang · Ollama"]
   an --> anthropic["Anthropic API"]
   br --> bedrock["AWS Bedrock"]
   selfhosted -.- infra["infra/<br/>we operate these"]:::ops
-  classDef core fill:#eef3fc,stroke:#3b6fd8,color:#1f2328
+  classDef main fill:#eef3fc,stroke:#3b6fd8,color:#1f2328
   classDef ops fill:#fff4e5,stroke:#d9822b,color:#1f2328
-  class run,labeler,ann,val,be core
+  class run,labeler,ann,val,be main
 ```
 
 !!! note "Notice"
 
+    - Every arrow from SwiftAnnotate points into the core, and none points back.
+      `tests/test_layering.py` fails when a core module imports
+      `swiftarena.annotate`.
     - Only `label_dataset` knows about files. The `Labeler` handles one item, so
       it can later serve as an online reward function.
     - Only backends know about providers. Annotators and validators never see an
@@ -73,7 +97,7 @@ flowchart TB
 Two roles crossed with two kinds of execution. Green means code: deterministic,
 free, and exact. Purple means a model: non-deterministic, costs tokens, and
 handles judgment calls. Rewards should come from green whenever they can.
-See [Annotation and judges](design.md#annotation-and-judges-swiftarenaannotateannotators-swiftarenaannotatejudges) in the design.
+See [Annotation and judges](design.md#annotation-and-judges) in the design.
 
 <div class="judge-matrix">
   <div></div>
@@ -186,7 +210,7 @@ A proof that the Lean kernel accepts is exactly right, and no model is involved.
 Lean judges are code judges (green), so they inherit the determinism contract,
 composition, and the sandbox. Speed and trust pull apart, so there are two
 tiers.
-See [Lean formal verification](design.md#lean-formal-verification-swiftarenalean-l-track) in the design.
+See [Lean formal verification](design.md#lean-formal-verification) in the design.
 
 ```mermaid
 flowchart LR
@@ -212,7 +236,7 @@ flowchart LR
 
 Provers under RL pressure find loopholes. Each loophole is a fixture that must
 get the right verdict before a release ships. The exploit table in
-[Lean formal verification](design.md#lean-formal-verification-swiftarenalean-l-track)
+[Lean formal verification](design.md#lean-formal-verification)
 lists each one and the tier that catches it.
 
 ### Proof repair is the Labeler loop, unchanged
@@ -266,7 +290,7 @@ flowchart LR
 
 Every item ends in exactly one of four states. These four states are the four
 record types written to disk.
-See [Labeler](design.md#labeler-swiftarenaannotatelabeler) in the design.
+See [Labeler](design.md#labeler) in the design.
 
 ```mermaid
 stateDiagram-v2
@@ -340,7 +364,7 @@ sequenceDiagram
 
 There are two kinds of retry. The inner loop fixes unreliable calls. The outer
 loop fixes wrong answers.
-See [Backends](design.md#backends-swiftarenabackends) and [Errors](design.md#errors) in the design.
+See [Backends](design.md#backends) and [Errors](design.md#errors) in the design.
 
 ```mermaid
 flowchart LR
@@ -369,10 +393,11 @@ flowchart LR
     - Whether an error is retryable is a property of the error type (`retryable`),
       not an if-chain.
 
-## The core types
+## The main types
 
 Data shape first. Everything else is functions over these types. Inputs first,
-then outputs.
+then outputs. The inputs are core types in `swiftarena.types`. The outputs,
+apart from the core `Output`, belong to SwiftAnnotate.
 See [Types](design.md#types) in the design.
 
 ```mermaid
@@ -483,7 +508,7 @@ flowchart LR
 
 Run the same command after a crash and it picks up where it stopped. Every
 decision is derived from what is on disk.
-See [Dataset runs](design.md#dataset-runs-swiftarenaannotaterunner) in the design.
+See [Dataset runs](design.md#dataset-runs) in the design.
 
 ```mermaid
 flowchart TD
@@ -538,7 +563,9 @@ flowchart TB
 
 Five families of connectors. Each family has one abstract base. The base owns
 the parts that must never be skipped, and an integration writes only the hooks.
-See [Connectors](design.md#connectors-swiftarenaconnectors) in the design, and the
+Four bases live in the core. `RecordStore` lives in SwiftAnnotate, because a
+store holds label records.
+See [Connectors](design.md#connectors) in the design, and the
 [connector guide](connectors.md) for a skeleton of each family.
 
 ```mermaid
@@ -603,7 +630,7 @@ flowchart TB
 
 One YAML file describes every model we serve. Each deploy target renders its own
 files from it and passes the same three gates.
-See [Inference infra](design.md#inference-infra-swiftarenaserving-infra) in the design.
+See [Inference infra](design.md#inference-infra) in the design.
 
 ```mermaid
 flowchart TB

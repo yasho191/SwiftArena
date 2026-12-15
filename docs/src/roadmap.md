@@ -1,11 +1,14 @@
 # Roadmap
 
-SwiftAnnotate becomes an open-source, self-hostable annotator for RL gyms,
-text first: prompt and response pairs, then LLM agent trajectories. Other
-modalities and domain verifier packs follow on the same core. It works with every inference
-provider, and we maintain our own infra for serving open-source models. Offline
-labeling comes first, then online reward serving. [Design](design.md) defines the
-abstractions every PR below builds on.
+SwiftArena becomes an open-source, self-hostable RL gym framework for LLM
+agents. Its core holds what every component needs: models, sources, sandboxes,
+and inference infra. SwiftAnnotate, in `swiftarena.annotate`, is the first
+component, the labeling and reward layer. Text comes first: prompt and response
+pairs, then LLM agent trajectories. Other modalities and domain verifier packs
+follow on the same core. SwiftArena works with every inference provider, and we
+maintain our own infra for serving open-source models. Offline labeling comes
+first, then online reward serving. [Design](design.md) defines the abstractions
+every PR below builds on.
 
 ## Landing order
 
@@ -45,8 +48,10 @@ abstractions every PR below builds on.
                                        └→ L.1 → L.2 → L.3
 ```
 
-0.1 to 0.8, S.1, and I.1 are built. The serving and sandbox tracks are
-independent. Within a track, PRs on the same line are independent of each
+0.1 to 0.8, S.1, and I.1 are built. The project was renamed SwiftArena after
+they landed. Their file lists below use the new package name with the layout of
+the time. The annotation modules have since moved to `swiftarena/annotate/`. The
+serving and sandbox tracks are independent. Within a track, PRs on the same line are independent of each
 other. Parallel PRs still meet in the shared registries (`BUILTINS`,
 `__all__`, `pyproject.toml`, the contracts package, and shared design tables),
 so the second to merge resolves those small unions.
@@ -54,7 +59,7 @@ so the second to merge resolves those small unions.
 ## Phase 0: Foundation
 
 ### 0.1 Tooling scaffold
-- [ ] Files: delete `swiftarena/**` v0.1, `tests/test_*.py`, `poetry.lock`, `requirements.txt`, v0.1 docs pages. Add `pyproject.toml` (hatchling, extras `dev`, `docs`), `.github/workflows/ci.yml`, `swiftarena/__init__.py`, `swiftarena/_version.py`, `swiftarena/py.typed`.
+- [ ] Files: delete the v0.1 package, `tests/test_*.py`, `poetry.lock`, `requirements.txt`, v0.1 docs pages. Add `pyproject.toml` (hatchling, extras `dev`, `docs`), `.github/workflows/ci.yml`, `swiftarena/__init__.py`, `swiftarena/_version.py`, `swiftarena/py.typed`.
 - [ ] Change: Python 3.11+, ruff, mypy strict, pytest config. Tag `v0.1-legacy` on the commit before.
 - [ ] Change: docs CI skeleton: `mkdocs build --strict` and `mmdc` rendering of every Mermaid diagram, so docs checks exist before the code does.
 - [ ] Result: `pip install -e ".[dev]"` works. CI runs lint, types, and tests on 3.11 to 3.13.
@@ -163,12 +168,12 @@ teardown after a failure, and an egress probe that must fail to connect.
 
 ## Verifier packs
 
-Domain packs are code judges on the shared core. Math (`math_equivalent` via sympy, with `Fallback` to a model) and code (`tests_pass` in a `Sandbox`) are small. Lean is the largest pack.
+Domain packs are code judges in SwiftAnnotate. Math (`math_equivalent` via sympy, with `Fallback` to a model) and code (`tests_pass` in a `Sandbox`) are small. Lean is the largest pack.
 
 ### Lean
 
 #### L.1 Fast tier
-- [ ] Files: `swiftarena/lean/{__init__,project,repl,judges}.py`, `infra/lean/{projects.yaml,Dockerfile,render.py}`, tests.
+- [ ] Files: `swiftarena/annotate/lean/{__init__,project,repl,judges}.py`, `infra/lean/{projects.yaml,Dockerfile,render.py}`, tests.
 - [ ] Change: `LeanProject`, `LeanProblem`, `LeanAttempt`, a warm REPL pool inside the sandbox, `lean_compiles`, `LeanValidator`.
 - [ ] Result: check a proof against pinned Lean and Mathlib with no network listener.
 - [ ] Unit: verdicts on fixture proofs; fingerprint changes with `mathlib_rev`; a wall timeout raises `Undecidable`.
@@ -176,13 +181,13 @@ Domain packs are code judges on the shared core. Math (`math_equivalent` via sym
 - [ ] Perf: proofs per second at pool sizes 1, 4, and 8, measured after Mathlib is imported, with the baseline recorded in `projects.yaml`. Fail if pool size 8 gives less than 5× the throughput of pool size 1, which would mean workers contend for memory or CPU.
 
 #### L.2 Trusted tier
-- [ ] Files: `swiftarena/lean/comparator.py`, `tests/contract/lean/`.
+- [ ] Files: `swiftarena/annotate/lean/comparator.py`, `tests/contract/lean/`.
 - [ ] Change: `lean_proves` through `lake comparator`, `lean_reward = Gate(lean_compiles, lean_proves)`.
 - [ ] Live: every fixture in the design's exploit table gets the right verdict.
 - [ ] Perf: n/a beyond L.1, since the gate sends only passing proofs to the trusted tier.
 
 #### L.3 Lean tasks
-- [ ] Files: `swiftarena/tasks/lean.py`, tests.
+- [ ] Files: `swiftarena/annotate/tasks/lean.py`, tests.
 - [ ] Change: proof repair (`Labeler(LLM prover, LeanValidator)`) and autoformalization (`Gate(compiles, Vote(FaithfulnessJudge))`).
 - [ ] Live: on 50 miniF2F-style problems, report how many proofs the repair loop raises from attempt 1 to attempt 3.
 

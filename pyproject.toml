@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "swiftarena"
 dynamic = ["version"]
-description = "Rewards, labels, and validation for RL on LLMs, from code judges and LLM judges over any inference provider."
+description = "An open-source, self-hostable RL gym framework for LLM agents: models, sandboxes, inference infra, and rewards from code and LLM judges."
 readme = "README.md"
 license = "Apache-2.0"
 authors = [
