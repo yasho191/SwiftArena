@@ -118,92 +118,63 @@ class GenerateBackend(Backend):
         )
 ```
 
-Backends have no offline contract suite yet. The provider contract suite (I.2)
-will run every backend against real endpoints. Until then, test the hooks
-against a mock transport. Check that a reply parses, that retryable errors are
-retried and the rest are not, and that the spec rebuilds the backend without
-the key:
+Its test module subclasses `BackendContract`, the provider contract suite. The
+`connector` fixture returns a function that makes a backend with retries off.
+Given a fault, the function makes one that sends `REJECTED_KEY` instead of the
+key, or one whose endpoint refuses connections. The suite checks that a reply
+follows the output schema and reports its tokens, that the rejected key raises
+an error that isn't retried, that the refused connection raises one that is,
+and that the spec rebuilds the backend without the key. Here the API runs in
+memory behind a mock transport, so the suite runs offline. Point the same
+fixture at the real API, mark the class `live`, and it runs there too:
 
 ```python
-from collections.abc import AsyncIterator, Callable
+import os
+from collections.abc import AsyncIterator
 
 import httpx2
 import pytest
 
-from swiftarena import BackendError, Message, RetryPolicy, Usage, build
-from swiftarena.annotate import Score
+from swiftarena import RetryPolicy
+from swiftarena.testing.contracts import BackendContract
+from swiftarena.testing.contracts.backend import REJECTED_KEY, Fault, Grade, MakeBackend, Review
 
-GenerateReply = httpx2.Response | httpx2.TransportError
-MakeBackend = Callable[..., GenerateBackend]
-
-
-def generated(text: str) -> httpx2.Response:
-    return httpx2.Response(200, json={"text": text, "input_tokens": 9, "output_tokens": 4})
+REVIEW = Review(verdict="correct", grade=Grade(score=1.0, reason="2 + 2 is 4"), confident=True)
 
 
-class TestGenerateBackend:
+def generate_api(request: httpx2.Request) -> httpx2.Response:
+    """The API in memory: on generate.test, it answers the right key with a review."""
+    if request.url.host != "generate.test":
+        raise httpx2.ConnectError("connection refused", request=request)
+    if request.headers["authorization"] != f"Bearer {os.environ['GENERATE_API_KEY']}":
+        return httpx2.Response(401)
+    reply = {"text": REVIEW.model_dump_json(), "input_tokens": 9, "output_tokens": 4}
+    return httpx2.Response(200, json=reply)
+
+
+class TestGenerateBackend(BackendContract):
     @pytest.fixture
     async def connector(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[MakeBackend]:
         monkeypatch.setenv("GENERATE_API_KEY", "secret-key")
-        replies: list[GenerateReply] = []
+        monkeypatch.setenv("REJECTED_GENERATE_KEY", REJECTED_KEY)
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(generate_api)) as client:
 
-        def answer(request: httpx2.Request) -> httpx2.Response:
-            reply = replies.pop(0)
-            if isinstance(reply, Exception):
-                raise reply
-            return reply
+            def make(fault: Fault | None) -> GenerateBackend:
+                host = "unreachable.test" if fault == "unreachable" else "generate.test"
+                key_env = "REJECTED_GENERATE_KEY" if fault == "rejected_key" else "GENERATE_API_KEY"
+                return GenerateBackend(
+                    "small-model",
+                    base_url=f"https://{host}",
+                    api_key_env=key_env,
+                    http_client=client,
+                    retry=RetryPolicy(max_attempts=1),
+                )
 
-        client = httpx2.AsyncClient(transport=httpx2.MockTransport(answer))
-
-        def make(*scripted: GenerateReply) -> GenerateBackend:
-            replies.extend(scripted)
-            return GenerateBackend(
-                "small-model",
-                base_url="https://generate.test",
-                http_client=client,
-                retry=RetryPolicy(max_attempts=3, base_delay=0.0),
-            )
-
-        yield make
-        await client.aclose()
-
-    async def test_a_reply_parses_as_the_output_type(self, connector: MakeBackend) -> None:
-        backend = connector(generated('{"value": 0.8, "reason": "on topic"}'))
-
-        output = await backend.complete([Message.user("Rate this.")], Score)
-
-        assert output.value == Score(value=0.8, reason="on topic")
-        assert output.usage == Usage(input_tokens=9, output_tokens=4)
-
-    async def test_rate_limits_and_dropped_connections_are_retried(
-        self, connector: MakeBackend
-    ) -> None:
-        backend = connector(
-            httpx2.Response(429),
-            httpx2.ConnectError("refused"),
-            generated('{"value": 1.0, "reason": "fine"}'),
-        )
-
-        output = await backend.complete([Message.user("Rate this.")], Score)
-
-        assert output.value.value == 1.0
-
-    async def test_a_rejected_key_is_not_retried(self, connector: MakeBackend) -> None:
-        backend = connector(httpx2.Response(401), generated('{"value": 1.0, "reason": "x"}'))
-
-        with pytest.raises(BackendError) as raised:
-            await backend.complete([Message.user("Rate this.")], Score)
-
-        assert not raised.value.retryable
-
-    async def test_spec_rebuilds_the_backend_and_holds_no_key(
-        self, connector: MakeBackend
-    ) -> None:
-        backend = connector()
-
-        assert build(backend.spec()).spec() == backend.spec()
-        assert "secret-key" not in backend.spec().model_dump_json()
+            yield make
 ```
+
+A real provider can't be made to answer a 429 or a 503 on demand, so test that
+mapping as a unit test against the same mock transport.
 
 ## Item source
 

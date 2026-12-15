@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 from collections.abc import Mapping
+from typing import Any
 
 import httpx2
 
@@ -14,7 +15,10 @@ PROBE_REPLY = '{"answer": 4}'
 
 
 class ScriptedEngine:
-    """An in-memory OpenAI-compatible engine that lists `served` and answers chat with `reply`."""
+    """An in-memory OpenAI-compatible engine that lists `served` and answers chat with `reply`.
+
+    A request that forces a function call gets `reply` as that call's arguments.
+    """
 
     def __init__(
         self,
@@ -49,19 +53,22 @@ class ScriptedEngine:
             return httpx2.Response(200, json=self._completion(json.loads(request.content)))
         return httpx2.Response(404, json={"error": f"no route {request.method} {path}"})
 
-    def _completion(self, body: Mapping[str, object]) -> dict[str, object]:
+    def _completion(self, body: Mapping[str, Any]) -> dict[str, object]:
+        message: dict[str, object] = {"role": "assistant", "content": self.reply}
+        forced = body.get("tool_choice")
+        if isinstance(forced, dict):
+            call = {"name": forced["function"]["name"], "arguments": self.reply}
+            message = {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{"id": "call-0", "type": "function", "function": call}],
+            }
         return {
             "id": "scripted",
             "object": "chat.completion",
             "created": 0,
             "model": body["model"],
-            "choices": [
-                {
-                    "index": 0,
-                    "message": {"role": "assistant", "content": self.reply},
-                    "finish_reason": "stop",
-                }
-            ],
+            "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
             "usage": {
                 "prompt_tokens": 8,
                 "completion_tokens": self.output_tokens,
