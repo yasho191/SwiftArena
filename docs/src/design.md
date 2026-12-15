@@ -452,7 +452,7 @@ class OutputCapture:                      # one output stream, kept up to a byte
 | Implementation | Runs jobs on | Isolation |
 |---|---|---|
 | `DockerSandbox(docker_host=None)` | the local Docker daemon, or a self-managed host over `ssh://` | `--network none`, read-only root, tmpfs `/workspace` and `/tmp`, all capabilities dropped, `no-new-privileges`, a non-root user, a pids limit, CPU and memory limits with no swap, and no published ports. The Docker API is reached over the local socket or SSH, never over an open TCP port. |
-| `ModalSandbox` (S.2) | Modal Sandboxes | `block_network=True`; CPU, memory, and timeout set per sandbox. Credentials come from Modal's own token environment variables. |
+| `ModalSandbox(app_name="swiftarena-sandbox")` | Modal Sandboxes, one per session, in one Modal app | `block_network=True`, CPU and memory limits with the request equal to the limit, a lifetime that stops a leaked sandbox, and no ports, secrets, volumes, or identity token. Modal runs each sandbox as a gVisor container or a microVM. Credentials come from Modal's own token environment variables. The job can't be given a non-root user, and the `ModalSandbox` notes below list every gap. |
 | `FargateSandbox` (S.3) | AWS ECS Fargate, one task per session | Fargate starts a fresh microVM for every task. Lambda was ruled out because it reuses execution environments between invocations. The subnet has no route out, the task has no IAM role, and how jobs are delivered and collected is decided in S.3. |
 | `RunPodSandbox` (S.4) | RunPod | Ships only if the egress probe passes. Otherwise RunPod serves models as a deploy target, and `DockerSandbox` over SSH covers a self-managed GPU host. |
 
@@ -479,6 +479,51 @@ class OutputCapture:                      # one output stream, kept up to a byte
 - **Spec.** `docker_host`, `max_sessions`, and `retry` are runtime settings. The
   image belongs to each job, so it is in the spec of the judge that builds the
   job.
+
+`ModalSandbox` drives the `modal` SDK, the `modal` extra:
+
+- **Account.** The SDK reads the token from its own environment variables or
+  `~/.modal.toml`, and the spec holds none of it. Every session is a sandbox in
+  the Modal app `app_name`, which the first session creates. The SDK runs its
+  client on its own event loop in a background thread, so `ModalSandbox` needs
+  no `PerLoop`.
+- **What an image needs.** The pinned reference is pulled from its registry. Its
+  entrypoint is cleared, so `sleep infinity` keeps the sandbox alive, as under
+  Docker. Files arrive through Modal's filesystem API, so the image needs no
+  `tar`. A local image id `sha256:<id>` can't be pulled.
+- **Timeouts.** The base's client-side deadline is the only per-command
+  timeout. A command that runs past it keeps running until the session ends
+  and the sandbox is terminated. Every sandbox also stops at `lifetime_s`
+  (runtime, default 3600; Modal allows up to 24 hours), which bounds a session
+  that `_destroy` failed to stop. A command still running at that point loses
+  its session.
+- **Lost sessions.** As with Docker, a failed call or a non-zero exit is the
+  job's own result, unless Modal reports that the sandbox has stopped. Then the
+  hook raises `TransientSandboxError`.
+- **Teardown.** `_destroy` terminates the sandbox and waits until Modal reports
+  it stopped. Each sandbox is named `swiftarena-<hex>`, so a create that fails or
+  is cancelled can find the sandbox it may have started and terminate it.
+- **Spec.** `app_name`, `lifetime_s`, `max_sessions`, and `retry` are runtime
+  settings.
+- **SDK retries.** The SDK retries some calls itself and has no setting to turn
+  that off, so a transient error reaches the base only after the SDK's own
+  attempts.
+- **Weaker isolation than Docker.** Modal's exec API takes no user, so the job
+  can't be moved off the image's user, which is root in most images. There is
+  no setting for a read-only root, a capability drop, `no-new-privileges`, a
+  pids limit, or a disk cap. An image's own `/workspace` files stay visible.
+- **A job may turn a failure into an error.** A root job may be able to stop its
+  own sandbox, for example by killing the `sleep` that keeps it alive.
+  `ModalSandbox` then reports a lost session, the base reruns the job, and the
+  item ends in an error instead of a zero. That breaks the rule that a job
+  can't turn a failing result into an infrastructure error. The contract
+  doesn't test that rule yet, and no live run has checked it. Until one does,
+  judge RL rewards with `DockerSandbox`.
+- **The live run.** The `sandbox-modal` job in `.github/workflows/live.yml`
+  type-checks the code against the real SDK and runs the offline tests with it.
+  It runs the contract only when the repository has both Modal token secrets.
+  Without them it skips the contract and says so in the log. A failing test
+  with the secrets set fails the job.
 
 ### Backends (`swiftarena.backends`) {#backends}
 
@@ -1255,6 +1300,7 @@ the checks above fail it otherwise.
 | Sandboxes on Docker, Modal, AWS, and RunPod | Self-hosters run code where their compute is. No-network isolation is proved by the contract suite, not by configuration. |
 | `DockerSandbox` drives the `docker` CLI, not an SDK | It adds no dependency. The CLI already reaches `ssh://` hosts, and asyncio subprocesses stream stdin and output without threads. docker-py is synchronous, needs a hijacked raw socket to send stdin to an exec, and needs paramiko for SSH. aiodocker has no SSH transport. The cost is one process per call, and an exit code that the CLI's own errors share with the job. `DockerSandbox` tells them apart from the container's state. |
 | Sandbox images pinned by digest, enforced by the base | A tag can move between two runs of one fingerprint, so a resumed run could mix verdicts from two environments, and a re-pushed tag runs new code. A digest can't move. A local build is pinned by its image id, `sha256:<id>`. |
+| `ModalSandbox` times commands out on the client | Modal's own exec timeout counts whole seconds and reports a timeout as an ordinary exit code, so a timed-out job would look like one that exited. The base's deadline returns `timed_out`, and terminating the sandbox at the end of the session stops the command. |
 | AWS sandbox on ECS Fargate, not Lambda | Fargate gives each task a fresh microVM. Lambda reuses execution environments between invocations, so one job's code could persist into the next. |
 | Cloud serving on AWS and Modal | AWS for teams that already run there, with no public endpoint. Modal for GPUs without managing infrastructure. |
 | Keyless Ollama only on loopback | Ollama has no key auth. A proxy we wrote in front of it would be authentication we invented and would have to maintain, so the anonymous gate requires a loopback address for a keyless engine instead. |
