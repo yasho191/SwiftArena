@@ -1,1 +1,13 @@
-[]
+[
+  {
+    "provider": {
+      "name": "ollama",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "api_key_env": null,
+      "structured_output": "json_schema"
+    },
+    "model": "qwen2.5:0.5b",
+    "date": "2026-12-15",
+    "run": "https://github.com/yasho191/SwiftArena/actions/runs/49624450499"
+  }
+]

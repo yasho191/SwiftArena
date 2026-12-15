@@ -108,7 +108,7 @@ only together with a passing run of the provider contract suite, and
 <!-- --8<-- [start:providers] -->
 | Provider | Base URL | Key variable | Structured output | Contract run |
 |---|---|---|---|---|
-| `ollama` | `http://127.0.0.1:11434/v1` | none | `json_schema` | unverified: no passing run recorded |
+| `ollama` | `http://127.0.0.1:11434/v1` | none | `json_schema` | passed with `qwen2.5:0.5b` on 2026-12-15 ([run](https://github.com/yasho191/SwiftArena/actions/runs/49624450499)) |
 | `openai` | `https://api.openai.com/v1` | `OPENAI_API_KEY` | `json_schema` | unverified: no passing run recorded |
 <!-- --8<-- [end:providers] -->
 <!-- --8<-- [end:about] -->
