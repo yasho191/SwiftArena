@@ -7,5 +7,15 @@ from swiftarena.sandboxes.base import (
     Session,
 )
 from swiftarena.sandboxes.docker import DockerSandbox
+from swiftarena.sandboxes.modal import ModalSandbox
 
-__all__ = ["DockerSandbox", "Job", "JobResult", "Limits", "OutputCapture", "Sandbox", "Session"]
+__all__ = [
+    "DockerSandbox",
+    "Job",
+    "JobResult",
+    "Limits",
+    "ModalSandbox",
+    "OutputCapture",
+    "Sandbox",
+    "Session",
+]

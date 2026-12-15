@@ -17,6 +17,7 @@ BUILTINS: Mapping[str, str] = MappingProxyType(
         "jsonl": "swiftarena.sources.jsonl:JsonlSource",
         "labeler": "swiftarena.annotate.labeler:Labeler",
         "memory_store": "swiftarena.annotate.testing:MemoryStore",
+        "modal_sandbox": "swiftarena.sandboxes.modal:ModalSandbox",
         "openai": "swiftarena.backends.openai:OpenAIBackend",
         "provider": "swiftarena.backends.providers:Provider",
         "retry_policy": "swiftarena.connectors:RetryPolicy",
