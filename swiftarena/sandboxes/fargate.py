@@ -563,7 +563,8 @@ class _RelayOutput:
     @property
     def complete(self) -> bool:
         return self.ended and all(
-            self.frames[stream].keys() == set(range(1, self.counts.get(stream, -1) + 1))
+            stream in self.counts
+            and self.frames[stream].keys() == set(range(1, self.counts[stream] + 1))
             for stream in self.STREAMS
         )
 
