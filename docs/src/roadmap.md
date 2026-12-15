@@ -161,8 +161,16 @@ teardown after a failure, and an egress probe that must fail to connect.
 - [ ] Live: the contract suite against Docker in the `sandbox-docker` job of `.github/workflows/live.yml`.
 - [ ] Perf: one-shot job latency, and job throughput at `max_sessions` 1, 4, and 8, recorded as the baseline.
 
-### S.2 Modal, S.3 AWS Fargate, S.4 RunPod
-- [ ] Files: `swiftarena/sandboxes/{modal,fargate,runpod}.py`, extras, contract entries.
+### S.2 Modal
+- [ ] Files: `swiftarena/sandboxes/modal.py`, the `modal` extra and its mypy override in `pyproject.toml`, the `modal_sandbox` entry in `BUILTINS`, `tests/sandboxes/test_modal_sandbox.py`, `tests/sandboxes/test_modal_sandbox_live.py`, the `sandbox-modal` job in `.github/workflows/live.yml`.
+- [ ] Change: `ModalSandbox(app_name, lifetime_s)`: one Modal Sandbox per session with `block_network=True`, hard CPU and memory limits, the pinned image with its entrypoint cleared, files through Modal's filesystem API, and the base's client-side timeout. The gaps against Docker are in the design's `ModalSandbox` notes.
+- [ ] Result: run agent-written code with no network on Modal, with no Docker host to manage.
+- [ ] Unit: `ModalSandbox` against a fake `modal` package: the create options, files, stdin and output, lost sessions, error mapping, and teardown after a job that fails, is cancelled, or times out. mypy checks every SDK call against the real `modal` stubs.
+- [ ] Live: the contract suite in the `sandbox-modal` job, once the repository has the Modal token secrets. Until then the job skips the contract and says so. The run also settles what the fake can't: loopback under `block_network`, whether a memory kill leaves the sandbox running, and whether a root job can stop its own sandbox.
+- [ ] Perf: job latency and throughput against the S.1 baseline.
+
+### S.3 AWS Fargate, S.4 RunPod
+- [ ] Files: `swiftarena/sandboxes/{fargate,runpod}.py`, extras, contract entries.
 - [ ] Change: one subclass each. S.3 decides how jobs are delivered and collected, keeping a subnet with no route out, no task IAM role, and results read from outside the task.
 - [ ] Live: the contract suite against each service. RunPod ships only if its egress probe passes.
 - [ ] Perf: job latency and throughput against the S.1 baseline.
