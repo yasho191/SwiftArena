@@ -253,8 +253,11 @@ class LocalFargate:
         assert task.relay is not None and task.relay.stdout is not None
         with task.relay.stdout as stdout:
             for line in stdout:
+                message = line.decode().rstrip("\n")
+                if not message:
+                    continue  # CloudWatch Logs holds no empty events, so awslogs never ships one.
                 with self._lock:
-                    task.lines.append((time.monotonic(), line.decode().rstrip("\n")))
+                    task.lines.append((time.monotonic(), message))
 
     def _task(self, task: LocalTask) -> dict[str, Any]:
         with self._lock:
