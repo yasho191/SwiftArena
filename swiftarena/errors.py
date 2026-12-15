@@ -1,4 +1,4 @@
-"""The error tree. The Labeler catches `ItemError`; anything else is a bug and stops the run."""
+"""The error tree. A run catches `ItemError` per item; anything else is a bug and stops the run."""
 
 from typing import ClassVar
 
@@ -8,11 +8,7 @@ class SwiftArenaError(Exception):
 
 
 class ItemError(SwiftArenaError):
-    """This item cannot be labeled; the run records it as failed and continues."""
-
-
-class Undecidable(ItemError):
-    """A judge cannot score this item."""
+    """This item cannot be processed; the run records it as failed and continues."""
 
 
 class BackendError(ItemError):
@@ -43,7 +39,3 @@ class TransientSandboxError(SandboxError):
     """A sandbox failed in a way that may succeed on retry (provider capacity, lost session)."""
 
     retryable = True
-
-
-class ResumeConflictError(SwiftArenaError):
-    """The run directory belongs to a different labeler configuration."""

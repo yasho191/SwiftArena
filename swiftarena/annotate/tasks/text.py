@@ -6,13 +6,13 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, create_model
 
-from swiftarena.annotators import Feedback, LLMAnnotator, LLMValidator
+from swiftarena.annotate.annotators import Feedback, LLMAnnotator, LLMValidator, RunContext, Score
+from swiftarena.annotate.errors import Undecidable
+from swiftarena.annotate.judges import code_judge
 from swiftarena.backends.base import Backend
-from swiftarena.components import ComponentSpec, RunContext, spec_of
-from swiftarena.errors import Undecidable
-from swiftarena.judges import code_judge
+from swiftarena.components import ComponentSpec, spec_of
 from swiftarena.sources.jsonl import JsonlSource
-from swiftarena.types import Message, Output, PromptResponse, Score
+from swiftarena.types import Message, Output, PromptResponse
 
 
 def prompt_responses(path: str | Path) -> JsonlSource[PromptResponse]:

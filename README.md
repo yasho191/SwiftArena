@@ -29,8 +29,8 @@ script runs offline and gives the same scores every time.
 ```python
 from pathlib import Path
 
-from swiftarena import Labeler, Message, PromptResponse, RubricJudge, RunDirectory
-from swiftarena import label_dataset_sync
+from swiftarena import Message, PromptResponse
+from swiftarena.annotate import Labeler, RubricJudge, RunDirectory, label_dataset_sync
 from swiftarena.testing import ScriptedBackend
 
 items = [

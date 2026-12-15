@@ -7,9 +7,9 @@ from typing import Any, TypeVar
 
 from tqdm import tqdm
 
-from swiftarena.labeler import Labeler
+from swiftarena.annotate.labeler import Labeler
+from swiftarena.annotate.stores.base import RecordStore
 from swiftarena.sources.base import ItemSource
-from swiftarena.stores.base import RecordStore
 from swiftarena.types import Item, Usage
 
 ItemT = TypeVar("ItemT", bound=Item)

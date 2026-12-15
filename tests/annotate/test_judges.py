@@ -3,10 +3,11 @@ import random
 
 import pytest
 
-from swiftarena.components import ComponentSpec, RunContext, build
-from swiftarena.judges import CodeJudge, code_judge
-from swiftarena.testing import assert_deterministic
-from swiftarena.types import Item, Output, Score
+from swiftarena.annotate.annotators import RunContext, Score
+from swiftarena.annotate.judges import CodeJudge, code_judge
+from swiftarena.annotate.testing import assert_deterministic
+from swiftarena.components import ComponentSpec, build
+from swiftarena.types import Item, Output
 
 
 class Answer(Item):

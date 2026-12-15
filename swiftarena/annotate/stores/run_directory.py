@@ -6,9 +6,9 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import BinaryIO
 
+from swiftarena.annotate.labeler import LABEL_RECORD, LabelRecord
+from swiftarena.annotate.stores.base import RecordStore, StoreHeader
 from swiftarena.components import ComponentSpec, spec_of
-from swiftarena.labeler import LABEL_RECORD, LabelRecord
-from swiftarena.stores.base import RecordStore, StoreHeader
 
 logger = logging.getLogger("swiftarena")
 

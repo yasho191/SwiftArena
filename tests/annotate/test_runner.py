@@ -7,14 +7,14 @@ from typing import Any
 
 import pytest
 
-from swiftarena.annotators import Feedback
-from swiftarena.components import ComponentSpec, RunContext
-from swiftarena.errors import ResumeConflictError, Undecidable
-from swiftarena.labeler import Labeler
-from swiftarena.runner import RunSummary, label_dataset, label_dataset_sync
-from swiftarena.stores import RunDirectory
-from swiftarena.testing import MemoryStore
-from swiftarena.types import Item, Output, Score
+from swiftarena.annotate.annotators import Feedback, RunContext, Score
+from swiftarena.annotate.errors import ResumeConflictError, Undecidable
+from swiftarena.annotate.labeler import Labeler
+from swiftarena.annotate.runner import RunSummary, label_dataset, label_dataset_sync
+from swiftarena.annotate.stores import RunDirectory
+from swiftarena.annotate.testing import MemoryStore
+from swiftarena.components import ComponentSpec
+from swiftarena.types import Item, Output
 
 ITEMS = [Item(id=f"item-{n}") for n in range(10)]
 

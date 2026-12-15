@@ -11,19 +11,15 @@ import httpx2
 import pytest
 from pydantic import BaseModel, Field
 
+from swiftarena.annotate.errors import ResumeConflictError
+from swiftarena.annotate.labeler import Labeler
+from swiftarena.annotate.runner import RunSummary, label_dataset
+from swiftarena.annotate.stores import RunDirectory
+from swiftarena.annotate.tasks import Classification, TextClassifier
 from swiftarena.backends import OpenAIBackend, Provider, StructuredOutput
 from swiftarena.components import ComponentSpec, build
 from swiftarena.connectors import RetryPolicy
-from swiftarena.errors import (
-    BackendError,
-    OutputParseError,
-    ResumeConflictError,
-    TransientBackendError,
-)
-from swiftarena.labeler import Labeler
-from swiftarena.runner import RunSummary, label_dataset
-from swiftarena.stores import RunDirectory
-from swiftarena.tasks import Classification, TextClassifier
+from swiftarena.errors import BackendError, OutputParseError, TransientBackendError
 from swiftarena.types import Message, Output, PromptResponse, Usage
 
 PROMPT = [Message.system("You grade answers."), Message.user("Grade: 2 + 2 = 4")]

@@ -3,11 +3,19 @@ from collections.abc import Callable
 
 import pytest
 
+from swiftarena.annotate.annotators import Score
+from swiftarena.annotate.errors import ResumeConflictError
+from swiftarena.annotate.labeler import (
+    Accepted,
+    Attempt,
+    Failed,
+    LabelRecord,
+    Rejected,
+    Unvalidated,
+)
+from swiftarena.annotate.stores.base import RecordStore, StoreHeader
 from swiftarena.components import ComponentSpec, build
-from swiftarena.errors import ResumeConflictError
-from swiftarena.labeler import Accepted, Attempt, Failed, LabelRecord, Rejected, Unvalidated
-from swiftarena.stores.base import RecordStore, StoreHeader
-from swiftarena.types import Score, Usage
+from swiftarena.types import Usage
 
 OpenStore = Callable[[], RecordStore]
 

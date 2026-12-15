@@ -5,9 +5,10 @@ path, optionally called or used as a decorator, whose first part is capitalized,
 `swiftarena`, or follows an `@`. Lowercase names are parameters, fields, or methods as often
 as functions, so they are not checked. File names such as `README.md` are not names.
 
-A checked name exists when its first part is in `swiftarena.__all__`, is a public attribute
-of a `swiftarena` module, is a builtin, or is the API-key variable of a registered provider
-or of a serving engine, and each later part is an attribute or field of the part before it.
+A checked name exists when its first part is in `swiftarena.__all__` or
+`swiftarena.annotate.__all__`, is a public attribute of a `swiftarena` module, is a builtin, or
+is the API-key variable of a registered provider or of a serving engine, and each later part is
+an attribute or field of the part before it.
 
 A name that doesn't exist passes only when its line, or the nearest heading above it, carries a
 phase marker: "Phase 1" to "Phase 4", a track PR such as "M.1" or "I.3", or a track such as
@@ -27,6 +28,7 @@ from pathlib import Path
 from pydantic import BaseModel
 
 import swiftarena
+import swiftarena.annotate
 from swiftarena.serving.compose import ENGINES
 
 DESIGN = Path(__file__).parent.parent / "docs" / "src" / "design.md"
@@ -42,7 +44,8 @@ def code_names() -> dict[str, object]:
     names: dict[str, object] = {name: getattr(builtins, name) for name in dir(builtins)}
     for module in modules:
         names.update({name: value for name, value in vars(module).items() if name[0] != "_"})
-    names.update({name: getattr(swiftarena, name) for name in swiftarena.__all__})
+    for package in (swiftarena, swiftarena.annotate):
+        names.update({name: getattr(package, name) for name in package.__all__})
     names.update({p.api_key_env: p for p in swiftarena.PROVIDERS.values() if p.api_key_env})
     names.update({e.api_key_env: e for e in ENGINES.values() if e.api_key_env})
     names["swiftarena"] = swiftarena

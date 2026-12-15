@@ -73,7 +73,7 @@ flowchart TB
 Two roles crossed with two kinds of execution. Green means code: deterministic,
 free, and exact. Purple means a model: non-deterministic, costs tokens, and
 handles judgment calls. Rewards should come from green whenever they can.
-See [Annotation and judges](design.md#annotation-and-judges-swiftarenaannotators-swiftarenajudges) in the design.
+See [Annotation and judges](design.md#annotation-and-judges-swiftarenaannotateannotators-swiftarenaannotatejudges) in the design.
 
 <div class="judge-matrix">
   <div></div>
@@ -266,7 +266,7 @@ flowchart LR
 
 Every item ends in exactly one of four states. These four states are the four
 record types written to disk.
-See [Labeler](design.md#labeler-swiftarenalabeler) in the design.
+See [Labeler](design.md#labeler-swiftarenaannotatelabeler) in the design.
 
 ```mermaid
 stateDiagram-v2
@@ -483,7 +483,7 @@ flowchart LR
 
 Run the same command after a crash and it picks up where it stopped. Every
 decision is derived from what is on disk.
-See [Dataset runs](design.md#dataset-runs-swiftarenarunner) in the design.
+See [Dataset runs](design.md#dataset-runs-swiftarenaannotaterunner) in the design.
 
 ```mermaid
 flowchart TD

@@ -4,9 +4,9 @@ from collections.abc import AsyncIterator
 from pydantic import BaseModel, ConfigDict
 
 from swiftarena._version import __version__
+from swiftarena.annotate.errors import ResumeConflictError
+from swiftarena.annotate.labeler import LabelRecord
 from swiftarena.components import ComponentSpec
-from swiftarena.errors import ResumeConflictError
-from swiftarena.labeler import LabelRecord
 
 
 class StoreHeader(BaseModel):

@@ -1,41 +1,32 @@
 import hashlib
 import importlib
 import json
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Mapping
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast, runtime_checkable
+from typing import Any, Protocol, cast, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
-from swiftarena.types import Item, JsonDict, Output, Score, Usage
-
-if TYPE_CHECKING:
-    from swiftarena.annotators import Annotator, Feedback, Validator
-
-ItemT = TypeVar("ItemT", bound=Item)
-LabelT = TypeVar("LabelT", bound=BaseModel)
-ModelT = TypeVar("ModelT", bound=BaseModel)
-
 BUILTINS: Mapping[str, str] = MappingProxyType(
     {
-        "classification_validator": "swiftarena.tasks.text:ClassificationValidator",
-        "code_judge": "swiftarena.judges:load_code_judge",
+        "classification_validator": "swiftarena.annotate.tasks.text:ClassificationValidator",
+        "code_judge": "swiftarena.annotate.judges:load_code_judge",
         "compose": "swiftarena.serving.compose:ComposeTarget",
         "docker_sandbox": "swiftarena.sandboxes.docker:DockerSandbox",
         "import": "swiftarena.components:resolve",
         "jsonl": "swiftarena.sources.jsonl:JsonlSource",
-        "labeler": "swiftarena.labeler:Labeler",
-        "memory_store": "swiftarena.testing:MemoryStore",
+        "labeler": "swiftarena.annotate.labeler:Labeler",
+        "memory_store": "swiftarena.annotate.testing:MemoryStore",
         "openai": "swiftarena.backends.openai:OpenAIBackend",
         "provider": "swiftarena.backends.providers:Provider",
         "retry_policy": "swiftarena.connectors:RetryPolicy",
-        "rubric_judge": "swiftarena.tasks.text:RubricJudge",
-        "run_directory": "swiftarena.stores.run_directory:RunDirectory",
+        "rubric_judge": "swiftarena.annotate.tasks.text:RubricJudge",
+        "run_directory": "swiftarena.annotate.stores.run_directory:RunDirectory",
         "scripted": "swiftarena.testing:ScriptedBackend",
         "scripted_result": "swiftarena.testing:ScriptedResult",
         "scripted_sandbox": "swiftarena.testing:ScriptedSandbox",
         "scripted_target": "swiftarena.testing.serving:ScriptedTarget",
-        "text_classifier": "swiftarena.tasks.text:TextClassifier",
+        "text_classifier": "swiftarena.annotate.tasks.text:TextClassifier",
     }
 )
 _BUILTIN_NAMES = {path: name for name, path in BUILTINS.items()}
@@ -145,68 +136,3 @@ def _without_runtime(value: JsonValue) -> JsonValue:
 
 def _is_spec(value: dict[str, JsonValue]) -> bool:
     return {"type", "params"} <= value.keys() <= _SPEC_KEYS
-
-
-class Journal(Protocol):
-    """Where a run context records each child result, keyed by item id and key path."""
-
-    def get(self, item_id: str, path: str) -> JsonDict | None: ...
-    def put(self, item_id: str, path: str, output: JsonDict) -> None: ...
-
-
-class InMemoryJournal:
-    def __init__(self) -> None:
-        self._entries: dict[tuple[str, str], JsonDict] = {}
-
-    def get(self, item_id: str, path: str) -> JsonDict | None:
-        return self._entries.get((item_id, path))
-
-    def put(self, item_id: str, path: str, output: JsonDict) -> None:
-        self._entries[(item_id, path)] = output
-
-
-class RunContext:
-    """Runs child components for one item and replays results already in the journal."""
-
-    def __init__(self, item_id: str, journal: Journal | None = None, *, path: str = "") -> None:
-        self.item_id = item_id
-        self.journal: Journal = InMemoryJournal() if journal is None else journal
-        self.path = path
-
-    async def annotate(
-        self,
-        key: str,
-        annotator: "Annotator[ItemT, LabelT]",
-        item: ItemT,
-        feedback: "Feedback[LabelT] | None" = None,
-    ) -> Output[LabelT]:
-        """Label `item` with `annotator` under `key`, or replay the recorded label."""
-        return await self._recorded(
-            key, annotator.label_type, lambda ctx: annotator.annotate(item, ctx, feedback)
-        )
-
-    async def validate(
-        self, key: str, validator: "Validator[ItemT, LabelT]", item: ItemT, label: LabelT
-    ) -> Output[Score]:
-        """Score `label` with `validator` under `key`, or replay the recorded score."""
-        return await self._recorded(key, Score, lambda ctx: validator.validate(item, label, ctx))
-
-    async def _recorded(
-        self,
-        key: str,
-        value_type: type[ModelT],
-        run: "Callable[[RunContext], Awaitable[Output[ModelT]]]",
-    ) -> Output[ModelT]:
-        path = f"{self.path}/{key}" if self.path else key
-        entry = self.journal.get(self.item_id, path)
-        if entry is not None:
-            return Output(
-                value_type.model_validate(entry["value"]), Usage.model_validate(entry["usage"])
-            )
-        output = await run(RunContext(self.item_id, self.journal, path=path))
-        self.journal.put(
-            self.item_id,
-            path,
-            {"value": output.value.model_dump(mode="json"), "usage": output.usage.model_dump()},
-        )
-        return output

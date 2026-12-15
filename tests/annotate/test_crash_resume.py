@@ -3,17 +3,17 @@ import sys
 import time
 from pathlib import Path
 
-from swiftarena.labeler import LABEL_RECORD
+from swiftarena.annotate.labeler import LABEL_RECORD
 
 RUN = """
 import sys
 
 from pydantic import BaseModel
 
-from swiftarena.annotators import LLMAnnotator
-from swiftarena.labeler import Labeler
-from swiftarena.runner import label_dataset_sync
-from swiftarena.stores import RunDirectory
+from swiftarena.annotate.annotators import LLMAnnotator
+from swiftarena.annotate.labeler import Labeler
+from swiftarena.annotate.runner import label_dataset_sync
+from swiftarena.annotate.stores import RunDirectory
 from swiftarena.testing import ScriptedBackend
 from swiftarena.types import Item, Message
 

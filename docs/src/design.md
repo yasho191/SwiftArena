@@ -630,7 +630,7 @@ retries an error when its `retryable` is true, using
 exponential backoff with full jitter. The Labeler catches only `ItemError`. Any
 other exception is a bug and stops the run.
 
-## Annotation and judges (`swiftarena.annotators`, `swiftarena.judges`)
+## Annotation and judges (`swiftarena.annotate.annotators`, `swiftarena.annotate.judges`)
 
 Two roles and two kinds of execution give four cases. One interface covers each role.
 
@@ -831,7 +831,7 @@ that edit, the same rule as for code judges. `RubricJudge` is an
 `LLMAnnotator` whose output is a `Score`, and whose overall value is a weighted
 sum computed in code from the per-criterion scores.
 
-### Text tasks (`swiftarena.tasks.text`)
+### Text tasks (`swiftarena.annotate.tasks.text`)
 
 | Component | Kind | Does |
 |---|---|---|
@@ -851,7 +851,7 @@ sum computed in code from the per-criterion scores.
 - Rubric criterion names become JSON keys through field aliases, so any string
   works as a name.
 
-### Labeler (`swiftarena.labeler`)
+### Labeler (`swiftarena.annotate.labeler`)
 
 ```pyi
 class Labeler(Generic[ItemT, LabelT]):
@@ -1034,7 +1034,7 @@ class RecordStore(ABC):
 - A class in a spec, such as `item_type`, encodes as
   `{"type": "import", "params": {"path": "module:Name"}}`, and `build` imports it.
 
-## Dataset runs (`swiftarena.runner`)
+## Dataset runs (`swiftarena.annotate.runner`)
 
 ```pyi
 async def label_dataset(labeler, items: ItemSource[ItemT] | Iterable[ItemT], store: RecordStore, *, concurrency=8, progress=True) -> RunSummary

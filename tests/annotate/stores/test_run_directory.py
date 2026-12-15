@@ -5,11 +5,11 @@ from pathlib import Path
 
 import pytest
 
+from swiftarena.annotate.errors import ResumeConflictError
+from swiftarena.annotate.stores import RunDirectory, StoreHeader
+from swiftarena.annotate.testing.contracts import StoreContract
+from swiftarena.annotate.testing.contracts.store import OpenStore, claim
 from swiftarena.components import ComponentSpec
-from swiftarena.errors import ResumeConflictError
-from swiftarena.stores import RunDirectory, StoreHeader
-from swiftarena.testing.contracts import StoreContract
-from swiftarena.testing.contracts.store import OpenStore, claim
 
 
 class TestRunDirectory(StoreContract):

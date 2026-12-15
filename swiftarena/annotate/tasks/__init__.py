@@ -1,4 +1,4 @@
-from swiftarena.tasks.text import (
+from swiftarena.annotate.tasks.text import (
     Classification,
     ClassificationValidator,
     RubricJudge,

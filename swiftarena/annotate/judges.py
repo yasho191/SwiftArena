@@ -8,9 +8,9 @@ from typing import Any, Generic, Literal, TypeAlias, TypeVar
 
 from pydantic import JsonValue
 
-from swiftarena.annotators import Annotator, Feedback
-from swiftarena.components import ComponentSpec, RunContext, build, import_path, resolve
-from swiftarena.types import Item, Output, Score
+from swiftarena.annotate.annotators import Annotator, Feedback, RunContext, Score
+from swiftarena.components import ComponentSpec, build, import_path, resolve
+from swiftarena.types import Item, Output
 
 ItemT = TypeVar("ItemT", bound=Item)
 RunIn = Literal["thread", "process"]

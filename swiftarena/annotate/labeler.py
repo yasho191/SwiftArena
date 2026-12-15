@@ -2,10 +2,17 @@ from typing import Annotated, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from swiftarena.annotators import Annotator, Feedback, Validator
-from swiftarena.components import ComponentSpec, Journal, RunContext, spec_of
+from swiftarena.annotate.annotators import (
+    Annotator,
+    Feedback,
+    Journal,
+    RunContext,
+    Score,
+    Validator,
+)
+from swiftarena.components import ComponentSpec, spec_of
 from swiftarena.errors import ItemError
-from swiftarena.types import Item, JsonDict, Score, Usage
+from swiftarena.types import Item, JsonDict, Usage
 
 ItemT = TypeVar("ItemT", bound=Item)
 LabelT = TypeVar("LabelT", bound=BaseModel)

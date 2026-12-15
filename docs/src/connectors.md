@@ -130,7 +130,8 @@ from collections.abc import AsyncIterator, Callable
 import httpx2
 import pytest
 
-from swiftarena import BackendError, Message, RetryPolicy, Score, Usage, build
+from swiftarena import BackendError, Message, RetryPolicy, Usage, build
+from swiftarena.annotate import Score
 
 GenerateReply = httpx2.Response | httpx2.TransportError
 MakeBackend = Callable[..., GenerateBackend]
@@ -290,9 +291,10 @@ from collections.abc import AsyncIterator
 from contextlib import closing
 from pathlib import Path
 
-from swiftarena import ComponentSpec, LabelRecord, RecordStore, StoreHeader
+from swiftarena import ComponentSpec
+from swiftarena.annotate import LabelRecord, RecordStore, StoreHeader
 from swiftarena.components import spec_of
-from swiftarena.labeler import LABEL_RECORD
+from swiftarena.annotate.labeler import LABEL_RECORD
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS header (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL);
@@ -341,8 +343,8 @@ from pathlib import Path
 
 import pytest
 
-from swiftarena.testing.contracts import StoreContract
-from swiftarena.testing.contracts.store import OpenStore
+from swiftarena.annotate.testing.contracts import StoreContract
+from swiftarena.annotate.testing.contracts.store import OpenStore
 
 
 class TestSqliteStore(StoreContract):
