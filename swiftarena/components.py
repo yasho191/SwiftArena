@@ -13,6 +13,7 @@ BUILTINS: Mapping[str, str] = MappingProxyType(
         "code_judge": "swiftarena.annotate.judges:load_code_judge",
         "compose": "swiftarena.serving.compose:ComposeTarget",
         "docker_sandbox": "swiftarena.sandboxes.docker:DockerSandbox",
+        "fargate_sandbox": "swiftarena.sandboxes.fargate:FargateSandbox",
         "import": "swiftarena.components:resolve",
         "jsonl": "swiftarena.sources.jsonl:JsonlSource",
         "labeler": "swiftarena.annotate.labeler:Labeler",
