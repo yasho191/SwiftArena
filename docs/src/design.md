@@ -252,7 +252,7 @@ connector.
 | Inference | `Backend` | retries, parsing into the output type, usage across attempts | `_complete` | `OpenAIBackend` (0.3); `AnthropicBackend`, `BedrockBackend` (N.1, N.2) |
 | Item source | `ItemSource` | validation into `item_type`, errors that name the row's location | `_rows` | `JsonlSource` (0.7); object stores and Hugging Face later |
 | Record store, in `swiftarena.annotate` | `RecordStore` | the fingerprint check, `ResumeConflictError`, the stored header, open and closed state | `_claim`, `_records`, `_append`; optional `_open`, `_close` | `RunDirectory`, `MemoryStore` (0.7); Postgres (P.2) |
-| Sandbox | `Sandbox` | the pinned-image check, file paths kept in `/workspace`, the client-side timeout, output truncation, teardown on every path, a session cap, retries of whole one-shot jobs | `_create`, `_write`, `_exec`, `_destroy` | `DockerSandbox`, `ScriptedSandbox` (S.1); Modal (S.2), AWS (S.3), RunPod (S.4) |
+| Sandbox | `Sandbox` | the pinned-image check, file paths kept in `/workspace`, the client-side timeout, output truncation, teardown on every path, a session cap, retries of whole one-shot jobs | `_create`, `_write`, `_exec`, `_destroy` | `DockerSandbox`, `ScriptedSandbox` (S.1), `ModalSandbox` (S.2); AWS (S.3), RunPod (S.4) |
 | Deploy target | `DeployTarget` | render, apply, readiness, the anonymous-refusal check, contract and bench gates, teardown when any step fails | `_render`, `_apply`, `_endpoint`, `_destroy` | `ComposeTarget` (I.1); AWS (I.3), Modal (I.4) |
 
 `swiftarena.connectors` holds what the families share:

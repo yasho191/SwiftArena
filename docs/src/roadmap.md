@@ -48,7 +48,7 @@ every PR below builds on.
                                        └→ L.1 → L.2 → L.3
 ```
 
-0.1 to 0.8, S.1, I.1, and I.2 are built. The project was renamed SwiftArena after
+0.1 to 0.8, S.1, S.2, I.1, and I.2 are built. The project was renamed SwiftArena after
 they landed. Their file lists below use the new package name with the layout of
 the time. The annotation modules have since moved to `swiftarena/annotate/`. The
 serving and sandbox tracks are independent. Within a track, PRs on the same line are independent of each
