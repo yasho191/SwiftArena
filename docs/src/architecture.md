@@ -487,13 +487,13 @@ See [Provider compatibility](design.md#provider-compatibility) in the design.
 
 ```mermaid
 flowchart LR
-  user["OpenAIBackend(model, provider='together')"] --> reg
+  user["OpenAIBackend(model, provider='ollama')"] --> reg
   reg[("PROVIDERS table<br/>base_url · key env var · strategy")]
   reg --> s1["json_schema<br/>strict response_format"]
   reg --> s2["json_object<br/>JSON mode + schema in prompt"]
   reg --> s3["tool_call<br/>forced function call"]
   s1 & s2 & s3 --> parse["pydantic validation<br/>OutputParseError if invalid"]
-  contract["contract test suite<br/>real endpoints"] -. "a provider enters the table<br/>only after passing" .-> reg
+  contract["BackendContract<br/>Ollama in CI · hosted nightly"] -. "a provider enters the table<br/>only after passing" .-> reg
   native["AnthropicBackend · BedrockBackend<br/>native APIs, same error tree"] --> parse
 ```
 
@@ -639,7 +639,7 @@ flowchart TB
   dt --> aws["AwsTarget<br/>EC2 GPU · private subnet · no public IP<br/>reached by SSM port forward"]
   dt --> modal["ModalTarget<br/>vLLM on Modal GPUs<br/>proxy auth required"]
   compose & aws & modal --> gates{"three gates"}
-  gates --> c1["anonymous request refused<br/>or keyless on loopback"] & c2["keyed structured call<br/>contract suite from I.2"] & c3["GuideLLM bench<br/>meets baseline"]
+  gates --> c1["anonymous request refused<br/>or keyless on loopback"] & c2["keyed structured call<br/>reports output tokens"] & c3["GuideLLM bench<br/>meets baseline"]
   gates -- "any gate fails" --> down["teardown"]:::bad
   c1 & c2 & c3 --> prov(["Provider → OpenAIBackend"]):::good
   classDef good fill:#e6f4ea,stroke:#2e7d32,color:#1f2328

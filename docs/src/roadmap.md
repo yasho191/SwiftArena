@@ -48,7 +48,7 @@ every PR below builds on.
                                        └→ L.1 → L.2 → L.3
 ```
 
-0.1 to 0.8, S.1, and I.1 are built. The project was renamed SwiftArena after
+0.1 to 0.8, S.1, I.1, and I.2 are built. The project was renamed SwiftArena after
 they landed. Their file lists below use the new package name with the layout of
 the time. The annotation modules have since moved to `swiftarena/annotate/`. The
 serving and sandbox tracks are independent. Within a track, PRs on the same line are independent of each
@@ -130,10 +130,11 @@ so the second to merge resolves those small unions.
 - [ ] Perf: GuideLLM's output tokens/s for the fixed `bench` workload, per model, recorded in `models.yaml`. Entries start without one: the first deploy logs the rate with its time to first token and inter-token latency, and the entry records the rate.
 
 ### I.2 Provider contract suite
-- [ ] Files: `tests/contract/`, `.github/workflows/contract.yml`, `swiftarena/backends/providers.py`.
-- [ ] Change: the parametrized suite. `PROVIDERS` gains each provider that passes, with the strategy it passed on.
-- [ ] Result: the compatibility table in the README is generated from passing runs.
-- [ ] Live: Ollama in CI on every PR; hosted providers nightly with secrets.
+- [x] Files: `swiftarena/testing/contracts/backend.py`, `tests/contract/`, `.github/workflows/contract.yml`, `swiftarena/backends/providers.py`, `scripts/render_providers.py`.
+- [x] Change: `BackendContract`, whose `connector` takes a fault to inject, and the parametrized live runs. `PROVIDERS` gains `ollama` on `json_schema`. Hosted providers (Groq, Together, OpenRouter, Gemini) are candidates until their run passes.
+- [x] Result: the compatibility table in the README is generated from recorded passing runs.
+- [x] Unit: the suite passes offline on `OpenAIBackend` for each strategy, and on the connector guide's skeleton. A failed, incomplete, or unregistered case is never recorded, and `--check` fails on a stale table or run.
+- [ ] Live: Ollama in CI on every PR; hosted providers nightly with secrets. Record the first passing runs with `scripts/render_providers.py`.
 
 ### N.1 AnthropicBackend, N.2 BedrockBackend
 - [ ] Files: `swiftarena/backends/{anthropic,bedrock}.py`, extras in `pyproject.toml`, contract entries.

@@ -304,12 +304,13 @@ Every family base follows the same rules:
   test module subclasses its family's class and overrides the `connector`
   fixture. The fixture returns a function, because
   a contract needs more than one connector per test: `SourceContract` calls it
-  with rows to get a source over them, and `StoreContract` calls it for each new
-  handle onto one store. Source and store contracts run offline.
-  `SandboxContract` and `DeployTargetContract` run against real services, so
+  with rows to get a source over them, `StoreContract` calls it for each new
+  handle onto one store, and `BackendContract` calls it with a fault to inject.
+  Source and store contracts run offline. `SandboxContract`,
+  `DeployTargetContract`, and `BackendContract` run against real services, so
   their live subclasses carry the `live` marker, which the default `pytest` run
-  deselects. `DeployTargetContract` also runs offline against `ScriptedTarget`.
-  The backend contract (I.2) runs in the contract workflow.
+  deselects. `DeployTargetContract` also runs offline against `ScriptedTarget`,
+  and `BackendContract` against `OpenAIBackend` on a `ScriptedEngine`.
 
 #### Adding an integration
 
@@ -523,7 +524,7 @@ class Provider:
     api_key_env: str | None           # None for keyless local servers
     structured_output: StructuredOutput
 
-PROVIDERS: Mapping[str, Provider]     # "openai", "vllm", "sglang", "ollama", "together", ...
+PROVIDERS: Mapping[str, Provider]     # "ollama", "openai": each entry earned by a contract run
 
 OpenAIBackend(model, *, provider: str | Provider = "openai", base_url=None, api_key=None,
               params=None, timeout=120, http_client=None, retry=...)
@@ -541,7 +542,16 @@ OpenAIBackend(model, *, provider: str | Provider = "openai", base_url=None, api_
 - **Registry entries are earned.** A provider enters `PROVIDERS` only together
   with a passing contract test (below). Its `structured_output` is the strategy
   that test proved. Unlisted servers still work by passing `Provider(...)` or
-  `base_url` directly.
+  `base_url` directly. `ollama` points at Ollama's default address on
+  `127.0.0.1`, where the CI run deploys it. `openai` came with 0.3, before the
+  suite, so it shows as unverified until a nightly run with a key passes.
+- **Hosted providers start as candidates.** The contract tests also run Groq,
+  Together, OpenRouter, and Gemini's OpenAI-compatible endpoint, each with the
+  base URL, key variable, strategy, and model that its public docs give. Docs say
+  what a provider accepts, not what it returns for our requests, and
+  structured-output support varies by model. So a candidate stays out of the
+  registry until its nightly run passes. The run's log names each candidate
+  that passed. Register it, and the next passing run is recorded.
 - `params` goes straight into the request body and is part of `spec()`, so
   generation settings are fixed per backend and recorded. Provider-specific
   names such as `max_tokens` vs `max_completion_tokens`, or vLLM's `top_k`, stay
@@ -568,18 +578,63 @@ OpenAIBackend(model, *, provider: str | Provider = "openai", base_url=None, api_
   layers), and provider bugs we can't fix. We revisit it only if a provider can't
   be reached through the three backends.
 
+The README's provider table is generated from the recorded contract runs, as
+[Contract tests](#contract-tests) describes:
+
+--8<-- "README.md:providers"
+
 #### Contract tests
 
-`tests/contract/` holds one parametrized suite that every provider entry must
-pass: strict structured output, image input once M.1 lands, error
-mapping for a bad key, and usage reporting. It runs against real endpoints.
+`BackendContract`, in `swiftarena.testing.contracts`, is the provider contract
+suite. Every registry entry passes it, and so does every backend class. Its
+`connector` fixture returns a function that makes a backend with retries off.
+Given a fault, the function instead makes one that sends `REJECTED_KEY` in
+place of the key, or one whose endpoint refuses connections. The faults are
+named, not built from OpenAI arguments, so native backends (N.1, N.2) pass the
+same suite. A provider without key auth skips the rejected-key test.
 
-- Self-hosted engines run in CI. Ollama runs on CPU with a small text model and a
-  small vision model.
-- Hosted providers run nightly when their API key secret is present and are
-  skipped otherwise.
-- The default test run (`pytest`) excludes contract tests, so local and PR runs
-  stay offline.
+| Test | Passes when |
+|---|---|
+| A reply follows the output schema | `complete` returns a `Review` from the first reply. `Review` has an enum, a nested object, and number, string, and boolean fields. The prompt never names them, so a reply fits only when the provider honored the schema. No field has a constraint, so the model's judgment can't fail it. |
+| A reply reports the tokens it spent | input and output tokens are both above zero |
+| A rejected key raises an error that is not retried | a `BackendError` whose `retryable` is false, and the spec doesn't hold the key |
+| An unreachable endpoint raises an error that is retried | a `TransientBackendError` |
+| The spec rebuilds the backend | the rebuilt backend has the same type and spec |
+
+Image input joins the suite with M.1. `tests/contract/test_providers.py` runs
+the suite three ways:
+
+- **Offline**, in the default `pytest` run: `OpenAIBackend` on an in-memory
+  `ScriptedEngine` that checks the key, once per output strategy.
+- **On Ollama**: `ComposeTarget` deploys the `qwen-05b` entry, and its endpoint
+  must equal the `ollama` registry entry. The suite then runs through that
+  entry. The deploy still passes its anonymous and structured-call gates. Its
+  bench is scripted, because throughput is the `serving-compose` job's gate.
+- **On hosted providers**: each hosted case whose key variable is set. The other
+  cases skip.
+
+`.github/workflows/contract.yml` runs Ollama on every pull request, every push
+to `main`, and nightly. The hosted cases run nightly and on manual runs. Each
+key comes from a repository secret with the same name as its variable, and only
+the hosted step sees the secrets. Without a secret, its cases skip and the job
+stays green. The live runs carry the `live` marker, so local and PR `pytest`
+runs stay offline.
+
+The provider table is generated from passing runs, and each pass links to the
+CI run that proved it:
+
+1. The live tests record each case, meaning the provider and the model, as a
+   JUnit property. In CI, `scripts/render_providers.py --record` reads the
+   reports. It adds a registered provider whose case ran every contract test
+   with none failed, with the run's link. It refuses to run outside GitHub
+   Actions. The workflow uploads the result as the `contract-results` artifact.
+2. To publish a run, copy that artifact's `passed.json` over
+   `tests/contract/passed.json`, run `python scripts/render_providers.py`, and
+   commit both files.
+3. `scripts/render_providers.py --check` runs in the tests. It fails when the
+   README table differs from `PROVIDERS` and the recorded runs, or when a
+   recorded run no longer matches its registry entry. Changing an entry means
+   removing its run, so the entry shows as unverified until a new run passes.
 
 ### Inference infra (`swiftarena.serving`, `infra/`) {#inference-infra}
 
@@ -648,8 +703,9 @@ lists the model. Then it runs three gates in order:
    return a `ProbeReply` and report output tokens. Any reply that fits the
    schema passes, because the gate tests the deploy, not the model's judgment.
    An earlier probe asked for a `Score`, and `qwen2.5:0.5b` answered 4, outside
-   the 0 to 1 range. The provider contract suite takes this
-   gate's place in I.2.
+   the 0 to 1 range. The provider contract suite (I.2) checks the same kind of
+   endpoint more fully, and the contract workflow runs it on an Ollama deploy.
+   This gate stays, because every deploy runs it.
 3. **`bench` meets the baseline.** `bench` runs GuideLLM against the endpoint
    with a fixed workload: 8 chat completions of 64-token synthetic prompts, 4
    at a time, each capped at 128 output tokens, at temperature 0, within 600
@@ -1184,7 +1240,7 @@ swiftarena/
   sources/         base.py (ItemSource, Row), jsonl.py
   sandboxes/       base.py (Sandbox, Session, Job, Limits, JobResult, OutputCapture), docker.py; modal.py, fargate.py, runpod.py (S.2 to S.4)
   serving/         base.py (DeployTarget, ModelEntry, DeployError, GateError), bench.py (the GuideLLM adapter), compose.py (ComposeTarget); aws.py, modal.py (I.3, I.4)
-  testing/         ScriptedBackend, ScriptedSandbox, ScriptedResult; serving.py (ScriptedTarget, ScriptedEngine, ScriptedBench); contracts/ with one suite per core family (SourceContract, SandboxContract, DeployTargetContract)
+  testing/         ScriptedBackend, ScriptedSandbox, ScriptedResult; serving.py (ScriptedTarget, ScriptedEngine, ScriptedBench); contracts/ with one suite per core family (BackendContract, SourceContract, SandboxContract, DeployTargetContract)
   annotate/        SwiftAnnotate
     __init__.py    annotate public API
     errors.py      Undecidable, ResumeConflictError
@@ -1224,7 +1280,8 @@ Docs drift when they're maintained by hand, so CI enforces sync:
 | API reference generated from docstrings (mkdocstrings) | signatures documented by hand |
 | `scripts/check_docs.py`: every backticked capitalized name, `swiftarena` path, or decorator in `design.md` is in `swiftarena.__all__` or `swiftarena.annotate.__all__`, or is a public attribute of a `swiftarena` module, unless its line or nearest heading carries a phase marker such as "(Phase 1)", "M.1", or "S-track". The script's docstring has the full rule. | design names that the code renamed or dropped |
 | Every Mermaid diagram renders with `mmdc` | diagram syntax errors |
-| Generated tables (I.2, L.2): provider compatibility from contract runs, the Lean exploit table from the fixture files | tables that disagree with tests |
+| `scripts/render_providers.py --check`, run by the tests: the README's provider table matches `PROVIDERS` and the recorded contract runs | a provider table that claims a run that didn't happen, or that misses an entry |
+| Generated tables (L.2): the Lean exploit table from the fixture files | tables that disagree with tests |
 
 A page's `python` blocks run in order in one namespace, so a later block can use
 an earlier block's names. Interface sketches, like the ones in this document,
@@ -1260,4 +1317,7 @@ the checks above fail it otherwise.
 | Keyless Ollama only on loopback | Ollama has no key auth. A proxy we wrote in front of it would be authentication we invented and would have to maintain, so the anonymous gate requires a loopback address for a keyless engine instead. |
 | Bench baselines are recorded, then enforced | A baseline is a measurement on named hardware. A new entry's first deploy measures it, and the PR that adds the entry records it. |
 | GuideLLM for serving benchmarks | It is the vLLM project's benchmark tool, Apache-2.0 and maintained. It sizes prompts and outputs in the model's tokens, streams, and reports time to first token and inter-token latency as well as throughput, so we don't maintain a benchmark of our own. It runs as a CLI child process, because importing it sets the event loop policy, and it brings torch and transformers into the `serving` extra. |
+| Hosted providers are candidates until a contract run passes | A provider's docs say what it accepts, not what it returns for our requests, and structured-output support varies by model. Users rely on a registry entry, so an entry waits for a passing run. |
+| The contract run deploys Ollama with `ComposeTarget` | It is what users deploy: the image pinned in `ENGINES`, published on loopback only. A service container would copy the image pin into the workflow and publish the port on every interface of the runner. |
+| The provider table comes from recorded CI runs | Each pass links to the GitHub Actions run that proved it, and a run whose entry changed since no longer counts. The README needs committed text, so the runs are committed data, not fetched when the docs build. |
 | Run context and journal in Phase 0 | They change the annotator signature, so adding them later would break every annotator. In memory they cost nothing. |
