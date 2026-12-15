@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="1160 60 350 350" width="350" height="350">
+  <defs>
+    <clipPath id="upper"><path d="M1186 140 Q1335 186 1484 140 V232 Q1335 278 1186 232 Z"/></clipPath>
+    <clipPath id="lower"><path d="M1186 252 Q1335 298 1484 252 V344 Q1335 390 1186 344 Z"/></clipPath>
+  </defs>
+  <rect x="1160" y="60" width="350" height="350" rx="64" fill="#5a0a9a"/>
+<g fill="none" stroke="#fff" stroke-width="13" stroke-linejoin="round" stroke-linecap="round">
+    <ellipse cx="1335" cy="118" rx="155" ry="38"/>
+    <path d="M1180 118 V352 Q1335 404 1490 352 V118"/>
+    <path d="M1180 242 Q1335 292 1490 242"/>
+    <g clip-path="url(#upper)">
+      <path d="M1222 260 V196 a24 24 0 0 1 48 0 V260"/>
+      <path d="M1311 280 V210 a24 24 0 0 1 48 0 V280"/>
+      <path d="M1400 260 V196 a24 24 0 0 1 48 0 V260"/>
+    </g>
+    <g clip-path="url(#lower)">
+      <path d="M1222 380 V306 a24 24 0 0 1 48 0 V380"/>
+      <path d="M1311 400 V322 a24 24 0 0 1 48 0 V400"/>
+      <path d="M1400 380 V306 a24 24 0 0 1 48 0 V380"/>
+    </g>
+  </g>
+</svg>

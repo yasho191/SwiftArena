@@ -41,9 +41,8 @@ theme:
       toggle:
         icon: material/brightness-4
         name: Switch to system preference
-  favicon: images/rocket.png
-  icon:
-    logo: material/rocket-launch
+  favicon: images/swiftarena-icon.svg
+  logo: images/swiftarena-icon.svg
 
 extra_css:
   - stylesheets/extra.css

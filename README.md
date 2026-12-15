@@ -1,5 +1,7 @@
 # SwiftArena
 
+![SwiftArena](https://github.com/yasho191/SwiftArena/blob/main/assets/swiftarena-logo.png?raw=true)
+
 <!-- --8<-- [start:about] -->
 SwiftArena is an open-source, self-hostable RL gym framework for LLM agents. It
 provides the parts of an RL gym that live outside the trainer, in two parts:
