@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from swiftannotate.sources import JsonlSource
-from swiftannotate.testing.contracts import SourceContract
-from swiftannotate.testing.contracts.source import MakeSource, items_of
-from swiftannotate.types import Item, JsonDict, PromptResponse
+from swiftarena.sources import JsonlSource
+from swiftarena.testing.contracts import SourceContract
+from swiftarena.testing.contracts.source import MakeSource, items_of
+from swiftarena.types import Item, JsonDict, PromptResponse
 
 
 class TestJsonlSource(SourceContract):

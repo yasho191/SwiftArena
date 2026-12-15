@@ -3,12 +3,12 @@
 This page is generated from the code: each signature and docstring comes from
 the module that defines it. [Design](design.md) explains how the pieces fit.
 
-::: swiftannotate
+::: swiftarena
 
-::: swiftannotate.testing
+::: swiftarena.testing
 
-::: swiftannotate.testing.contracts
+::: swiftarena.testing.contracts
 
-::: swiftannotate.serving.bench
+::: swiftarena.serving.bench
 
-::: swiftannotate.testing.serving
+::: swiftarena.testing.serving

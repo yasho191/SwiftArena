@@ -11,7 +11,7 @@ to add one. This page gives you the code to start from: a skeleton for each
 family, with its test module. The docs tests run every skeleton and its tests,
 so the skeletons can't drift from the bases.
 
-[Connectors](design.md#connectors-swiftannotateconnectors) in the design lists
+[Connectors](design.md#connectors-swiftarenaconnectors) in the design lists
 each family's template and hooks. The
 [connector diagram](architecture.md#every-connector-fills-in-the-same-template)
 shows them side by side.
@@ -42,7 +42,7 @@ from collections.abc import Sequence
 import httpx2
 from pydantic import BaseModel
 
-from swiftannotate import (
+from swiftarena import (
     Backend,
     BackendError,
     ComponentSpec,
@@ -53,7 +53,7 @@ from swiftannotate import (
     TransientBackendError,
     Usage,
 )
-from swiftannotate.components import spec_of
+from swiftarena.components import spec_of
 
 TRANSIENT_STATUS = {408, 409, 429}
 
@@ -130,7 +130,7 @@ from collections.abc import AsyncIterator, Callable
 import httpx2
 import pytest
 
-from swiftannotate import BackendError, Message, RetryPolicy, Score, Usage, build
+from swiftarena import BackendError, Message, RetryPolicy, Score, Usage, build
 
 GenerateReply = httpx2.Response | httpx2.TransportError
 MakeBackend = Callable[..., GenerateBackend]
@@ -221,8 +221,8 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import TypeVar
 
-from swiftannotate import ComponentSpec, Item, ItemSource, Row
-from swiftannotate.components import spec_of
+from swiftarena import ComponentSpec, Item, ItemSource, Row
+from swiftarena.components import spec_of
 
 ItemT = TypeVar("ItemT", bound=Item)
 
@@ -251,9 +251,9 @@ from collections.abc import Sequence
 
 import pytest
 
-from swiftannotate import JsonDict, PromptResponse
-from swiftannotate.testing.contracts import SourceContract
-from swiftannotate.testing.contracts.source import MakeSource
+from swiftarena import JsonDict, PromptResponse
+from swiftarena.testing.contracts import SourceContract
+from swiftarena.testing.contracts.source import MakeSource
 
 
 class TestJsonDirectorySource(SourceContract):
@@ -290,9 +290,9 @@ from collections.abc import AsyncIterator
 from contextlib import closing
 from pathlib import Path
 
-from swiftannotate import ComponentSpec, LabelRecord, RecordStore, StoreHeader
-from swiftannotate.components import spec_of
-from swiftannotate.labeler import LABEL_RECORD
+from swiftarena import ComponentSpec, LabelRecord, RecordStore, StoreHeader
+from swiftarena.components import spec_of
+from swiftarena.labeler import LABEL_RECORD
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS header (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL);
@@ -341,8 +341,8 @@ from pathlib import Path
 
 import pytest
 
-from swiftannotate.testing.contracts import StoreContract
-from swiftannotate.testing.contracts.store import OpenStore
+from swiftarena.testing.contracts import StoreContract
+from swiftarena.testing.contracts.store import OpenStore
 
 
 class TestSqliteStore(StoreContract):
@@ -390,7 +390,7 @@ from typing import Any
 
 import httpx2
 
-from swiftannotate import (
+from swiftarena import (
     ComponentSpec,
     Limits,
     OutputCapture,
@@ -400,7 +400,7 @@ from swiftannotate import (
     SandboxError,
     TransientSandboxError,
 )
-from swiftannotate.components import spec_of
+from swiftarena.components import spec_of
 
 
 class JobsApiSandbox(Sandbox):
@@ -500,7 +500,7 @@ from collections.abc import AsyncIterator, Callable
 import httpx2
 import pytest
 
-from swiftannotate import Job, RetryPolicy, SandboxError, build
+from swiftarena import Job, RetryPolicy, SandboxError, build
 
 IMAGE = "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"
 MakeJobsSandbox = Callable[[], JobsApiSandbox]
@@ -616,8 +616,8 @@ contract can check that no job leaves one behind. Run the contract with
 `pytest -m live`:
 
 ```python
-from swiftannotate.testing.contracts import SandboxContract
-from swiftannotate.testing.contracts.sandbox import MakeSandbox, OpenSessions
+from swiftarena.testing.contracts import SandboxContract
+from swiftarena.testing.contracts.sandbox import MakeSandbox, OpenSessions
 
 
 @pytest.mark.live
@@ -637,7 +637,7 @@ class TestJobsApiSandboxContract(SandboxContract):
         return listed
 ```
 
-See [Sandboxes](design.md#sandboxes-swiftannotatesandboxes) in the design.
+See [Sandboxes](design.md#sandboxes-swiftarenasandboxes) in the design.
 
 ## Deploy target
 
@@ -674,9 +674,9 @@ from collections.abc import Mapping
 
 import httpx2
 
-from swiftannotate import ComponentSpec, DeployError, DeployTarget, ModelEntry, Provider
-from swiftannotate.components import spec_of
-from swiftannotate.serving import Bench, bench
+from swiftarena import ComponentSpec, DeployError, DeployTarget, ModelEntry, Provider
+from swiftarena.components import spec_of
+from swiftarena.serving import Bench, bench
 
 
 class HostedTarget(DeployTarget):
@@ -742,7 +742,7 @@ Its test module subclasses `DeployTargetContract`. The `connector` fixture
 returns a function that opens a new handle onto one hosting account. The
 suite reaches each endpoint through the `http_client` fixture, which here wraps
 a mock transport. Behind it, a `ScriptedEngine` from
-`swiftannotate.testing.serving` answers for each app the way an
+`swiftarena.testing.serving` answers for each app the way an
 OpenAI-compatible engine does, and it refuses a request without the key. A
 `ScriptedBench` stands in for GuideLLM and reports a fixed rate:
 
@@ -753,10 +753,10 @@ import os
 import httpx2
 import pytest
 
-from swiftannotate import ModelEntry
-from swiftannotate.testing.contracts import DeployTargetContract
-from swiftannotate.testing.contracts.target import MakeTarget
-from swiftannotate.testing.serving import ScriptedBench, ScriptedEngine
+from swiftarena import ModelEntry
+from swiftarena.testing.contracts import DeployTargetContract
+from swiftarena.testing.contracts.target import MakeTarget
+from swiftarena.testing.serving import ScriptedBench, ScriptedEngine
 
 
 class Hosting:

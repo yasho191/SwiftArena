@@ -53,7 +53,7 @@ function without a dataset run.
 Pydantic models for anything serialized or parsed at a boundary. Frozen
 dataclasses for runtime values.
 
-### `swiftannotate.types`
+### `swiftarena.types`
 
 ```pyi
 JsonDict = dict[str, JsonValue]
@@ -91,7 +91,7 @@ breaking callers. M.1 adds `ImagePart(source, detail)`, where `source` is a path
 an http(s) URL, or a data URI that is read only when sent. M.2 and M.3 add audio
 and video parts the same way.
 
-### Trajectories (Phase 1, `swiftannotate.trajectory`)
+### Trajectories (Phase 1, `swiftarena.trajectory`)
 
 Phase 1 adds `role="tool"`, `ToolCall`, and `tool_calls` / `tool_call_id` to
 `Message`, so prompts and agent transcripts share one conversation model.
@@ -105,7 +105,7 @@ class Trajectory(Item):      task: TaskSpec; messages: list[Message]; outcome: O
 A step is one assistant message plus the tool results that answer it.
 `Trajectory.steps()` derives them, and step labels refer to steps by index.
 
-## Connectors (`swiftannotate.connectors`)
+## Connectors (`swiftarena.connectors`)
 
 A connector is anything that talks to a system outside the process: a model
 provider, a sandbox, a dataset location, a record store, or a deploy target. Each
@@ -123,7 +123,7 @@ connector.
 | Sandbox | `Sandbox` | the pinned-image check, file paths kept in `/workspace`, the client-side timeout, output truncation, teardown on every path, a session cap, retries of whole one-shot jobs | `_create`, `_write`, `_exec`, `_destroy` | `DockerSandbox`, `ScriptedSandbox` (S.1); Modal (S.2), AWS (S.3), RunPod (S.4) |
 | Deploy target | `DeployTarget` | render, apply, readiness, the anonymous-refusal check, contract and bench gates, teardown when any step fails | `_render`, `_apply`, `_endpoint`, `_destroy` | `ComposeTarget` (I.1); AWS (I.3), Modal (I.4) |
 
-`swiftannotate.connectors` holds what the families share:
+`swiftarena.connectors` holds what the families share:
 
 ```pyi
 @dataclass(frozen=True)
@@ -160,13 +160,13 @@ Every family base follows the same rules:
   into `runtime`. Secrets appear only as the name of the environment variable
   that holds them.
 - **Lazy SDKs.** A connector's SDK is an optional extra, such as
-  `swiftannotate[modal]`, imported inside its module. `import swiftannotate`
+  `swiftarena[modal]`, imported inside its module. `import swiftarena`
   never pulls a provider SDK.
 - **Per-loop clients.** A connector nested in a labeler, such as a backend or a
   sandbox, opens its client lazily, once per event loop, through the shared
   `PerLoop` helper. A run-level connector, such as a store, is opened and closed
   by the runner.
-- **A contract suite earns a registry entry.** `swiftannotate.testing.contracts`
+- **A contract suite earns a registry entry.** `swiftarena.testing.contracts`
   has one pytest class per family. An integration's test module subclasses it
   and overrides the `connector` fixture. The fixture returns a function, because
   a contract needs more than one connector per test: `SourceContract` calls it
@@ -179,7 +179,7 @@ Every family base follows the same rules:
 
 ### Adding an integration
 
-1. Create `swiftannotate/<family>/<name>.py` with one subclass of the family base.
+1. Create `swiftarena/<family>/<name>.py` with one subclass of the family base.
 2. Write the hooks. Put constructor arguments in `spec()` by the rule above.
 3. Map the provider's errors into the family's error classes.
 4. Add the registry name to `BUILTINS` and the SDK to an extra in `pyproject.toml`.
@@ -190,7 +190,7 @@ Every family base follows the same rules:
 built family. The docs tests run them, so the skeletons can't drift from the
 bases.
 
-### Sandboxes (`swiftannotate.sandboxes`)
+### Sandboxes (`swiftarena.sandboxes`)
 
 Untrusted code, such as a patch or a script an agent wrote, never runs
 in-process. Judges run it through a `Sandbox`.
@@ -273,7 +273,7 @@ class OutputCapture:                      # one output stream, kept up to a byte
 - **Cost is bounded.** `max_sessions` (runtime) caps concurrent sessions per
   sandbox in each event loop, independent of the run's `concurrency`.
 - **Two implementations.** `DockerSandbox`, and `ScriptedSandbox` in
-  `swiftannotate.testing`. `ScriptedSandbox` runs nothing. It replays
+  `swiftarena.testing`. `ScriptedSandbox` runs nothing. It replays
   `ScriptedResult` values in order and records what each session received. The
   template tests and offline judge tests use it.
 - **The contract runs live.** `SandboxContract` runs real jobs on
@@ -311,14 +311,14 @@ class OutputCapture:                      # one output stream, kept up to a byte
   `TransientSandboxError`.
 - **What an image needs.** `sleep` keeps the container alive, and `tar` receives
   the job's files. A job without files needs no `tar`.
-- **Leftovers.** Every container starts with `--label swiftannotate.sandbox`. If
-  `_destroy` fails, `docker ps --filter label=swiftannotate.sandbox` lists the
+- **Leftovers.** Every container starts with `--label swiftarena.sandbox`. If
+  `_destroy` fails, `docker ps --filter label=swiftarena.sandbox` lists the
   container it left.
 - **Spec.** `docker_host`, `max_sessions`, and `retry` are runtime settings. The
   image belongs to each job, so it is in the spec of the judge that builds the
   job.
 
-## Backends (`swiftannotate.backends`)
+## Backends (`swiftarena.backends`)
 
 ```pyi
 class Backend(ABC):                     # the inference connector family
@@ -348,8 +348,8 @@ data, not a class.
 | Backend | Reaches |
 |---|---|
 | `OpenAIBackend` | OpenAI, Azure OpenAI, Gemini, and every OpenAI-compatible API: self-hosted vLLM, SGLang, Ollama, llama.cpp, LM Studio; hosted Groq, Together, Fireworks, DeepInfra, OpenRouter, Mistral, xAI |
-| `AnthropicBackend` (N.1) | Anthropic Messages API (extra `swiftannotate[anthropic]`) |
-| `BedrockBackend` (N.2) | AWS Bedrock Converse API (extra `swiftannotate[bedrock]`) |
+| `AnthropicBackend` (N.1) | Anthropic Messages API (extra `swiftarena[anthropic]`) |
+| `BedrockBackend` (N.2) | AWS Bedrock Converse API (extra `swiftarena[bedrock]`) |
 
 ```pyi
 StructuredOutput = Literal["json_schema", "json_object", "tool_call"]
@@ -419,7 +419,7 @@ mapping for a bad key, and usage reporting. It runs against real endpoints.
 - The default test run (`pytest`) excludes contract tests, so local and PR runs
   stay offline.
 
-## Inference infra (`swiftannotate.serving`, `infra/`)
+## Inference infra (`swiftarena.serving`, `infra/`)
 
 Open-source models are served by infra we maintain. Deploy targets are a
 connector family, so local, AWS, and Modal serving share one template and one
@@ -516,7 +516,7 @@ run `bench` against a fake `guidellm` module that records its environment and
 scenario and writes a report recorded from a real run.
 
 A new entry has no baseline yet: record, then enforce. Its deploy passes the
-bench gate and logs the measured rate as a warning on the `swiftannotate`
+bench gate and logs the measured rate as a warning on the `swiftarena`
 logger. Record that rate in `infra/models.yaml` in the PR that adds the entry,
 and every later deploy enforces it. A GPU entry's baseline is measured on its
 `gpu`. A CPU entry's baseline is measured on the `ubuntu-latest` runner of the
@@ -530,7 +530,7 @@ instead of polling until `ready_timeout`. `teardown` and `_destroy` remove only
 resources the target created, such as the compose project.
 
 ```
-swiftannotate/serving/
+swiftarena/serving/
   base.py              DeployTarget, ModelEntry, load_models, DeployError, GateError, the gates
   bench.py             bench, BenchResult, BenchError: the GuideLLM adapter for the throughput gate
   compose.py           ComposeTarget and ENGINES (I.1): vLLM on GPU, Ollama on CPU or Mac
@@ -562,7 +562,7 @@ infra/
 ### Compose target
 
 - `render` returns one `compose.yaml` per entry, whose project name is
-  `swiftannotate-` and the entry's name. Every `docker compose` command gets that
+  `swiftarena-` and the entry's name. Every `docker compose` command gets that
   file on stdin and that `--project-name`, so a command touches only that
   project.
 - `ENGINES` has one `ComposeEngine` per engine: the image, pinned by tag and
@@ -595,7 +595,7 @@ infra/
 `Score` call until a new handle tears it down, and the rendered files don't
 contain the key. A second deploy returns the same endpoint. A teardown with
 nothing deployed does nothing. `render` is repeatable, and the spec rebuilds the
-target. `ScriptedTarget` in `swiftannotate.testing.serving` is the second
+target. `ScriptedTarget` in `swiftarena.testing.serving` is the second
 implementation. It serves on an in-memory `ScriptedEngine` through a mock
 transport, so it passes the contract offline. Its tests make each gate fail and
 check that the deploy was torn down.
@@ -611,7 +611,7 @@ files are its only test.
 ### Errors
 
 ```
-SwiftAnnotateError
+SwiftArenaError
 ├── ItemError                    this item cannot be labeled; recorded as failed, run continues
 │   ├── Undecidable              a judge cannot score this item; Fallback catches it
 │   ├── BackendError             retryable = False (auth, bad request)
@@ -630,7 +630,7 @@ retries an error when its `retryable` is true, using
 exponential backoff with full jitter. The Labeler catches only `ItemError`. Any
 other exception is a bug and stops the run.
 
-## Annotation and judges (`swiftannotate.annotators`, `swiftannotate.judges`)
+## Annotation and judges (`swiftarena.annotators`, `swiftarena.judges`)
 
 Two roles and two kinds of execution give four cases. One interface covers each role.
 
@@ -642,7 +642,7 @@ Two roles and two kinds of execution give four cases. One interface covers each 
 A **judge** is an annotator whose label is a `Score`. RL rewards come from judges.
 
 ```pyi
-class Score(BaseModel):              # frozen, in swiftannotate.types
+class Score(BaseModel):              # frozen, in swiftarena.types
     value: float                       # [0, 1], enforced on parse
     reason: str
     breakdown: dict[str, float] = {}   # scores by sub-judge or criterion; left out of the JSON schema
@@ -665,7 +665,7 @@ class Feedback(Generic[LabelT]):  previous: LabelT; critique: str
 ```
 
 `Score` is both a judge's reward and a validator's verdict, so there is one
-scoring type everywhere. It lives in `swiftannotate.types` because the run
+scoring type everywhere. It lives in `swiftarena.types` because the run
 context rebuilds it from the journal. `breakdown` is filled by code, so a model
 asked for a `Score` sees only `value` and `reason`, which keeps the schema
 strict-mode compatible.
@@ -681,7 +681,7 @@ strict-mode compatible.
   `max_attempts` stays valid for `Labeler(code_judge)`.
 - `Vote` (Phase 1) rejects a deterministic judge for the same reason.
 - Deterministic results can be cached by `(fingerprint, item id)` forever (Phase 3).
-- `await swiftannotate.testing.assert_deterministic(judge, items)` runs a judge
+- `await swiftarena.testing.assert_deterministic(judge, items)` runs a judge
   twice and compares, which catches a judge that quietly reads the clock or
   randomness.
 
@@ -712,7 +712,7 @@ longer_than.with_options(words=200)    # options reach the function as keyword a
   are checked against the function's signature when set, and go into `spec()`.
 - Untrusted code, such as a patch the agent wrote, never runs in-process. Judges
   that execute it run it through a `Sandbox`, described in
-  [Sandboxes](#sandboxes-swiftannotatesandboxes).
+  [Sandboxes](#sandboxes-swiftarenasandboxes).
 - `@code_validator` (Phase 1) is the code form of `Validator`. It wraps
   `def f(item, label) -> Score` with the same machinery as `@code_judge`:
   `version`, options, thread or process execution, and spec round-trip.
@@ -735,7 +735,7 @@ deterministic exactly when all its children are.
 reward-hacking detection compares, for example a judge that disagrees with the
 tests.
 
-### Lean formal verification (`swiftannotate.lean`, L-track)
+### Lean formal verification (`swiftarena.lean`, L-track)
 
 A Lean proof checked by the Lean kernel is the strongest reward an RL gym can
 have. It is binary, exact, and needs no model. Lean judges are code judges, so
@@ -831,7 +831,7 @@ that edit, the same rule as for code judges. `RubricJudge` is an
 `LLMAnnotator` whose output is a `Score`, and whose overall value is a weighted
 sum computed in code from the per-criterion scores.
 
-### Text tasks (`swiftannotate.tasks.text`)
+### Text tasks (`swiftarena.tasks.text`)
 
 | Component | Kind | Does |
 |---|---|---|
@@ -851,7 +851,7 @@ sum computed in code from the per-criterion scores.
 - Rubric criterion names become JSON keys through field aliases, so any string
   works as a name.
 
-### Labeler (`swiftannotate.labeler`)
+### Labeler (`swiftarena.labeler`)
 
 ```pyi
 class Labeler(Generic[ItemT, LabelT]):
@@ -886,7 +886,7 @@ LabelRecord = Annotated[Accepted | Rejected | Unvalidated | Failed, Field(discri
 
 `usage` sums every model call for the item. A run of code judges has zero usage.
 
-## Components, specs, and the run context (`swiftannotate.components`)
+## Components, specs, and the run context (`swiftarena.components`)
 
 Two hooks let the same core run from Python today and from YAML pipelines and
 distributed workers later.
@@ -940,7 +940,7 @@ def spec_of(component, *, runtime=None, **params) -> ComponentSpec   # what ever
   function's import path, and `options`. `build` imports the `@code_judge` at that
   path.
 - Phase 0 resolves built-in names and import paths. Plugin discovery through the
-  `swiftannotate.components` entry-point group arrives with the CLI (P.1).
+  `swiftarena.components` entry-point group arrives with the CLI (P.1).
 
 ### The run context and journal
 
@@ -972,7 +972,7 @@ class Journal(Protocol):
 
 ### Sources and stores
 
-Sources and stores are connector families (see [Connectors](#connectors-swiftannotateconnectors)).
+Sources and stores are connector families (see [Connectors](#connectors-swiftarenaconnectors)).
 
 ```pyi
 @dataclass(frozen=True)
@@ -989,7 +989,7 @@ class ItemSource(ABC, Generic[ItemT_co]):            # covariant, like Iterable
 class StoreHeader(BaseModel):        # labeler.json
     fingerprint: str
     spec: ComponentSpec
-    swiftannotate: str               # version that created the store
+    swiftarena: str               # version that created the store
 
 class RecordStore(ABC):
     async def open(self, fingerprint: str, spec: ComponentSpec) -> StoreHeader: ...   # template: claim, compare, then _open
@@ -1018,7 +1018,7 @@ class RecordStore(ABC):
 - **Two implementations of each base.** Sources: `JsonlSource(path, item_type)`,
   plus any plain iterable, which `label_dataset` accepts for lists and
   generators. Stores: `RunDirectory(path)` and `MemoryStore()` in
-  `swiftannotate.testing`. A `MemoryStore` is reopened by opening the same
+  `swiftarena.testing`. A `MemoryStore` is reopened by opening the same
   object again. Both stores pass the store contract. The platform
   adds object-store sources and a Postgres store behind the same bases.
 - `RunDirectory`'s `_claim` writes `labeler.json` to a temp file, then hard-links
@@ -1034,7 +1034,7 @@ class RecordStore(ABC):
 - A class in a spec, such as `item_type`, encodes as
   `{"type": "import", "params": {"path": "module:Name"}}`, and `build` imports it.
 
-## Dataset runs (`swiftannotate.runner`)
+## Dataset runs (`swiftarena.runner`)
 
 ```pyi
 async def label_dataset(labeler, items: ItemSource[ItemT] | Iterable[ItemT], store: RecordStore, *, concurrency=8, progress=True) -> RunSummary
@@ -1059,7 +1059,7 @@ settings are the first run's.
   `records.jsonl` is truncated. Items whose latest record is not `Failed` are
   skipped. Failed items are retried, and their new record is appended.
 - **Duplicates.** An id seen earlier in the same run is skipped with a warning on
-  the `swiftannotate` logger. `RunSummary.skipped` counts duplicates and items
+  the `swiftarena` logger. `RunSummary.skipped` counts duplicates and items
   that were already done.
 - **Memory.** Items stream and at most `concurrency` are in flight. The one
   structure that grows is the set of item ids, which resume and duplicate
@@ -1076,7 +1076,7 @@ recorded here so the core hooks above stay pointed at it.
 
 | Stage | Adds |
 |---|---|
-| P.1 | `swiftannotate run pipeline.yaml`, a CLI over specs, and plugin discovery through entry points |
+| P.1 | `swiftarena run pipeline.yaml`, a CLI over specs, and plugin discovery through entry points |
 | P.2 | API server (FastAPI, reusing the pydantic models), Postgres store and job queue, workers that rebuild labelers from specs, object storage for datasets, Docker Compose |
 | P.3 | Web UI: runs, a record browser with the journal's judgment tree, judge agreement dashboards |
 | P.4 | `HumanJudge` and a review queue. A `Pending` record variant for items waiting on a human. `Escalate(judge, human, when=...)` routes low-confidence items to people. |
@@ -1098,7 +1098,7 @@ Every connector family is a subpackage with the same shape: `base.py` holds the
 abstract base, and each other module is one integration.
 
 ```
-swiftannotate/
+swiftarena/
   __init__.py      public API
   _version.py
   errors.py
@@ -1143,7 +1143,7 @@ Docs drift when they're maintained by hand, so CI enforces sync:
 | `mkdocs build --strict` | broken links and anchors |
 | `tests/test_docs.py` runs every `python` block in `docs/src/` and `README.md` under pytest, offline, through `ScriptedBackend` | examples that no longer run |
 | API reference generated from docstrings (mkdocstrings) | signatures documented by hand |
-| `scripts/check_docs.py`: every backticked capitalized name, `swiftannotate` path, or decorator in `design.md` is in `swiftannotate.__all__` or is a public attribute of a `swiftannotate` module, unless its line or nearest heading carries a phase marker such as "(Phase 1)", "M.1", or "S-track". The script's docstring has the full rule. | design names that the code renamed or dropped |
+| `scripts/check_docs.py`: every backticked capitalized name, `swiftarena` path, or decorator in `design.md` is in `swiftarena.__all__` or is a public attribute of a `swiftarena` module, unless its line or nearest heading carries a phase marker such as "(Phase 1)", "M.1", or "S-track". The script's docstring has the full rule. | design names that the code renamed or dropped |
 | Every Mermaid diagram renders with `mmdc` | diagram syntax errors |
 | Generated tables (I.2, L.2): provider compatibility from contract runs, the Lean exploit table from the fixture files | tables that disagree with tests |
 

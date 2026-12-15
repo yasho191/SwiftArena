@@ -4,11 +4,11 @@ import time
 import pytest
 from pydantic import BaseModel, JsonValue
 
-from swiftannotate.annotators import LLMAnnotator, LLMValidator
-from swiftannotate.components import InMemoryJournal, build
-from swiftannotate.errors import Undecidable
-from swiftannotate.judges import code_judge
-from swiftannotate.labeler import (
+from swiftarena.annotators import LLMAnnotator, LLMValidator
+from swiftarena.components import InMemoryJournal, build
+from swiftarena.errors import Undecidable
+from swiftarena.judges import code_judge
+from swiftarena.labeler import (
     Accepted,
     Attempt,
     Failed,
@@ -16,8 +16,8 @@ from swiftannotate.labeler import (
     Rejected,
     Unvalidated,
 )
-from swiftannotate.testing import ScriptedBackend
-from swiftannotate.types import Message, PromptResponse, Score, Usage
+from swiftarena.testing import ScriptedBackend
+from swiftarena.types import Message, PromptResponse, Score, Usage
 
 ITEM = PromptResponse(
     id="tides-1",

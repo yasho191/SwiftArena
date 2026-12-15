@@ -7,14 +7,14 @@ from typing import Any
 
 import pytest
 
-from swiftannotate.annotators import Feedback
-from swiftannotate.components import ComponentSpec, RunContext
-from swiftannotate.errors import ResumeConflictError, Undecidable
-from swiftannotate.labeler import Labeler
-from swiftannotate.runner import RunSummary, label_dataset, label_dataset_sync
-from swiftannotate.stores import RunDirectory
-from swiftannotate.testing import MemoryStore
-from swiftannotate.types import Item, Output, Score
+from swiftarena.annotators import Feedback
+from swiftarena.components import ComponentSpec, RunContext
+from swiftarena.errors import ResumeConflictError, Undecidable
+from swiftarena.labeler import Labeler
+from swiftarena.runner import RunSummary, label_dataset, label_dataset_sync
+from swiftarena.stores import RunDirectory
+from swiftarena.testing import MemoryStore
+from swiftarena.types import Item, Output, Score
 
 ITEMS = [Item(id=f"item-{n}") for n in range(10)]
 
@@ -69,7 +69,7 @@ async def test_labeler_json_records_fingerprint_spec_and_version(tmp_path: Path)
     written = json.loads((tmp_path / "labeler.json").read_text())
     assert written["fingerprint"] == labeler.fingerprint
     assert ComponentSpec.model_validate(written["spec"]) == labeler.spec()
-    assert "swiftannotate" in written
+    assert "swiftarena" in written
 
 
 async def test_resume_skips_done_items_and_retries_failed_ones(tmp_path: Path) -> None:
@@ -150,7 +150,7 @@ async def test_duplicate_ids_are_skipped_with_a_warning(
 ) -> None:
     items = [Item(id="a"), Item(id="b"), Item(id="a")]
 
-    with caplog.at_level(logging.WARNING, logger="swiftannotate"):
+    with caplog.at_level(logging.WARNING, logger="swiftarena"):
         summary = await label_dataset(
             Labeler(Recorder()), items, RunDirectory(tmp_path), progress=False
         )

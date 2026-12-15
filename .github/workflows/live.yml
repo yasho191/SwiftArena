@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      PROJECT: swiftannotate-qwen-05b
+      PROJECT: swiftarena-qwen-05b
     steps:
       - uses: actions/checkout@v4
         with:

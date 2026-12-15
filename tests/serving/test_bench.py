@@ -12,9 +12,9 @@ from typing import Any
 import httpx2
 import pytest
 
-from swiftannotate.backends import Provider
-from swiftannotate.serving import BenchError, ModelEntry, bench, key_headers
-from swiftannotate.serving.bench import CONCURRENCY, OUTPUT_TOKENS, REQUESTS
+from swiftarena.backends import Provider
+from swiftarena.serving import BenchError, ModelEntry, bench, key_headers
+from swiftarena.serving.bench import CONCURRENCY, OUTPUT_TOKENS, REQUESTS
 
 LOCAL = Provider("scripted", "http://127.0.0.1:8000/v1", "SCRIPTED_API_KEY", "json_schema")
 KEYLESS = Provider("local", "http://127.0.0.1:11434/v1", None, "json_schema")

@@ -12,10 +12,10 @@ from typing import Any
 
 import pytest
 
-from swiftannotate.components import build
-from swiftannotate.connectors import RetryPolicy
-from swiftannotate.errors import SandboxError
-from swiftannotate.sandboxes import DockerSandbox, Job, Limits
+from swiftarena.components import build
+from swiftarena.connectors import RetryPolicy
+from swiftarena.errors import SandboxError
+from swiftarena.sandboxes import DockerSandbox, Job, Limits
 
 IMAGE = "python:3.12-slim@sha256:" + "5b" * 32
 RETRY = RetryPolicy(max_attempts=3, base_delay=0.0)
@@ -30,7 +30,7 @@ command = args[2]
 key = command
 if command == "exec":
     rest = args[3:]
-    name = next(i for i, arg in enumerate(rest) if arg.startswith("swiftannotate-"))
+    name = next(i for i, arg in enumerate(rest) if arg.startswith("swiftarena-"))
     key = "exec " + rest[name + 1]
 stdin = sys.stdin.buffer.read()
 log = state / "calls.jsonl"
@@ -165,7 +165,7 @@ async def test_a_job_cannot_fake_an_infrastructure_error_through_stderr(
 
 async def test_a_container_lost_while_the_job_runs_reruns_the_job(docker: FakeDocker) -> None:
     docker.reply("exec python", {"exit": 137}, {"stdout": "ok"})
-    docker.reply("inspect", {"exit": 1, "stderr": "Error: No such object: swiftannotate-1"})
+    docker.reply("inspect", {"exit": 1, "stderr": "Error: No such object: swiftarena-1"})
 
     result = await DockerSandbox(retry=RETRY).run(Job(IMAGE, ["python"]))
 

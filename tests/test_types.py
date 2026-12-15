@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from swiftannotate.types import Item, Message, PromptResponse, TextPart, Usage
+from swiftarena.types import Item, Message, PromptResponse, TextPart, Usage
 
 
 def test_usage_adds_fieldwise() -> None:

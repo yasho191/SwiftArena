@@ -3,12 +3,12 @@ from collections.abc import Sequence
 import pytest
 from pydantic import BaseModel, JsonValue
 
-from swiftannotate.backends import Backend
-from swiftannotate.components import ComponentSpec
-from swiftannotate.connectors import RetryPolicy
-from swiftannotate.errors import BackendError, OutputParseError, TransientBackendError
-from swiftannotate.testing import ScriptedBackend
-from swiftannotate.types import Message, Output, Usage
+from swiftarena.backends import Backend
+from swiftarena.components import ComponentSpec
+from swiftarena.connectors import RetryPolicy
+from swiftarena.errors import BackendError, OutputParseError, TransientBackendError
+from swiftarena.testing import ScriptedBackend
+from swiftarena.types import Message, Output, Usage
 
 PROMPT = [Message.user("What is 2 + 2?")]
 

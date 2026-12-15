@@ -1,7 +1,7 @@
 from importlib.metadata import version
 
-import swiftannotate
+import swiftarena
 
 
 def test_installed_version_matches_package() -> None:
-    assert version("swiftannotate") == swiftannotate.__version__
+    assert version("swiftarena") == swiftarena.__version__

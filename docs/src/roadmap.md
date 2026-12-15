@@ -54,20 +54,20 @@ so the second to merge resolves those small unions.
 ## Phase 0: Foundation
 
 ### 0.1 Tooling scaffold
-- [ ] Files: delete `swiftannotate/**` v0.1, `tests/test_*.py`, `poetry.lock`, `requirements.txt`, v0.1 docs pages. Add `pyproject.toml` (hatchling, extras `dev`, `docs`), `.github/workflows/ci.yml`, `swiftannotate/__init__.py`, `swiftannotate/_version.py`, `swiftannotate/py.typed`.
+- [ ] Files: delete `swiftarena/**` v0.1, `tests/test_*.py`, `poetry.lock`, `requirements.txt`, v0.1 docs pages. Add `pyproject.toml` (hatchling, extras `dev`, `docs`), `.github/workflows/ci.yml`, `swiftarena/__init__.py`, `swiftarena/_version.py`, `swiftarena/py.typed`.
 - [ ] Change: Python 3.11+, ruff, mypy strict, pytest config. Tag `v0.1-legacy` on the commit before.
 - [ ] Change: docs CI skeleton: `mkdocs build --strict` and `mmdc` rendering of every Mermaid diagram, so docs checks exist before the code does.
 - [ ] Result: `pip install -e ".[dev]"` works. CI runs lint, types, and tests on 3.11 to 3.13.
 - [ ] Unit: CI green. Live: n/a, no runtime code. Perf: n/a.
 
 ### 0.2 Core types and backend contract
-- [ ] Files: `swiftannotate/{types,errors,components}.py`, `swiftannotate/backends/{__init__,base}.py`, `swiftannotate/testing.py`, tests.
+- [ ] Files: `swiftarena/{types,errors,components}.py`, `swiftarena/backends/{__init__,base}.py`, `swiftarena/testing.py`, tests.
 - [ ] Change: `Usage`, `Item`, `TextPart`, `Message`, `PromptResponse`, the error tree with `retryable`, `ComponentSpec` and `build`, `Backend`, `Output`, `RetryPolicy`, `ScriptedBackend`.
 - [ ] Result: a scripted backend returns validated outputs and retries only retryable errors.
 - [ ] Unit: retry counts per error type, `OutputParseError` on schema mismatch, `build(c.spec())` round-trips and contains no secret. Live: n/a. Perf: n/a.
 
 ### 0.3 OpenAIBackend
-- [ ] Files: `swiftannotate/backends/{openai,providers}.py`, tests.
+- [ ] Files: `swiftarena/backends/{openai,providers}.py`, tests.
 - [ ] Change: strategy table (`json_schema`, `json_object`, `tool_call`), `Provider`, `PROVIDERS` with `openai` only (others enter with I.2), error mapping.
 - [ ] Result: one class reaches any OpenAI-compatible endpoint.
 - [ ] Unit: mocked HTTP transport asserts the request body per strategy, 429 retried, 401 not retried, bad JSON raises `OutputParseError`.
@@ -75,7 +75,7 @@ so the second to merge resolves those small unions.
 - [ ] Perf: n/a, dominated by the provider.
 
 ### 0.4 Labeler and code judges
-- [ ] Files: `swiftannotate/{components,annotators,judges,labeler}.py`, `swiftannotate/testing.py`, tests.
+- [ ] Files: `swiftarena/{components,annotators,judges,labeler}.py`, `swiftarena/testing.py`, tests.
 - [ ] Change: `RunContext`, `Journal`, `InMemoryJournal`; `Annotator` and `Validator` protocols with `label_type`, `deterministic`, and `ctx`; `Score`, `Feedback`, `LLMAnnotator`, `LLMValidator`, `CodeJudge` and `code_judge`, `assert_deterministic`, `Labeler`, the `LabelRecord` union.
 - [ ] Result: one Labeler drives a code judge and an LLM annotator through the same records. The protocols ship with two implementations from day one.
 - [ ] Unit: the second prompt contains the previous answer and the critique; each status in the design table; usage summed; fingerprint changes with config and with a judge's `version`; a deterministic annotator with `max_attempts > 1` raises `ValueError`; `assert_deterministic` fails on a judge that reads randomness; replaying an item with its journal makes zero backend calls and yields the same record.
@@ -83,7 +83,7 @@ so the second to merge resolves those small unions.
 - [ ] Live: covered by 0.6. Perf: n/a.
 
 ### 0.5 Runner
-- [ ] Files: `swiftannotate/{sources,stores,runner}.py`, `scripts/bench_runner.py`, tests.
+- [ ] Files: `swiftarena/{sources,stores,runner}.py`, `scripts/bench_runner.py`, tests.
 - [ ] Change: `ItemSource`, `JsonlSource`, `RecordStore`, `RunDirectory`, `label_dataset`, `label_dataset_sync`, `RunSummary`.
 - [ ] Result: crash, rerun, and get each item labeled exactly once (failed items retried).
 - [ ] Unit: resume skips done ids and retries failed ones; truncated last line repaired; `ResumeConflictError` on a changed config; in-flight items never exceed `concurrency`.
@@ -91,7 +91,7 @@ so the second to merge resolves those small unions.
 - [ ] Perf: scripted backend with 100 ms latency at `concurrency=32` on 10,000 items (`scripts/bench_runner.py`). Baseline is the ideal of 320 items/s. Fail below 250 items/s, or if peak RSS between 10k and 100k items grows by more than the set of seen ids (about 130 bytes per id), which resume and duplicate detection need.
 
 ### 0.6 Text tasks
-- [ ] Files: `swiftannotate/tasks/{__init__,text}.py`, tests.
+- [ ] Files: `swiftarena/tasks/{__init__,text}.py`, tests.
 - [ ] Change: `TextClassifier` (labels constrained by the schema) with `ClassificationValidator`; `RubricJudge` for `PromptResponse` (per-criterion scores, overall computed in code); text code judges `exact_match`, `regex_answer`, `json_valid`, `follows_constraints`; `prompt_responses(path)` JSONL loader.
 - [ ] Result: label and reward text datasets with any provider, mixing code and model judges.
 - [ ] Unit: classifier rejects an out-of-set label through `OutputParseError`; rubric overall equals the weighted sum of its criteria; each code judge on fixtures; end-to-end run with `ScriptedBackend`.
@@ -99,7 +99,7 @@ so the second to merge resolves those small unions.
 - [ ] Perf: n/a.
 
 ### 0.7 Connector families
-- [ ] Files: `swiftannotate/connectors.py`, `swiftannotate/{sources,stores}/` (replacing `sources.py` and `stores.py`), `swiftannotate/backends/base.py`, `swiftannotate/testing/` (replacing `testing.py`), `swiftannotate/runner.py`, tests.
+- [ ] Files: `swiftarena/connectors.py`, `swiftarena/{sources,stores}/` (replacing `sources.py` and `stores.py`), `swiftarena/backends/base.py`, `swiftarena/testing/` (replacing `testing.py`), `swiftarena/runner.py`, tests.
 - [ ] Change: `RetryPolicy` and `PerLoop` move to `connectors.py`, and `OpenAIBackend` uses `PerLoop`. `ItemSource` and `RecordStore` become abstract bases with the templates in the design. Store methods become async. `StoreHeader`, `MemoryStore`, and the offline source and store contract suites are added. `label_dataset` accepts an `ItemSource` or a plain iterable.
 - [ ] Result: a new source or store is one class with its hooks plus a test module that subclasses the contract. The fingerprint check exists once, in the base.
 - [ ] Unit: `RunDirectory` and `MemoryStore` pass the store contract: claim once, conflict on another fingerprint, records visible after reopen, two concurrent opens agree on one owner. `JsonlSource` passes the source contract. Every earlier test still passes unchanged apart from the async store calls.
@@ -117,7 +117,7 @@ so the second to merge resolves those small unions.
 ## Infra and provider track
 
 ### I.1 Deploy targets and the local stack
-- [x] Files: `swiftannotate/serving/{__init__,base,compose,bench}.py`, `infra/models.yaml`, `infra/.env.example`, `swiftannotate/testing/serving.py`, `swiftannotate/testing/contracts/target.py`, `scripts/render_golden.py`, `.github/workflows/live.yml`, tests with golden rendered files.
+- [x] Files: `swiftarena/serving/{__init__,base,compose,bench}.py`, `infra/models.yaml`, `infra/.env.example`, `swiftarena/testing/serving.py`, `swiftarena/testing/contracts/target.py`, `scripts/render_golden.py`, `.github/workflows/live.yml`, tests with golden rendered files.
 - [x] Change: `DeployTarget` with the render, apply, and gate template; `ModelEntry` read from `models.yaml`; `ComposeTarget` for vLLM (GPU) and Ollama (CPU/Mac); `ScriptedTarget` and the deploy target contract.
 - [x] Result: `ComposeTarget().deploy(model)` serves a registered model on `127.0.0.1`, with engine API keys from the environment or `.env`, and returns a `Provider`.
 - [x] Unit: rendered compose files match the golden files; a target whose endpoint answers an anonymous request fails the gate and is torn down; each other gate failure, a failed apply, and a cancelled deploy are torn down too.
@@ -125,18 +125,18 @@ so the second to merge resolves those small unions.
 - [ ] Perf: GuideLLM's output tokens/s for the fixed `bench` workload, per model, recorded in `models.yaml`. Entries start without one: the first deploy logs the rate with its time to first token and inter-token latency, and the entry records the rate.
 
 ### I.2 Provider contract suite
-- [ ] Files: `tests/contract/`, `.github/workflows/contract.yml`, `swiftannotate/backends/providers.py`.
+- [ ] Files: `tests/contract/`, `.github/workflows/contract.yml`, `swiftarena/backends/providers.py`.
 - [ ] Change: the parametrized suite. `PROVIDERS` gains each provider that passes, with the strategy it passed on.
 - [ ] Result: the compatibility table in the README is generated from passing runs.
 - [ ] Live: Ollama in CI on every PR; hosted providers nightly with secrets.
 
 ### N.1 AnthropicBackend, N.2 BedrockBackend
-- [ ] Files: `swiftannotate/backends/{anthropic,bedrock}.py`, extras in `pyproject.toml`, contract entries.
+- [ ] Files: `swiftarena/backends/{anthropic,bedrock}.py`, extras in `pyproject.toml`, contract entries.
 - [ ] Change: native Messages API and Converse API backends, errors mapped into the shared tree.
 - [ ] Live: contract suite passes. Bedrock uses the standard AWS credential chain with a least-privilege `bedrock:InvokeModel` policy.
 
 ### I.3 AWS, I.4 Modal
-- [ ] Files: `swiftannotate/serving/{aws,modal}.py`, extras `aws` and `modal`, golden rendered files, the least-privilege IAM policy in the docs.
+- [ ] Files: `swiftarena/serving/{aws,modal}.py`, extras `aws` and `modal`, golden rendered files, the least-privilege IAM policy in the docs.
 - [ ] Change: `AwsTarget` renders one CloudFormation stack: an EC2 GPU instance in a private subnet with no public IP and no inbound rules, reached through an SSM port forward, with the engine key in Secrets Manager. `ModalTarget` renders a Modal app that runs vLLM behind Modal proxy auth.
 - [ ] Unit: rendered files match the golden files; teardown touches only resources the target created.
 - [ ] Live: the `DeployTarget` gates pass on each: anonymous refused, contract suite, bench at the `models.yaml` baseline. Then teardown leaves nothing behind.
@@ -148,7 +148,7 @@ enforced, a timeout returned as `timed_out`, nothing shared between sessions,
 teardown after a failure, and an egress probe that must fail to connect.
 
 ### S.1 Sandbox base and Docker
-- [ ] Files: `swiftannotate/sandboxes/{__init__,base,docker}.py`, `swiftannotate/testing/__init__.py`, `swiftannotate/testing/contracts/sandbox.py`, `.github/workflows/live.yml`, the `live` marker in `pyproject.toml`, tests.
+- [ ] Files: `swiftarena/sandboxes/{__init__,base,docker}.py`, `swiftarena/testing/__init__.py`, `swiftarena/testing/contracts/sandbox.py`, `.github/workflows/live.yml`, the `live` marker in `pyproject.toml`, tests.
 - [ ] Change: `Sandbox`, `Session`, `Job`, `Limits`, `JobResult`, `OutputCapture`, `SandboxError`, `TransientSandboxError`, `DockerSandbox` (local socket or `ssh://` host), `ScriptedSandbox`, and `SandboxContract`.
 - [ ] Result: run agent-written code with no network, under limits, on any Docker host.
 - [ ] Unit: the template with a scripted sandbox: client-side timeout, output truncation, destroy on every path, the `max_sessions` cap. `DockerSandbox` against a fake `docker` CLI: the isolation flags, no published ports, the pinned host, and error mapping.
@@ -156,7 +156,7 @@ teardown after a failure, and an egress probe that must fail to connect.
 - [ ] Perf: one-shot job latency, and job throughput at `max_sessions` 1, 4, and 8, recorded as the baseline.
 
 ### S.2 Modal, S.3 AWS Fargate, S.4 RunPod
-- [ ] Files: `swiftannotate/sandboxes/{modal,fargate,runpod}.py`, extras, contract entries.
+- [ ] Files: `swiftarena/sandboxes/{modal,fargate,runpod}.py`, extras, contract entries.
 - [ ] Change: one subclass each. S.3 decides how jobs are delivered and collected, keeping a subnet with no route out, no task IAM role, and results read from outside the task.
 - [ ] Live: the contract suite against each service. RunPod ships only if its egress probe passes.
 - [ ] Perf: job latency and throughput against the S.1 baseline.
@@ -168,7 +168,7 @@ Domain packs are code judges on the shared core. Math (`math_equivalent` via sym
 ### Lean
 
 #### L.1 Fast tier
-- [ ] Files: `swiftannotate/lean/{__init__,project,repl,judges}.py`, `infra/lean/{projects.yaml,Dockerfile,render.py}`, tests.
+- [ ] Files: `swiftarena/lean/{__init__,project,repl,judges}.py`, `infra/lean/{projects.yaml,Dockerfile,render.py}`, tests.
 - [ ] Change: `LeanProject`, `LeanProblem`, `LeanAttempt`, a warm REPL pool inside the sandbox, `lean_compiles`, `LeanValidator`.
 - [ ] Result: check a proof against pinned Lean and Mathlib with no network listener.
 - [ ] Unit: verdicts on fixture proofs; fingerprint changes with `mathlib_rev`; a wall timeout raises `Undecidable`.
@@ -176,13 +176,13 @@ Domain packs are code judges on the shared core. Math (`math_equivalent` via sym
 - [ ] Perf: proofs per second at pool sizes 1, 4, and 8, measured after Mathlib is imported, with the baseline recorded in `projects.yaml`. Fail if pool size 8 gives less than 5× the throughput of pool size 1, which would mean workers contend for memory or CPU.
 
 #### L.2 Trusted tier
-- [ ] Files: `swiftannotate/lean/comparator.py`, `tests/contract/lean/`.
+- [ ] Files: `swiftarena/lean/comparator.py`, `tests/contract/lean/`.
 - [ ] Change: `lean_proves` through `lake comparator`, `lean_reward = Gate(lean_compiles, lean_proves)`.
 - [ ] Live: every fixture in the design's exploit table gets the right verdict.
 - [ ] Perf: n/a beyond L.1, since the gate sends only passing proofs to the trusted tier.
 
 #### L.3 Lean tasks
-- [ ] Files: `swiftannotate/tasks/lean.py`, tests.
+- [ ] Files: `swiftarena/tasks/lean.py`, tests.
 - [ ] Change: proof repair (`Labeler(LLM prover, LeanValidator)`) and autoformalization (`Gate(compiles, Vote(FaithfulnessJudge))`).
 - [ ] Live: on 50 miniF2F-style problems, report how many proofs the repair loop raises from attempt 1 to attempt 3.
 
@@ -206,7 +206,7 @@ Each modality adds one content part and its tasks. The core doesn't change.
 - Deterministic judges first: `Gate`, `Weighted`, `Vote`, `Fallback`. `Undecidable` already ships with the 0.2 error tree. Reference code judges for exact match, regex answer extraction, and environment end-state checks.
 - `@code_validator`, the code form of `Validator`, built on the `@code_judge` machinery.
 - A `tests_pass` judge that runs agent-written code in any `Sandbox` (S-track), with an exploit fixture table like the Lean pack's.
-- `shard()` for multi-process runs; `swiftannotate` CLI (`label`, `summarize`).
+- `shard()` for multi-process runs; `swiftarena` CLI (`label`, `summarize`).
 
 **Exit:** label a public agent-trajectory dataset end to end, with judge agreement reported against a small hand-labeled gold set.
 

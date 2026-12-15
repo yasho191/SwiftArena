@@ -73,7 +73,7 @@ flowchart TB
 Two roles crossed with two kinds of execution. Green means code: deterministic,
 free, and exact. Purple means a model: non-deterministic, costs tokens, and
 handles judgment calls. Rewards should come from green whenever they can.
-See [Annotation and judges](design.md#annotation-and-judges-swiftannotateannotators-swiftannotatejudges) in the design.
+See [Annotation and judges](design.md#annotation-and-judges-swiftarenaannotators-swiftarenajudges) in the design.
 
 <div class="judge-matrix">
   <div></div>
@@ -186,7 +186,7 @@ A proof that the Lean kernel accepts is exactly right, and no model is involved.
 Lean judges are code judges (green), so they inherit the determinism contract,
 composition, and the sandbox. Speed and trust pull apart, so there are two
 tiers.
-See [Lean formal verification](design.md#lean-formal-verification-swiftannotatelean-l-track) in the design.
+See [Lean formal verification](design.md#lean-formal-verification-swiftarenalean-l-track) in the design.
 
 ```mermaid
 flowchart LR
@@ -212,7 +212,7 @@ flowchart LR
 
 Provers under RL pressure find loopholes. Each loophole is a fixture that must
 get the right verdict before a release ships. The exploit table in
-[Lean formal verification](design.md#lean-formal-verification-swiftannotatelean-l-track)
+[Lean formal verification](design.md#lean-formal-verification-swiftarenalean-l-track)
 lists each one and the tier that catches it.
 
 ### Proof repair is the Labeler loop, unchanged
@@ -266,7 +266,7 @@ flowchart LR
 
 Every item ends in exactly one of four states. These four states are the four
 record types written to disk.
-See [Labeler](design.md#labeler-swiftannotatelabeler) in the design.
+See [Labeler](design.md#labeler-swiftarenalabeler) in the design.
 
 ```mermaid
 stateDiagram-v2
@@ -340,7 +340,7 @@ sequenceDiagram
 
 There are two kinds of retry. The inner loop fixes unreliable calls. The outer
 loop fixes wrong answers.
-See [Backends](design.md#backends-swiftannotatebackends) and [Errors](design.md#errors) in the design.
+See [Backends](design.md#backends-swiftarenabackends) and [Errors](design.md#errors) in the design.
 
 ```mermaid
 flowchart LR
@@ -483,7 +483,7 @@ flowchart LR
 
 Run the same command after a crash and it picks up where it stopped. Every
 decision is derived from what is on disk.
-See [Dataset runs](design.md#dataset-runs-swiftannotaterunner) in the design.
+See [Dataset runs](design.md#dataset-runs-swiftarenarunner) in the design.
 
 ```mermaid
 flowchart TD
@@ -538,7 +538,7 @@ flowchart TB
 
 Five families of connectors. Each family has one abstract base. The base owns
 the parts that must never be skipped, and an integration writes only the hooks.
-See [Connectors](design.md#connectors-swiftannotateconnectors) in the design, and the
+See [Connectors](design.md#connectors-swiftarenaconnectors) in the design, and the
 [connector guide](connectors.md) for a skeleton of each family.
 
 ```mermaid
@@ -603,7 +603,7 @@ flowchart TB
 
 One YAML file describes every model we serve. Each deploy target renders its own
 files from it and passes the same three gates.
-See [Inference infra](design.md#inference-infra-swiftannotateserving-infra) in the design.
+See [Inference infra](design.md#inference-infra-swiftarenaserving-infra) in the design.
 
 ```mermaid
 flowchart TB

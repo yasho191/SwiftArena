@@ -5,11 +5,11 @@ from collections.abc import Mapping
 import httpx2
 import pytest
 
-from swiftannotate.backends import Provider
-from swiftannotate.serving import BenchError, BenchResult, DeployError, GateError, ModelEntry
-from swiftannotate.testing.contracts import DeployTargetContract
-from swiftannotate.testing.contracts.target import MakeTarget
-from swiftannotate.testing.serving import ScriptedBench, ScriptedEngine, ScriptedTarget
+from swiftarena.backends import Provider
+from swiftarena.serving import BenchError, BenchResult, DeployError, GateError, ModelEntry
+from swiftarena.testing.contracts import DeployTargetContract
+from swiftarena.testing.contracts.target import MakeTarget
+from swiftarena.testing.serving import ScriptedBench, ScriptedEngine, ScriptedTarget
 
 TINY = ModelEntry(name="tiny", model="tiny:1b", engine="ollama", context=2048, tokenizer="org/tiny")
 
@@ -164,7 +164,7 @@ async def test_a_model_without_a_baseline_passes_and_logs_the_rate_to_record(
 ) -> None:
     target = ScriptedTarget(tokens_per_s=42.5)
 
-    with caplog.at_level(logging.WARNING, logger="swiftannotate"):
+    with caplog.at_level(logging.WARNING, logger="swiftarena"):
         await target.deploy(TINY)
 
     assert target.engine.served == {"tiny:1b"}

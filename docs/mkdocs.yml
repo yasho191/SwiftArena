@@ -1,10 +1,10 @@
 site_name: SwiftAnnotate
-site_url: https://yasho191.github.io/SwiftAnnotate/
+site_url: https://yasho191.github.io/SwiftArena/
 
-repo_url: https://github.com/yasho191/SwiftAnnotate
-edit_uri: https://github.com/yasho191/SwiftAnnotate/tree/main/docs/src
+repo_url: https://github.com/yasho191/SwiftArena
+edit_uri: https://github.com/yasho191/SwiftArena/tree/main/docs/src
 
-repo_name: yasho191/SwiftAnnotate
+repo_name: yasho191/SwiftArena
 docs_dir: src
 
 validation:
@@ -96,7 +96,7 @@ markdown_extensions:
       emoji_generator: !!python/name:material.extensions.emoji.to_svg
 
 copyright: |
-  &copy; 2025 <a href="https://github.com/yasho191/SwiftAnnotate"  target="_blank" rel="noopener">SwiftAnnotate</a>
+  &copy; 2025 <a href="https://github.com/yasho191/SwiftArena"  target="_blank" rel="noopener">SwiftAnnotate</a>
 
 
 nav:

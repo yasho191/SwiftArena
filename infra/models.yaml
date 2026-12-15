@@ -1,8 +1,8 @@
-# Every model SwiftAnnotate serves. Each deploy target renders its files from these entries,
-# and swiftannotate.serving.ModelEntry is the schema. Keys are lowercase letters, digits, and
+# Every model SwiftArena serves. Each deploy target renders its files from these entries,
+# and swiftarena.serving.ModelEntry is the schema. Keys are lowercase letters, digits, and
 # dashes, because a key names the target's resources, such as the compose project.
 #
-# baseline_tokens_per_s is the output tokens per second that swiftannotate.serving.bench, a
+# baseline_tokens_per_s is the output tokens per second that swiftarena.serving.bench, a
 # fixed GuideLLM workload, measured on the entry's GPU, or on the GitHub ubuntu-latest runner
 # for a CPU entry. A deploy fails below 80% of it. A new entry has none: its first deploy logs
 # the measured number, and you record it here.

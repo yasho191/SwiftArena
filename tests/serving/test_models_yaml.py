@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from swiftannotate.serving import ModelEntry, load_models
+from swiftarena.serving import ModelEntry, load_models
 
 MODELS_YAML = Path(__file__).parents[2] / "infra" / "models.yaml"
 

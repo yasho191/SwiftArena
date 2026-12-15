@@ -1,6 +1,6 @@
 import asyncio
 
-from swiftannotate.connectors import PerLoop
+from swiftarena.connectors import PerLoop
 
 
 class Client:

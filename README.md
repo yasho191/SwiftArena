@@ -1,6 +1,6 @@
 # SwiftAnnotate
 
-![SwiftAnnotate](https://github.com/yasho191/SwiftAnnotate/blob/main/assets/swiftannotate-high-resolution-logo.png?raw=True)
+![SwiftAnnotate](https://github.com/yasho191/SwiftArena/blob/main/assets/swiftannotate-high-resolution-logo.png?raw=True)
 
 <!-- --8<-- [start:about] -->
 SwiftAnnotate is an open-source, self-hostable annotator for RL gyms. It turns
@@ -17,7 +17,7 @@ self-hosted, such as OpenAI, vLLM, SGLang, or Ollama.
 SwiftAnnotate needs Python 3.11 or later. Install it from the repository:
 
 ```bash
-pip install "swiftannotate @ git+https://github.com/yasho191/SwiftAnnotate"
+pip install "swiftarena @ git+https://github.com/yasho191/SwiftArena"
 ```
 
 ## Quickstart
@@ -29,9 +29,9 @@ script runs offline and gives the same scores every time.
 ```python
 from pathlib import Path
 
-from swiftannotate import Labeler, Message, PromptResponse, RubricJudge, RunDirectory
-from swiftannotate import label_dataset_sync
-from swiftannotate.testing import ScriptedBackend
+from swiftarena import Labeler, Message, PromptResponse, RubricJudge, RunDirectory
+from swiftarena import label_dataset_sync
+from swiftarena.testing import ScriptedBackend
 
 items = [
     PromptResponse(
@@ -78,7 +78,7 @@ To score with a local model, start [Ollama](https://ollama.com), run
 with this backend:
 
 ```python
-from swiftannotate import OpenAIBackend, Provider
+from swiftarena import OpenAIBackend, Provider
 
 ollama = Provider(
     name="ollama",
@@ -96,11 +96,11 @@ configuration, so reusing `runs/quickstart` raises `ResumeConflictError`.
 
 ## Learn more
 
-- [Architecture](https://yasho191.github.io/SwiftAnnotate/architecture/): the system in diagrams.
-- [Design](https://yasho191.github.io/SwiftAnnotate/design/): the interfaces, types, and decisions.
-- [Connectors](https://yasho191.github.io/SwiftAnnotate/connectors/): add a backend, source, or store.
-- [API reference](https://yasho191.github.io/SwiftAnnotate/reference/): generated from the code.
-- [Roadmap](https://yasho191.github.io/SwiftAnnotate/roadmap/): what ships next, PR by PR.
+- [Architecture](https://yasho191.github.io/SwiftArena/architecture/): the system in diagrams.
+- [Design](https://yasho191.github.io/SwiftArena/design/): the interfaces, types, and decisions.
+- [Connectors](https://yasho191.github.io/SwiftArena/connectors/): add a backend, source, or store.
+- [API reference](https://yasho191.github.io/SwiftArena/reference/): generated from the code.
+- [Roadmap](https://yasho191.github.io/SwiftArena/roadmap/): what ships next, PR by PR.
 
 ## License
 

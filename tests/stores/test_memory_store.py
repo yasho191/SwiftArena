@@ -1,8 +1,8 @@
 import pytest
 
-from swiftannotate.testing import MemoryStore
-from swiftannotate.testing.contracts import StoreContract
-from swiftannotate.testing.contracts.store import OpenStore
+from swiftarena.testing import MemoryStore
+from swiftarena.testing.contracts import StoreContract
+from swiftarena.testing.contracts.store import OpenStore
 
 
 class TestMemoryStore(StoreContract):

@@ -6,10 +6,10 @@ import shutil
 
 import pytest
 
-from swiftannotate.sandboxes import DockerSandbox, Job, Limits
-from swiftannotate.sandboxes.docker import LABEL, LOCAL_SOCKET, PIDS_LIMIT
-from swiftannotate.testing.contracts import SandboxContract
-from swiftannotate.testing.contracts.sandbox import PYTHON_IMAGE, MakeSandbox, OpenSessions
+from swiftarena.sandboxes import DockerSandbox, Job, Limits
+from swiftarena.sandboxes.docker import LABEL, LOCAL_SOCKET, PIDS_LIMIT
+from swiftarena.testing.contracts import SandboxContract
+from swiftarena.testing.contracts.sandbox import PYTHON_IMAGE, MakeSandbox, OpenSessions
 
 pytestmark = pytest.mark.live
 

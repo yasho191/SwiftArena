@@ -12,13 +12,13 @@ import httpx2
 import pytest
 import yaml
 
-from swiftannotate.backends import Provider
-from swiftannotate.components import build
-from swiftannotate.serving import DeployError, Engine, GateError, ModelEntry, load_models
-from swiftannotate.serving.compose import ENGINES, ComposeTarget
-from swiftannotate.testing.contracts import DeployTargetContract
-from swiftannotate.testing.contracts.target import MakeTarget
-from swiftannotate.testing.serving import ScriptedBench, ScriptedEngine
+from swiftarena.backends import Provider
+from swiftarena.components import build
+from swiftarena.serving import DeployError, Engine, GateError, ModelEntry, load_models
+from swiftarena.serving.compose import ENGINES, ComposeTarget
+from swiftarena.testing.contracts import DeployTargetContract
+from swiftarena.testing.contracts.target import MakeTarget
+from swiftarena.testing.serving import ScriptedBench, ScriptedEngine
 
 INFRA = Path(__file__).parents[2] / "infra"
 GOLDEN = Path(__file__).parent / "golden" / "compose"
@@ -138,7 +138,7 @@ def serving(model: ModelEntry, engine: ScriptedEngine) -> ComposeTarget:
 
 
 def project_arguments(name: str) -> list[str]:
-    return ["compose", "--project-name", f"swiftannotate-{name}", "--file", "-"]
+    return ["compose", "--project-name", f"swiftarena-{name}", "--file", "-"]
 
 
 async def test_a_deploy_drives_compose_on_the_entry_project_and_returns_its_port(

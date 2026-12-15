@@ -8,8 +8,8 @@ import shutil
 import sys
 from pathlib import Path
 
-from swiftannotate.serving import load_models
-from swiftannotate.serving.compose import ComposeTarget
+from swiftarena.serving import load_models
+from swiftarena.serving.compose import ComposeTarget
 
 ROOT = Path(__file__).parent.parent
 GOLDEN = ROOT / "tests" / "serving" / "golden" / "compose"

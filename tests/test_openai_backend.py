@@ -11,20 +11,20 @@ import httpx2
 import pytest
 from pydantic import BaseModel, Field
 
-from swiftannotate.backends import OpenAIBackend, Provider, StructuredOutput
-from swiftannotate.components import ComponentSpec, build
-from swiftannotate.connectors import RetryPolicy
-from swiftannotate.errors import (
+from swiftarena.backends import OpenAIBackend, Provider, StructuredOutput
+from swiftarena.components import ComponentSpec, build
+from swiftarena.connectors import RetryPolicy
+from swiftarena.errors import (
     BackendError,
     OutputParseError,
     ResumeConflictError,
     TransientBackendError,
 )
-from swiftannotate.labeler import Labeler
-from swiftannotate.runner import RunSummary, label_dataset
-from swiftannotate.stores import RunDirectory
-from swiftannotate.tasks import Classification, TextClassifier
-from swiftannotate.types import Message, Output, PromptResponse, Usage
+from swiftarena.labeler import Labeler
+from swiftarena.runner import RunSummary, label_dataset
+from swiftarena.stores import RunDirectory
+from swiftarena.tasks import Classification, TextClassifier
+from swiftarena.types import Message, Output, PromptResponse, Usage
 
 PROMPT = [Message.system("You grade answers."), Message.user("Grade: 2 + 2 = 4")]
 NO_DELAY = RetryPolicy(max_attempts=3, base_delay=0.0)

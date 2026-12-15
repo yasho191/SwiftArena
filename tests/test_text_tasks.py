@@ -4,13 +4,13 @@ from pathlib import Path
 import httpx2
 import pytest
 
-from swiftannotate.backends import OpenAIBackend, Provider
-from swiftannotate.components import RunContext
-from swiftannotate.errors import OutputParseError, Undecidable
-from swiftannotate.labeler import Accepted, Labeler
-from swiftannotate.runner import label_dataset
-from swiftannotate.stores import RunDirectory
-from swiftannotate.tasks import (
+from swiftarena.backends import OpenAIBackend, Provider
+from swiftarena.components import RunContext
+from swiftarena.errors import OutputParseError, Undecidable
+from swiftarena.labeler import Accepted, Labeler
+from swiftarena.runner import label_dataset
+from swiftarena.stores import RunDirectory
+from swiftarena.tasks import (
     ClassificationValidator,
     RubricJudge,
     TextClassifier,
@@ -20,8 +20,8 @@ from swiftannotate.tasks import (
     prompt_responses,
     regex_answer,
 )
-from swiftannotate.testing import ScriptedBackend
-from swiftannotate.types import Message, PromptResponse, Score
+from swiftarena.testing import ScriptedBackend
+from swiftarena.types import Message, PromptResponse, Score
 
 LABELS = ["helpful", "refusal", "harmful"]
 

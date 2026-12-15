@@ -1,6 +1,6 @@
 # Rendered by ComposeTarget from the qwen-05b entry of infra/models.yaml.
 # Ports publish on 127.0.0.1 only. From another machine, use an SSH local forward.
-name: swiftannotate-qwen-05b
+name: swiftarena-qwen-05b
 services:
   ollama:
     image: ollama/ollama:0.40.22@sha256:d7edb5650ebf7affccf385e66c64dd65c73bb4d49b8d56f9d1250f5873ffcc06

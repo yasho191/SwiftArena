@@ -10,12 +10,12 @@ from collections.abc import Iterator, Sequence
 
 from pydantic import BaseModel
 
-from swiftannotate.annotators import LLMAnnotator
-from swiftannotate.labeler import Labeler
-from swiftannotate.runner import label_dataset_sync
-from swiftannotate.stores import RunDirectory
-from swiftannotate.testing import ScriptedBackend
-from swiftannotate.types import Message, Output, PromptResponse
+from swiftarena.annotators import LLMAnnotator
+from swiftarena.labeler import Labeler
+from swiftarena.runner import label_dataset_sync
+from swiftarena.stores import RunDirectory
+from swiftarena.testing import ScriptedBackend
+from swiftarena.types import Message, Output, PromptResponse
 
 
 class Verdict(BaseModel):

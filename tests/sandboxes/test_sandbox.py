@@ -4,11 +4,11 @@ from collections.abc import Mapping, Sequence
 
 import pytest
 
-from swiftannotate.components import build
-from swiftannotate.connectors import RetryPolicy
-from swiftannotate.errors import SandboxError, TransientSandboxError
-from swiftannotate.sandboxes import Job, JobResult, Limits, OutputCapture
-from swiftannotate.testing import ScriptedResult, ScriptedSandbox
+from swiftarena.components import build
+from swiftarena.connectors import RetryPolicy
+from swiftarena.errors import SandboxError, TransientSandboxError
+from swiftarena.sandboxes import Job, JobResult, Limits, OutputCapture
+from swiftarena.testing import ScriptedResult, ScriptedSandbox
 
 IMAGE = "python:3.12-slim@sha256:" + "5b" * 32
 

@@ -1,13 +1,13 @@
 import pytest
 from pydantic import BaseModel
 
-from swiftannotate.annotators import LLMAnnotator, LLMValidator
-from swiftannotate.backends import OpenAIBackend, Provider
-from swiftannotate.components import BUILTINS, Component, ComponentSpec, build, import_path, resolve
-from swiftannotate.connectors import RetryPolicy
-from swiftannotate.judges import code_judge
-from swiftannotate.labeler import Labeler
-from swiftannotate.tasks import (
+from swiftarena.annotators import LLMAnnotator, LLMValidator
+from swiftarena.backends import OpenAIBackend, Provider
+from swiftarena.components import BUILTINS, Component, ComponentSpec, build, import_path, resolve
+from swiftarena.connectors import RetryPolicy
+from swiftarena.judges import code_judge
+from swiftarena.labeler import Labeler
+from swiftarena.tasks import (
     ClassificationValidator,
     RubricJudge,
     TextClassifier,
@@ -16,8 +16,8 @@ from swiftannotate.tasks import (
     prompt_responses,
     regex_answer,
 )
-from swiftannotate.testing import ScriptedBackend
-from swiftannotate.types import Message, PromptResponse, Score
+from swiftarena.testing import ScriptedBackend
+from swiftarena.types import Message, PromptResponse, Score
 
 
 class Topic(BaseModel):

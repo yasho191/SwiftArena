@@ -2,11 +2,11 @@
 
 A backticked span outside code fences is checked when it is a name: an identifier or dotted
 path, optionally called or used as a decorator, whose first part is capitalized, is
-`swiftannotate`, or follows an `@`. Lowercase names are parameters, fields, or methods as often
+`swiftarena`, or follows an `@`. Lowercase names are parameters, fields, or methods as often
 as functions, so they are not checked. File names such as `README.md` are not names.
 
-A checked name exists when its first part is in `swiftannotate.__all__`, is a public attribute
-of a `swiftannotate` module, is a builtin, or is the API-key variable of a registered provider
+A checked name exists when its first part is in `swiftarena.__all__`, is a public attribute
+of a `swiftarena` module, is a builtin, or is the API-key variable of a registered provider
 or of a serving engine, and each later part is an attribute or field of the part before it.
 
 A name that doesn't exist passes only when its line, or the nearest heading above it, carries a
@@ -26,8 +26,8 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-import swiftannotate
-from swiftannotate.serving.compose import ENGINES
+import swiftarena
+from swiftarena.serving.compose import ENGINES
 
 DESIGN = Path(__file__).parent.parent / "docs" / "src" / "design.md"
 SPAN = re.compile(r"`([^`]+)`")
@@ -37,15 +37,15 @@ PHASE_MARKER = re.compile(r"Phase [1-4]|\b[IMNSLP]\.\d\b|\b[IMNSLP]-track\b")
 
 
 def code_names() -> dict[str, object]:
-    packages = pkgutil.walk_packages(swiftannotate.__path__, "swiftannotate.")
-    modules = [swiftannotate, *(importlib.import_module(info.name) for info in packages)]
+    packages = pkgutil.walk_packages(swiftarena.__path__, "swiftarena.")
+    modules = [swiftarena, *(importlib.import_module(info.name) for info in packages)]
     names: dict[str, object] = {name: getattr(builtins, name) for name in dir(builtins)}
     for module in modules:
         names.update({name: value for name, value in vars(module).items() if name[0] != "_"})
-    names.update({name: getattr(swiftannotate, name) for name in swiftannotate.__all__})
-    names.update({p.api_key_env: p for p in swiftannotate.PROVIDERS.values() if p.api_key_env})
+    names.update({name: getattr(swiftarena, name) for name in swiftarena.__all__})
+    names.update({p.api_key_env: p for p in swiftarena.PROVIDERS.values() if p.api_key_env})
     names.update({e.api_key_env: e for e in ENGINES.values() if e.api_key_env})
-    names["swiftannotate"] = swiftannotate
+    names["swiftarena"] = swiftarena
     return names
 
 
@@ -72,7 +72,7 @@ def exists(path: str, names: dict[str, object]) -> bool:
 def is_checked(span: str, path: str) -> bool:
     head = path.partition(".")[0]
     return not FILE.search(path) and (
-        head[0].isupper() or head == "swiftannotate" or span.startswith("@")
+        head[0].isupper() or head == "swiftarena" or span.startswith("@")
     )
 
 

@@ -1,7 +1,6 @@
 .DS_Store
 poetry_help.txt
 .vscode/
-.swiftannotate_log/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
