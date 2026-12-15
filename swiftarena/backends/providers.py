@@ -29,6 +29,12 @@ class Provider:
 
 PROVIDERS: Mapping[str, Provider] = MappingProxyType(
     {
+        "ollama": Provider(
+            name="ollama",
+            base_url="http://127.0.0.1:11434/v1",
+            api_key_env=None,
+            structured_output="json_schema",
+        ),
         "openai": Provider(
             name="openai",
             base_url="https://api.openai.com/v1",

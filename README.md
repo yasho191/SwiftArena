@@ -85,16 +85,13 @@ To score with a local model, start [Ollama](https://ollama.com), run
 with this backend:
 
 ```python
-from swiftarena import OpenAIBackend, Provider
+from swiftarena import OpenAIBackend
 
-ollama = Provider(
-    name="ollama",
-    base_url="http://localhost:11434/v1",
-    api_key_env=None,
-    structured_output="json_schema",
-)
-backend = OpenAIBackend("llama3.2", provider=ollama)
+backend = OpenAIBackend("llama3.2", provider="ollama")
 ```
+
+The `ollama` provider calls Ollama at its default address,
+`http://127.0.0.1:11434/v1`, with JSON-schema structured output.
 
 Also change the run directory, for example to `runs/llama`. A run directory
 belongs to one labeler configuration, and a different backend is a different
