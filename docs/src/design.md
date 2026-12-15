@@ -453,7 +453,7 @@ class OutputCapture:                      # one output stream, kept up to a byte
 |---|---|---|
 | `DockerSandbox(docker_host=None)` | the local Docker daemon, or a self-managed host over `ssh://` | `--network none`, read-only root, tmpfs `/workspace` and `/tmp`, all capabilities dropped, `no-new-privileges`, a non-root user, a pids limit, CPU and memory limits with no swap, and no published ports. The Docker API is reached over the local socket or SSH, never over an open TCP port. |
 | `ModalSandbox` (S.2) | Modal Sandboxes | `block_network=True`; CPU, memory, and timeout set per sandbox. Credentials come from Modal's own token environment variables. |
-| `FargateSandbox` (S.3) | AWS ECS Fargate, one task per session | Fargate starts a fresh microVM for every task. Lambda was ruled out because it reuses execution environments between invocations. The subnet has no route out, the task has no IAM role, and how jobs are delivered and collected is decided in S.3. |
+| `FargateSandbox` (S.3) | AWS ECS Fargate, one task per session, on the stack in `infra/aws/fargate-sandbox.yaml` | A fresh microVM for every task, which Lambda doesn't give. No task IAM role. A subnet with no route out of the VPC, whose only reachable addresses are the ECR, S3, and CloudWatch Logs endpoints that image pulls and log delivery need. One command per session. See [`FargateSandbox`](#fargate-sandbox). |
 | `RunPodSandbox` (S.4) | RunPod | Ships only if the egress probe passes. Otherwise RunPod serves models as a deploy target, and `DockerSandbox` over SSH covers a self-managed GPU host. |
 
 `DockerSandbox` drives the `docker` CLI:
@@ -479,6 +479,55 @@ class OutputCapture:                      # one output stream, kept up to a byte
 - **Spec.** `docker_host`, `max_sessions`, and `retry` are runtime settings. The
   image belongs to each job, so it is in the spec of the judge that builds the
   job.
+
+#### `FargateSandbox` (S.3) {#fargate-sandbox}
+
+Untrusted code on Fargate must have (a) no network path, (b) no AWS
+credentials, (c) no way to forge its result, and (d) a fresh microVM per
+session. The question is how a job gets into a task and how its result gets out.
+
+| Candidate | (a) network | (b) credentials | (c) forgery | Verdict |
+|---|---|---|---|---|
+| ECS Exec into a running task | needs an `ssmmessages` endpoint, which the job can reach too | needs a task role with `ssmmessages` permissions, and any process in the task can read its credentials from `169.254.170.2` | output and exit status pass through the SSM agent inside the job's own container, and ECS Exec doesn't report the exit code | rejected: breaks (a), (b), (c) |
+| An agent in the image that fetches the job and uploads the result through S3 presigned URLs | needs S3 for jobs and results | a presigned URL is a bearer capability for one object | the job runs where the agent runs, so it can read the upload URL and put its own result there | rejected: breaks (c) |
+| An agent in the task that keeps a session warm and takes each command from S3 or DNS | the same S3 path | none | each exit code comes from inside the job's container, behind a user boundary rather than a container boundary | rejected: weakens (c), and needs an HTTP or DNS client in every image |
+| RunTask overrides in; the exit code from `DescribeTasks` and the output from a relay container's log stream out | only the AWS endpoints that image pulls and logs need | none: the task has no role | the exit code comes from the Fargate agent, and the output is framed by a container the job can't reach | chosen |
+
+The chosen design runs each session as one task with two containers from the
+job's image:
+
+- **Delivery.** `RunTask` overrides carry everything. The job's files travel as
+  a gzipped tar and its stdin as base64, in environment variables of the
+  `relay` container. The command is the `job` container's command. ECS caps
+  overrides at 8,192 characters, so a job's command, files, and stdin must fit
+  in about 6 KB once encoded. A bigger job raises `SandboxError` before any
+  task starts.
+- **Setup.** The `relay` container runs as root with only `CAP_CHOWN`. It
+  unpacks the files into `/workspace`, gives `/workspace` to user `65534`, and
+  creates two FIFOs. The `job` container runs as `65534` with a read-only root
+  and every capability dropped. It waits for the relay, then runs the command
+  in `/workspace` with stdin from a file and stdout and stderr into the FIFOs.
+- **Collection.** The relay reads both FIFOs, keeps `output_bytes` of each,
+  and prints them as numbered base64 lines on its own stdout, then a count per
+  stream and an end line. The `awslogs` driver ships that stream with the
+  execution role, which the Fargate agent holds outside every container. The
+  client reads it with `GetLogEvents` and takes the exit code of the `job`
+  container from `DescribeTasks`.
+- **Timeouts.** A session runs one command, so `single_command` is true. The
+  new `_start` hook boots the task and returns once the `job` container runs,
+  so neither the boot nor the image pull counts against `timeout_s` or
+  `seconds`. Then `_exec` polls the task. At `timeout_s` it stops the task,
+  collects the output printed so far, and returns `None`, which the base
+  reports as a timed-out command.
+
+How the chosen design keeps each property:
+
+| Property | Holds? | Why |
+|---|---|---|
+| (a) No network path | No, for three AWS endpoints | Fargate sends image pulls and log delivery through the task's own network interface, so the containers share a path to ECR, S3, and CloudWatch Logs. Nothing else is reachable. The subnet's route table has only the local route and the S3 gateway route, and the VPC has no internet or NAT gateway. The security group allows TCP 443 to the endpoints and the S3 prefix list only. DNS Firewall answers `amazonaws.com` names and returns NXDOMAIN for the rest. Endpoint policies admit only the execution role, plus `s3:GetObject` on the ECR layer bucket, so a request without credentials gets nothing. A job that carries another account's credentials can still send signed requests that the endpoints deny. If that account's CloudTrail records the denials, those calls are a covert channel. We have not measured it. |
+| (b) No credentials | Yes | The task definition has no task role, so `169.254.170.2` serves no credentials. The execution role pulls the image and ships logs from the Fargate agent, never from a container. The caller's policy has no `iam:PassRole`, so a `RunTask` call can't add a role through its overrides. `FargateSandbox` also refuses a task definition that has one. |
+| (c) No forged results | Yes, up to a kernel exploit in the task's microVM | The exit code comes from the Fargate agent. The output is framed by the relay, in a container with its own process and mount namespaces and another user, so the job's bytes reach the log stream only as its own stdout and stderr. A job can't make its result look like an infrastructure error: setup failures are judged from the relay's exit code, and the relay finishes setup before the command starts. |
+| (d) Fresh microVM per session | Yes | Each session is one task, and each Fargate task runs in its own microVM. |
 
 ### Backends (`swiftarena.backends`) {#backends}
 
@@ -1256,6 +1305,9 @@ the checks above fail it otherwise.
 | `DockerSandbox` drives the `docker` CLI, not an SDK | It adds no dependency. The CLI already reaches `ssh://` hosts, and asyncio subprocesses stream stdin and output without threads. docker-py is synchronous, needs a hijacked raw socket to send stdin to an exec, and needs paramiko for SSH. aiodocker has no SSH transport. The cost is one process per call, and an exit code that the CLI's own errors share with the job. `DockerSandbox` tells them apart from the container's state. |
 | Sandbox images pinned by digest, enforced by the base | A tag can move between two runs of one fingerprint, so a resumed run could mix verdicts from two environments, and a re-pushed tag runs new code. A digest can't move. A local build is pinned by its image id, `sha256:<id>`. |
 | AWS sandbox on ECS Fargate, not Lambda | Fargate gives each task a fresh microVM. Lambda reuses execution environments between invocations, so one job's code could persist into the next. |
+| `FargateSandbox` runs one command per session (S.3) | Once a task runs, only the network or ECS Exec can reach it, and both break the sandbox's rules: ECS Exec needs a task role whose credentials the job could read, and an agent that takes commands inside the task would report exit codes from inside the job's container. A judge that needs a warm session uses `DockerSandbox` or Modal. |
+| Fargate jobs arrive in `RunTask` overrides and leave through a relay's log stream (S.3) | The overrides need no network and no credentials in the task. The exit code comes from the Fargate agent, and a second container frames the output, so the job can't forge either. The cost is about 6 KB of command, files, and stdin per job. |
+| `FargateSandbox` runs only its stack's task definition (S.3) | The task definition fixes the image, the users, the capabilities, and the absence of a task role in a reviewable template, and the caller's policy has no `iam:PassRole`. Registering task definitions at run time would need `iam:PassRole` on the execution role, and then a caller could pass it as the task role. The cost is one image per stack. |
 | Cloud serving on AWS and Modal | AWS for teams that already run there, with no public endpoint. Modal for GPUs without managing infrastructure. |
 | Keyless Ollama only on loopback | Ollama has no key auth. A proxy we wrote in front of it would be authentication we invented and would have to maintain, so the anonymous gate requires a loopback address for a keyless engine instead. |
 | Bench baselines are recorded, then enforced | A baseline is a measurement on named hardware. A new entry's first deploy measures it, and the PR that adds the entry records it. |
