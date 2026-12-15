@@ -149,19 +149,40 @@ class SandboxContract:
         assert left.exit_code == 0, left.stderr
         assert found.stdout == b"[] False\n"
 
-    async def test_a_session_keeps_its_files_between_commands_and_shares_none(
+    async def test_a_session_keeps_its_files_between_commands(self, connector: MakeSandbox) -> None:
+        sandbox = connector()
+        if sandbox.single_command:
+            pytest.skip(f"{type(sandbox).__name__} runs one command per session")
+
+        async with sandbox.session(self.image) as session:
+            await session.write({"note.txt": b"first"})
+            await session.exec(["python", "-c", "open('note.txt', 'a').write(' again')"])
+            kept = await session.exec(["python", "-c", "print(open('note.txt').read())"])
+
+        assert kept.stdout == b"first again\n"
+
+    async def test_a_one_command_session_refuses_a_second_command(
         self, connector: MakeSandbox
     ) -> None:
+        sandbox = connector()
+        if not sandbox.single_command:
+            pytest.skip(f"{type(sandbox).__name__} keeps a session warm between commands")
+
+        async with sandbox.session(self.image) as session:
+            await session.exec(["python", "-c", "print(1)"])
+            with pytest.raises(RuntimeError):
+                await session.exec(["python", "-c", "print(2)"])
+
+    async def test_two_open_sessions_share_nothing(self, connector: MakeSandbox) -> None:
         sandbox = connector()
 
         async with sandbox.session(self.image) as first, sandbox.session(self.image) as second:
             await first.write({"note.txt": b"first"})
-            await first.exec(["python", "-c", "open('note.txt', 'a').write(' again')"])
-            kept = await first.exec(["python", "-c", "print(open('note.txt').read())"])
             other = await second.exec(["python", "-c", "import os; print(os.listdir())"])
+            kept = await first.exec(["python", "-c", "print(open('note.txt').read())"])
 
-        assert kept.stdout == b"first again\n"
         assert other.stdout == b"[]\n"
+        assert kept.stdout == b"first\n"
 
     async def test_no_session_outlives_a_job_that_passes_fails_or_times_out(
         self, connector: MakeSandbox, open_sessions: OpenSessions

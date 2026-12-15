@@ -19,6 +19,7 @@ from swiftarena.errors import (
 )
 from swiftarena.sandboxes import (
     DockerSandbox,
+    FargateSandbox,
     Job,
     JobResult,
     Limits,
@@ -55,6 +56,7 @@ __all__ = [
     "DeployError",
     "DeployTarget",
     "DockerSandbox",
+    "FargateSandbox",
     "GateError",
     "Item",
     "ItemError",

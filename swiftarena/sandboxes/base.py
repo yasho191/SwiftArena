@@ -73,7 +73,7 @@ class OutputCapture:
         return bytes(self._kept)
 
 
-SessionState = Literal["open", "spent", "closed"]
+SessionState = Literal["open", "used", "spent", "closed"]
 
 
 class Session:
@@ -99,6 +99,9 @@ class Session:
         self._require_open()
         if isinstance(command, str) or not command:
             raise ValueError(f"command must be a non-empty list of arguments, not {command!r}")
+        if self._sandbox.single_command:
+            self._state = "used"
+        await self._sandbox._launch(self.id, list(command), stdin)
         stdout = OutputCapture(self.limits.output_bytes)
         stderr = OutputCapture(self.limits.output_bytes)
         deadline = asyncio.timeout(self.limits.timeout_s + self._sandbox.timeout_grace_s)
@@ -110,6 +113,7 @@ class Session:
         except TimeoutError:
             if not deadline.expired():
                 raise
+        if exit_code is None:
             # The provider may still be running the command, so later commands could share
             # its CPU, memory, and files.
             self._state = "spent"
@@ -119,6 +123,9 @@ class Session:
     def _require_open(self) -> None:
         if self._state == "spent":
             raise RuntimeError("a command in this session timed out; open a new session")
+        if self._state == "used":
+            sandbox = type(self._sandbox).__name__
+            raise RuntimeError(f"{sandbox} runs one command per session; open a new session")
         if self._state == "closed":
             raise RuntimeError("the session is closed; use it inside its `async with` block")
 
@@ -128,6 +135,9 @@ class Sandbox(ABC):
 
     timeout_grace_s: ClassVar[float] = 2.0
     """Seconds the client waits past `timeout_s` for the provider to start and stop a command."""
+
+    single_command: ClassVar[bool] = False
+    """Each session runs one command, for a provider that can't reach a machine once it boots."""
 
     def __init__(self, *, max_sessions: int = 4, retry: RetryPolicy = DEFAULT_RETRY) -> None:
         if max_sessions < 1:
@@ -181,6 +191,11 @@ class Sandbox(ABC):
     async def _write(self, session: str, files: Mapping[str, bytes]) -> None:
         """Write each file at its path under /workspace; paths are relative and stay inside it."""
 
+    async def _launch(  # noqa: B027 - an optional hook; most providers start the command in `_exec`
+        self, session: str, command: Sequence[str], stdin: bytes
+    ) -> None:
+        """Start `command` before `timeout_s` counts, for a provider that boots a machine for it."""
+
     @abstractmethod
     async def _exec(
         self,
@@ -189,8 +204,11 @@ class Sandbox(ABC):
         stdin: bytes,
         stdout: OutputCapture,
         stderr: OutputCapture,
-    ) -> int:
-        """Run `command` in /workspace on `stdin`, stream its output, and return its exit code."""
+    ) -> int | None:
+        """Run `command` in /workspace on `stdin`, stream its output, and return its exit code.
+
+        Return None when the provider itself stopped the command at `timeout_s`.
+        """
 
     @abstractmethod
     async def _destroy(self, session: str) -> None:

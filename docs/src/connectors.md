@@ -339,7 +339,12 @@ A sandbox runs untrusted commands with no network. Write `_create`, `_write`,
 - `_exec` runs the command in `/workspace`, writes its output into the two
   `OutputCapture` objects, and returns the exit code that the provider reports.
   The base enforces the timeout, keeps at most `output_bytes` per stream, and
-  measures the time.
+  measures the time. Return `None` only when the provider stopped the command
+  at `timeout_s` itself.
+- `_launch` is optional. A provider that boots a machine for each command
+  starts it there, so the boot doesn't count against `timeout_s`. Such a
+  provider also sets `single_command = True`, and the base refuses a second
+  command in the session.
 - `_destroy` removes the session. A session that is already gone is not an
   error.
 - Raise `TransientSandboxError` when a repeat can succeed, such as a 429, a 5xx,

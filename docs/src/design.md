@@ -252,7 +252,7 @@ connector.
 | Inference | `Backend` | retries, parsing into the output type, usage across attempts | `_complete` | `OpenAIBackend` (0.3); `AnthropicBackend`, `BedrockBackend` (N.1, N.2) |
 | Item source | `ItemSource` | validation into `item_type`, errors that name the row's location | `_rows` | `JsonlSource` (0.7); object stores and Hugging Face later |
 | Record store, in `swiftarena.annotate` | `RecordStore` | the fingerprint check, `ResumeConflictError`, the stored header, open and closed state | `_claim`, `_records`, `_append`; optional `_open`, `_close` | `RunDirectory`, `MemoryStore` (0.7); Postgres (P.2) |
-| Sandbox | `Sandbox` | the pinned-image check, file paths kept in `/workspace`, the client-side timeout, output truncation, teardown on every path, a session cap, retries of whole one-shot jobs | `_create`, `_write`, `_exec`, `_destroy` | `DockerSandbox`, `ScriptedSandbox` (S.1), `ModalSandbox` (S.2); AWS (S.3), RunPod (S.4) |
+| Sandbox | `Sandbox` | the pinned-image check, file paths kept in `/workspace`, the client-side timeout, output truncation, teardown on every path, a session cap, retries of whole one-shot jobs, one-command sessions | `_create`, `_write`, `_exec`, `_destroy`; optional `_launch` | `DockerSandbox`, `ScriptedSandbox` (S.1), `ModalSandbox` (S.2), `FargateSandbox` (S.3); RunPod (S.4) |
 | Deploy target | `DeployTarget` | render, apply, readiness, the anonymous-refusal check, contract and bench gates, teardown when any step fails | `_render`, `_apply`, `_endpoint`, `_destroy` | `ComposeTarget` (I.1); AWS (I.3), Modal (I.4) |
 
 `swiftarena.connectors` holds what the families share:
@@ -385,14 +385,16 @@ class JobResult:
 
 class Sandbox(ABC):
     timeout_grace_s: ClassVar[float] = 2.0
+    single_command: ClassVar[bool] = False    # each session runs one command
     def __init__(self, *, max_sessions: int = 4, retry: RetryPolicy = RetryPolicy()): ...
     async def run(self, job: Job) -> JobResult: ...       # template: a fresh session, write, exec, destroy
     def session(self, image: str, limits: Limits = Limits()) -> AsyncContextManager[Session]: ...   # template: one warm container
     def spec(self) -> ComponentSpec: ...                  # abstract
     async def _create(self, image: str, limits: Limits) -> str: ...                 # hook: an isolated session with no network; returns its id
     async def _write(self, session: str, files: Mapping[str, bytes]) -> None: ...   # hook: relative paths under /workspace
+    async def _launch(self, session: str, command: Sequence[str], stdin: bytes) -> None: ...  # optional hook: boot before timeout_s counts
     async def _exec(self, session: str, command: Sequence[str], stdin: bytes,
-                    stdout: OutputCapture, stderr: OutputCapture) -> int: ...       # hook: streams output, returns the exit code
+                    stdout: OutputCapture, stderr: OutputCapture) -> int | None: ...  # hook: streams output, returns the exit code, or None if the provider stopped it at timeout_s
     async def _destroy(self, session: str) -> None: ...                             # hook: a session already gone is not an error
 
 class Session:
@@ -411,7 +413,10 @@ class OutputCapture:                      # one output stream, kept up to a byte
   as a sandbox.
 - **Fresh per session.** Nothing one job writes is visible to a later job. A
   session is one warm container. Its files and processes stay between `exec`
-  calls until its `async with` block ends, and two sessions share nothing.
+  calls until its `async with` block ends, and two sessions share nothing. A
+  provider that can't reach a machine once it boots sets `single_command`.
+  Then each session runs one command, and a second `exec` or `write` raises
+  `RuntimeError`.
 - **Results are collected from outside.** The exit code and output come from the
   provider's API, never from a file the job wrote. What the job prints is still
   under its control, so judges that run tests own their exploit fixtures, as the
@@ -421,8 +426,11 @@ class OutputCapture:                      # one output stream, kept up to a byte
   implementation's `timeout_grace_s`, which covers the provider's time to start
   and stop a command. After that, it returns `timed_out=True` with the output
   printed so far. A `TimeoutError` that a hook raises is an error, not a timed-out
-  job. The provider may still run a timed-out command, so the session then
-  refuses more commands with `RuntimeError`. Open a new session.
+  job. A provider that enforces the timeout itself returns `None` from `_exec`,
+  which is a timed-out command too. A provider that boots a machine per command
+  does it in `_launch`, before `timeout_s` and `seconds` start counting. The
+  provider may still run a timed-out command, so the session then refuses more
+  commands with `RuntimeError`. Open a new session.
 - **Retries.** `run` reruns the whole job in a new session when a hook raises
   `TransientSandboxError`. A session is never retried, because its state can't
   be replayed. A `_destroy` that fails raises a non-retryable `SandboxError`,
@@ -435,7 +443,7 @@ class OutputCapture:                      # one output stream, kept up to a byte
   that an agent chose fails its item instead of the run.
 - **Cost is bounded.** `max_sessions` (runtime) caps concurrent sessions per
   sandbox in each event loop, independent of the run's `concurrency`.
-- **Two implementations.** `DockerSandbox`, and `ScriptedSandbox` in
+- **Implementations.** `DockerSandbox`, `FargateSandbox`, and `ScriptedSandbox` in
   `swiftarena.testing`. `ScriptedSandbox` runs nothing. It replays
   `ScriptedResult` values in order and records what each session received. The
   template tests and offline judge tests use it.
@@ -444,8 +452,9 @@ class OutputCapture:                      # one output stream, kept up to a byte
   IPv6, the cloud metadata address, a DNS lookup, and a DNS query over UDP. Each
   must fail while a loopback connection works. The suite also checks the memory
   limit, the timeout, truncation, isolation between jobs and between sessions,
-  and that no session outlives a job that passes, fails, times out, is
-  cancelled, or raises in its block. The `sandbox-docker` job in
+  files kept between the commands of a warm session or a second command refused
+  in a one-command session, and that no session outlives a job that passes,
+  fails, times out, is cancelled, or raises in its block. The `sandbox-docker` job in
   `.github/workflows/live.yml` runs `pytest -m live tests/sandboxes` on every
   pull request and push to `main`. Without Docker, the live tests skip, except
   in CI, where they fail.
@@ -454,7 +463,7 @@ class OutputCapture:                      # one output stream, kept up to a byte
 |---|---|---|
 | `DockerSandbox(docker_host=None)` | the local Docker daemon, or a self-managed host over `ssh://` | `--network none`, read-only root, tmpfs `/workspace` and `/tmp`, all capabilities dropped, `no-new-privileges`, a non-root user, a pids limit, CPU and memory limits with no swap, and no published ports. The Docker API is reached over the local socket or SSH, never over an open TCP port. |
 | `ModalSandbox(app_name="swiftarena-sandbox")` | Modal Sandboxes, one per session, in one Modal app | `block_network=True`, CPU and memory limits with the request equal to the limit, a lifetime that stops a leaked sandbox, and no ports, secrets, volumes, or identity token. Modal runs each sandbox as a gVisor container or a microVM. Credentials come from Modal's own token environment variables. The job can't be given a non-root user, and the `ModalSandbox` notes below list every gap. |
-| `FargateSandbox` (S.3) | AWS ECS Fargate, one task per session | Fargate starts a fresh microVM for every task. Lambda was ruled out because it reuses execution environments between invocations. The subnet has no route out, the task has no IAM role, and how jobs are delivered and collected is decided in S.3. |
+| `FargateSandbox` (S.3) | AWS ECS Fargate, one task per session, on the stack in `infra/aws/fargate-sandbox.yaml` | A fresh microVM for every task, which Lambda doesn't give. No task IAM role. A subnet with no route out of the VPC, whose only reachable addresses are the ECR, S3, and CloudWatch Logs endpoints that image pulls and log delivery need. One command per session. See [`FargateSandbox`](#fargate-sandbox). |
 | `RunPodSandbox` (S.4) | RunPod | Ships only if the egress probe passes. Otherwise RunPod serves models as a deploy target, and `DockerSandbox` over SSH covers a self-managed GPU host. |
 
 `DockerSandbox` drives the `docker` CLI:
@@ -525,6 +534,175 @@ class OutputCapture:                      # one output stream, kept up to a byte
   It runs the contract only when the repository has both Modal token secrets.
   Without them it skips the contract and says so in the log. A failing test
   with the secrets set fails the job.
+
+#### `FargateSandbox` (S.3) {#fargate-sandbox}
+
+Untrusted code on Fargate must have (a) no network path, (b) no AWS
+credentials, (c) no way to forge its result, and (d) a fresh microVM per
+session. The question is how a job gets into a task and how its result gets out.
+
+| Candidate | (a) network | (b) credentials | (c) forgery | Verdict |
+|---|---|---|---|---|
+| ECS Exec into a running task | needs an `ssmmessages` endpoint, which the job can reach too | needs a task role with `ssmmessages` permissions, and any process in the task can read its credentials from `169.254.170.2` | output and exit status pass through the SSM agent inside the job's own container, and ECS Exec doesn't report the exit code | rejected: breaks (a), (b), (c) |
+| An agent in the image that fetches the job and uploads the result through S3 presigned URLs | needs S3 for jobs and results | a presigned URL is a bearer capability for one object | the job runs where the agent runs, so it can read the upload URL and put its own result there | rejected: breaks (c) |
+| An agent in the task that keeps a session warm and takes each command from S3 or DNS | the same S3 path | none | each exit code comes from inside the job's container, behind a user boundary rather than a container boundary | rejected: weakens (c), and needs an HTTP or DNS client in every image |
+| RunTask overrides in; the exit code from `DescribeTasks` and the output from a relay container's log stream out | only the AWS endpoints that image pulls and logs need | none: the task has no role | the exit code comes from the Fargate agent, and the output is framed by a container the job can't reach | chosen |
+
+The chosen design runs each session as one task with two containers from the
+job's image:
+
+- **Delivery.** `RunTask` overrides carry everything. The job's files travel as
+  a gzipped tar and its stdin as base64, in environment variables of the
+  `relay` container. The command is the `job` container's command. ECS caps
+  overrides at 8,192 characters, so a job's command, files, and stdin must fit
+  in about 6 KB once encoded. A bigger job raises `SandboxError` before any
+  task starts.
+- **Setup.** The `relay` container runs as root with only `CAP_CHOWN`. It
+  unpacks the files into `/workspace`, gives `/workspace` to user `65534`, and
+  creates two FIFOs. The `job` container runs as `65534` with a read-only root
+  and every capability dropped. It waits for the relay, then runs the command
+  in `/workspace` with stdin from a file and stdout and stderr into the FIFOs.
+- **Collection.** The relay reads both FIFOs, keeps `output_bytes` of each,
+  and prints them as numbered base64 lines on its own stdout, then a count per
+  stream and an end line. The `awslogs` driver ships that stream with the
+  execution role, which the Fargate agent holds outside every container. The
+  client reads it with `GetLogEvents` and takes the exit code of the `job`
+  container from `DescribeTasks`.
+- **Timeouts.** A session runs one command, so `single_command` is true. The
+  new `_launch` hook boots the task and returns once the `job` container runs,
+  so neither the boot nor the image pull counts against `timeout_s` or
+  `seconds`. Then `_exec` polls the task. At `timeout_s` it stops the task,
+  collects the output printed so far, and returns `None`, which the base
+  reports as a timed-out command.
+
+How the chosen design keeps each property:
+
+| Property | Holds? | Why |
+|---|---|---|
+| (a) No network path | No, for three AWS endpoints | Fargate sends image pulls and log delivery through the task's own network interface, so the containers share a path to ECR, S3, and CloudWatch Logs. Nothing else is reachable. The subnet's route table has only the local route and the S3 gateway route, and the VPC has no internet or NAT gateway. The security group allows TCP 443 to the endpoints and the S3 prefix list only. DNS Firewall answers `amazonaws.com` names and returns NXDOMAIN for the rest. Endpoint policies admit only the execution role, plus `s3:GetObject` on the ECR layer bucket, so a request without credentials gets nothing. A job that carries another account's credentials can still send signed requests that the endpoints deny. If that account's CloudTrail records the denials, those calls are a covert channel. We have not measured it. |
+| (b) No credentials | Yes | The task definition has no task role, so `169.254.170.2` serves no credentials. The execution role pulls the image and ships logs from the Fargate agent, never from a container. The caller's policy has no `iam:PassRole`, so a `RunTask` call can't add a role through its overrides. `FargateSandbox` also refuses a task definition that has one. |
+| (c) No forged results | Yes, up to a kernel exploit in the task's microVM | The exit code comes from the Fargate agent. The output is framed by the relay, in a container with its own process and mount namespaces and another user, so the job's bytes reach the log stream only as its own stdout and stderr. A job can't make its result look like an infrastructure error: setup failures are judged from the relay's exit code, and the relay finishes setup before the command starts. |
+| (d) Fresh microVM per session | Yes | Each session is one task, and each Fargate task runs in its own microVM. |
+
+`FargateSandbox(stack="swiftarena-sandbox", *, region=None, start_timeout_s=600.0, session=None)`
+runs it:
+
+- **The stack.** `infra/aws/fargate-sandbox.yaml` is rendered from
+  `swiftarena/sandboxes/fargate_stack.py` and golden-tested, so a change to the
+  stack shows up as a reviewed diff. It creates a VPC with one subnet and no
+  internet gateway, NAT gateway, or IPv6; interface endpoints for `ecr.api`,
+  `ecr.dkr`, and `logs`, and a gateway endpoint for S3; the DNS Firewall rules;
+  an ECS cluster; a log group that keeps output for one day; an ECR repository
+  with immutable tags; the execution role; the task definition; and the
+  caller's managed policy. With `GitHubRepository` set, it also creates the role
+  that GitHub Actions assumes. `FargateSandbox` reads the stack's outputs with
+  `DescribeStacks`.
+- **One image per stack.** The task definition pins the `ImageDigest`
+  parameter, which defaults to the contract's `python:3.12-slim`. A job whose
+  image has another digest raises `SandboxError` before any task starts. Copy
+  an image into the stack's repository with its digest kept, as
+  `skopeo copy --all --preserve-digests` does.
+- **The task definition is checked.** Before the first session, the sandbox
+  reads the task definition and refuses one that has a task role, or whose
+  containers differ from this version's in their scripts, users, mounts,
+  capabilities, init process, process limit, or log driver. Redeploy the
+  template after upgrading SwiftArena.
+- **What an image needs.** The scripts run under the image's `sh` and use
+  `base64`, `tar` with gzip, `head`, `cat`, `mkfifo`, `chown`, `chmod`, and
+  `sleep`. Debian-based images such as `python:3.12-slim` have them.
+- **Limits.** Task CPU rounds up to a size Fargate offers, and task memory to
+  the next size above `memory_mb` plus 64 MiB for the relay. The job's container
+  is capped at `memory_mb` and the relay's at 64 MiB, so a job can't starve the
+  relay. Fargate has no pids limit, so the job's user may run 256 processes
+  through the `nproc` limit. Fargate has no swap.
+- **Timing.** `timeout_grace_s` is 60 seconds. `seconds` runs from the job
+  container's start until the output is read from CloudWatch Logs, so it
+  includes a few seconds of log delivery after the command ends.
+- **A deadline inside the task.** The relay ends the task `timeout_s` plus 120
+  seconds after it starts. A task whose client died outlives it by that much at
+  most.
+- **Errors.** boto3 makes up to three attempts at each call. `RunTask` is safe
+  to retry, because its `clientToken` is the session id. Throttling, 5xx replies,
+  connection errors, no capacity, and a task that stops before its output
+  arrives raise `TransientSandboxError`, so `run` reruns the job. A denied call,
+  a missing stack or output, missing credentials or region, an image that fails
+  to pull, a task definition that doesn't match, and a relay that fails to set
+  up the job raise `SandboxError`.
+- **Leftovers.** Each task is started by its session id. When the reply to
+  `RunTask` is lost, `_destroy` finds the task with `ListTasks` and stops it. If
+  `StopTask` fails, the error names the `aws ecs stop-task` command that stops
+  the task.
+- **SDK.** boto3, in the `aws` extra, imported on first use and called through
+  `asyncio.to_thread`. Its clients are thread-safe, and a session makes about
+  one call a second. aioboto3 would pin botocore and aiohttp to narrow ranges
+  for no gain at that rate.
+- **Spec.** `stack`, `region`, `start_timeout_s`, `max_sessions`, and `retry`
+  are runtime settings, because a stack's image is the job's and its isolation
+  is the template's. `session`, a boto3 session for other credentials, stays
+  out of the spec, so a rebuilt sandbox uses the default credential chain.
+- **Tests.** Offline, the real relay and job scripts run under `sh` against a
+  local stand-in for ECS, CloudFormation, and CloudWatch Logs. Every request
+  and reply is checked against botocore's model of its service, and every
+  `AWS_` setting is cleared, so no offline test can reach AWS. Live,
+  `SandboxContract` and probes of the task's user, mounts, capabilities,
+  credentials, and DNS run in the `sandbox-fargate` job of
+  `.github/workflows/live.yml`. Until the owner sets up AWS, that job posts a
+  notice and skips.
+- **Not yet measured on AWS.** That the stack deploys, and that image pulls and
+  log delivery work through the endpoints, the DNS Firewall, and the endpoint
+  policies. That a FIFO on a read-only bind mount takes writes, and that the
+  `nproc` limit applies on Fargate. The first `sandbox-fargate` run measures
+  each of them.
+
+#### Setting up AWS for `FargateSandbox` (S.3) {#fargate-aws-setup}
+
+Deploy the stack with your own credentials, as someone who may create IAM
+roles in the account the jobs should run in. Choose
+`CreateGitHubOidcProvider=true` only if
+`aws iam list-open-id-connect-providers` lists no
+`token.actions.githubusercontent.com` provider.
+
+```sh
+REGION=us-east-1
+PREFIX_LIST=$(aws ec2 describe-managed-prefix-lists --region "$REGION" \
+  --filters "Name=prefix-list-name,Values=com.amazonaws.$REGION.s3" \
+  --query "PrefixLists[0].PrefixListId" --output text)
+aws cloudformation deploy --region "$REGION" --stack-name swiftarena-sandbox \
+  --template-file infra/aws/fargate-sandbox.yaml --capabilities CAPABILITY_IAM \
+  --parameter-overrides "S3PrefixListId=$PREFIX_LIST" \
+    GitHubRepository=yasho191/SwiftArena CreateGitHubOidcProvider=true
+```
+
+If the account has never used ECS, create its service-linked role first with
+`aws iam create-service-linked-role --aws-service-name ecs.amazonaws.com`.
+
+Then set three repository variables, under Settings, Secrets and variables,
+Actions, Variables. They aren't secrets: the role trusts only GitHub's tokens
+for pushes to `main` and pull requests from branches of the repository.
+
+| Variable | Value |
+|---|---|
+| `SWIFTARENA_FARGATE_ROLE_ARN` | the stack's `GitHubRole` output |
+| `SWIFTARENA_FARGATE_REGION` | the region you deployed to |
+| `SWIFTARENA_FARGATE_STACK` | `swiftarena-sandbox` |
+
+The first `sandbox-fargate` run copies the contract's image from Docker Hub
+into the stack's repository. To run jobs from your own machine, attach the
+`CallerPolicy` output to your role, copy your image the same way, and set
+`AWS_REGION`.
+
+| Principal | May | May not |
+|---|---|---|
+| Caller, through `CallerPolicy` | read the stack's outputs and its task definition; run tasks of the stack's family in its cluster; describe, list, and stop tasks in that cluster; read the log group | pass a role, register a task definition, use ECS Exec, or touch anything outside the stack |
+| `GitHubRole` | what the caller may, and push images to the stack's repository | be assumed by any token but GitHub's for `main` and pull requests of `GitHubRepository` |
+| Execution role | pull from the stack's repository and write the stack's log group, for the Fargate agent | be assumed by anything but ECS tasks in this account; reach any container |
+| Task role | none: the task definition has no task role | |
+
+The ECR and Logs endpoint policies admit the execution role only, and the S3
+endpoint admits `s3:GetObject` on the ECR layer bucket only. Each interface
+endpoint costs about $0.01 an hour in one availability zone, so the three cost
+about $22 a month whether jobs run or not. Check the price in your region. To
+stop the cost, delete the image from the repository, then delete the stack.
 
 ### Backends (`swiftarena.backends`) {#backends}
 
@@ -803,6 +981,7 @@ infra/
   models.yaml          the one source of truth: model id, engine, GPU, tensor parallel, context, quantization, tokenizer, bench baseline
   .env.example         the names of the engine keys, with no values
   lean/                projects.yaml → pinned images (toolchain, Mathlib cache, REPL, comparator deps)
+  aws/                 fargate-sandbox.yaml: FargateSandbox's stack, rendered by scripts/render_golden.py (S.3)
 ```
 
 | Target | Serves on | Reached through | Engine auth |
@@ -1283,7 +1462,7 @@ swiftarena/
   components.py    ComponentSpec, build, spec_of, BUILTINS
   backends/        base.py (Backend), providers.py (Provider, PROVIDERS), openai.py; anthropic.py, bedrock.py (N.1, N.2)
   sources/         base.py (ItemSource, Row), jsonl.py
-  sandboxes/       base.py (Sandbox, Session, Job, Limits, JobResult, OutputCapture), docker.py; modal.py, fargate.py, runpod.py (S.2 to S.4)
+  sandboxes/       base.py (Sandbox, Session, Job, Limits, JobResult, OutputCapture), docker.py, modal.py, fargate.py (FargateSandbox), fargate_stack.py (its stack template); runpod.py (S.4)
   serving/         base.py (DeployTarget, ModelEntry, DeployError, GateError), bench.py (the GuideLLM adapter), compose.py (ComposeTarget); aws.py, modal.py (I.3, I.4)
   testing/         ScriptedBackend, ScriptedSandbox, ScriptedResult; serving.py (ScriptedTarget, ScriptedEngine, ScriptedBench); contracts/ with one suite per core family (BackendContract, SourceContract, SandboxContract, DeployTargetContract)
   annotate/        SwiftAnnotate
@@ -1359,6 +1538,9 @@ the checks above fail it otherwise.
 | Sandbox images pinned by digest, enforced by the base | A tag can move between two runs of one fingerprint, so a resumed run could mix verdicts from two environments, and a re-pushed tag runs new code. A digest can't move. A local build is pinned by its image id, `sha256:<id>`. |
 | `ModalSandbox` times commands out on the client | Modal's own exec timeout counts whole seconds and reports a timeout as an ordinary exit code, so a timed-out job would look like one that exited. The base's deadline returns `timed_out`, and terminating the sandbox at the end of the session stops the command. |
 | AWS sandbox on ECS Fargate, not Lambda | Fargate gives each task a fresh microVM. Lambda reuses execution environments between invocations, so one job's code could persist into the next. |
+| `FargateSandbox` runs one command per session (S.3) | Once a task runs, only the network or ECS Exec can reach it, and both break the sandbox's rules: ECS Exec needs a task role whose credentials the job could read, and an agent that takes commands inside the task would report exit codes from inside the job's container. A judge that needs a warm session uses `DockerSandbox` or Modal. |
+| Fargate jobs arrive in `RunTask` overrides and leave through a relay's log stream (S.3) | The overrides need no network and no credentials in the task. The exit code comes from the Fargate agent, and a second container frames the output, so the job can't forge either. The cost is about 6 KB of command, files, and stdin per job. |
+| `FargateSandbox` runs only its stack's task definition (S.3) | The task definition fixes the image, the users, the capabilities, and the absence of a task role in a reviewable template, and the caller's policy has no `iam:PassRole`. Registering task definitions at run time would need `iam:PassRole` on the execution role, and then a caller could pass it as the task role. The cost is one image per stack. |
 | Cloud serving on AWS and Modal | AWS for teams that already run there, with no public endpoint. Modal for GPUs without managing infrastructure. |
 | Keyless Ollama only on loopback | Ollama has no key auth. A proxy we wrote in front of it would be authentication we invented and would have to maintain, so the anonymous gate requires a loopback address for a keyless engine instead. |
 | Bench baselines are recorded, then enforced | A baseline is a measurement on named hardware. A new entry's first deploy measures it, and the PR that adds the entry records it. |

@@ -611,7 +611,7 @@ flowchart TB
   judge["tests_pass · Lean REPL pool<br/>any judge that runs untrusted code"] --> sb["Sandbox<br/>run(Job) → JobResult<br/>session(image, limits)"]
   sb --> docker["DockerSandbox<br/>local socket or ssh:// host<br/>--network none · read-only root"]
   sb --> modal["ModalSandbox<br/>block_network"]
-  sb --> fargate["FargateSandbox<br/>fresh microVM per task<br/>no route out · no task role"]
+  sb --> fargate["FargateSandbox<br/>fresh microVM per task · one command<br/>AWS endpoints only · no task role"]
   sb --> runpod["RunPodSandbox<br/>ships only if the egress probe fails to connect"]:::maybe
   docker & modal & fargate & runpod --> probe["contract suite<br/>egress probe · limits · fresh per session"]:::good
   classDef good fill:#e6f4ea,stroke:#2e7d32,color:#1f2328

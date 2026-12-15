@@ -7,10 +7,12 @@ from swiftarena.sandboxes.base import (
     Session,
 )
 from swiftarena.sandboxes.docker import DockerSandbox
+from swiftarena.sandboxes.fargate import FargateSandbox
 from swiftarena.sandboxes.modal import ModalSandbox
 
 __all__ = [
     "DockerSandbox",
+    "FargateSandbox",
     "Job",
     "JobResult",
     "Limits",

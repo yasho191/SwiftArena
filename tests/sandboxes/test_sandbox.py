@@ -4,10 +4,10 @@ from collections.abc import Mapping, Sequence
 
 import pytest
 
-from swiftarena.components import build
+from swiftarena.components import ComponentSpec, build, spec_of
 from swiftarena.connectors import RetryPolicy
 from swiftarena.errors import SandboxError, TransientSandboxError
-from swiftarena.sandboxes import Job, JobResult, Limits, OutputCapture
+from swiftarena.sandboxes import Job, JobResult, Limits, OutputCapture, Sandbox
 from swiftarena.testing import ScriptedResult, ScriptedSandbox
 
 IMAGE = "python:3.12-slim@sha256:" + "5b" * 32
@@ -58,6 +58,52 @@ class LosingSandbox(ScriptedSandbox):
             self.losses -= 1
             raise TransientSandboxError("the session was lost")
         return await super()._exec(session, command, stdin, stdout, stderr)
+
+
+class BootingSandbox(ScriptedSandbox):
+    """Boots a machine for each command in `_launch`, so a session runs one command."""
+
+    single_command = True
+
+    def __init__(self, results: Sequence[ScriptedResult], boot_s: float) -> None:
+        super().__init__(results)
+        self.boot_s = boot_s
+        self.started: list[tuple[str, list[str], bytes]] = []
+
+    async def _launch(self, session: str, command: Sequence[str], stdin: bytes) -> None:
+        await asyncio.sleep(self.boot_s)
+        self.started.append((session, list(command), stdin))
+
+
+class StoppingSandbox(Sandbox):
+    """A provider that stops each command at its timeout itself, after it printed `started`."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.destroyed: list[str] = []
+
+    def spec(self) -> ComponentSpec:
+        return spec_of(self)
+
+    async def _create(self, image: str, limits: Limits) -> str:
+        return "stopping"
+
+    async def _write(self, session: str, files: Mapping[str, bytes]) -> None:
+        pass
+
+    async def _destroy(self, session: str) -> None:
+        self.destroyed.append(session)
+
+    async def _exec(
+        self,
+        session: str,
+        command: Sequence[str],
+        stdin: bytes,
+        stdout: OutputCapture,
+        stderr: OutputCapture,
+    ) -> int | None:
+        stdout.write(b"started")
+        return None
 
 
 class StuckSandbox(ScriptedSandbox):
@@ -226,6 +272,44 @@ async def test_a_session_that_timed_out_refuses_more_commands() -> None:
             await session.exec(["repl"])
 
     assert sandbox.sessions[0].destroyed
+
+
+async def test_a_machine_booted_in_launch_counts_against_neither_the_timeout_nor_seconds() -> None:
+    sandbox = BootingSandbox([ScriptedResult(exit_code=0, stdout="ok")], boot_s=0.3)
+
+    result = await sandbox.run(Job(IMAGE, ["python"], stdin=b"in", limits=Limits(timeout_s=0.1)))
+
+    assert (result.exit_code, result.stdout) == (0, b"ok")
+    assert result.seconds < 0.3
+    assert sandbox.started == [("0", ["python"], b"in")]
+
+
+async def test_a_one_command_session_refuses_a_second_command_and_more_files() -> None:
+    sandbox = BootingSandbox([ScriptedResult(stdout="first")], boot_s=0.0)
+
+    async with sandbox.session(IMAGE) as session:
+        await session.write({"main.py": b"print()"})
+        assert (await session.exec(["python", "main.py"])).stdout == b"first"
+        with pytest.raises(RuntimeError, match="one command per session"):
+            await session.exec(["python", "main.py"])
+        with pytest.raises(RuntimeError, match="one command per session"):
+            await session.write({"more.py": b""})
+
+    assert [command for _, command, _ in sandbox.started] == [["python", "main.py"]]
+    assert sandbox.sessions[0].destroyed
+
+
+async def test_a_command_the_provider_stopped_at_its_timeout_is_timed_out_and_spends_it() -> None:
+    sandbox = StoppingSandbox()
+
+    async with sandbox.session(IMAGE) as session:
+        result = await session.exec(["repl"])
+        with pytest.raises(RuntimeError, match="timed out"):
+            await session.exec(["repl"])
+
+    assert result.timed_out
+    assert result.stdout == b"started"
+    assert sandbox.destroyed == ["stopping"]
 
 
 async def test_a_closed_session_refuses_commands() -> None:

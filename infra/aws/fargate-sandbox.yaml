@@ -1,0 +1,684 @@
+# The AWS stack FargateSandbox runs jobs on. Rendered from swiftarena/sandboxes/fargate_stack.py by
+# scripts/render_golden.py; edit that file, not this one. Deploy it with your own credentials,
+# as docs/src/design.md#fargate-aws-setup describes.
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'SwiftArena FargateSandbox: one task per job, no task role, and a subnet whose only reachable
+  addresses are the ECR, S3, and CloudWatch Logs endpoints.'
+Parameters:
+  ImageDigest:
+    Type: String
+    Default: sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+    AllowedPattern: ^sha256:[0-9a-f]{64}$
+    Description: Digest of the one image the stack runs. Copy that image into the stack's repository before
+      you run a job.
+  RepositoryName:
+    Type: String
+    Default: swiftarena-sandbox
+    AllowedPattern: ^[a-z0-9][a-z0-9._/-]*$
+    Description: Name of the ECR repository the stack creates for its image.
+  S3PrefixListId:
+    Type: String
+    AllowedPattern: ^pl-[0-9a-f]+$
+    Description: ID of the region's com.amazonaws.<region>.s3 prefix list, the addresses through which
+      tasks fetch image layers.
+  GitHubRepository:
+    Type: String
+    Default: ''
+    AllowedPattern: ^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?$
+    Description: owner/name of the GitHub repository whose workflows may run jobs here. Empty creates
+      no role for GitHub.
+  CreateGitHubOidcProvider:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+    - 'true'
+    - 'false'
+    Description: true creates the account's GitHub OIDC provider. Leave false if the account already has
+      one.
+Conditions:
+  HasGitHubRepository:
+    Fn::Not:
+    - Fn::Equals:
+      - Ref: GitHubRepository
+      - ''
+  CreatesGitHubOidcProvider:
+    Fn::Equals:
+    - Ref: CreateGitHubOidcProvider
+    - 'true'
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.86.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+      - Key: Name
+        Value:
+          Fn::Sub: ${AWS::StackName}
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId:
+        Ref: Vpc
+      CidrBlock: 10.86.0.0/20
+      AvailabilityZone:
+        Fn::Select:
+        - 0
+        - Fn::GetAZs: ''
+      MapPublicIpOnLaunch: false
+      Tags:
+      - Key: Name
+        Value:
+          Fn::Sub: ${AWS::StackName}-tasks
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId:
+        Ref: Vpc
+  SubnetRouteTable:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId:
+        Ref: Subnet
+      RouteTableId:
+        Ref: RouteTable
+  TaskSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: 'Sandbox tasks: no ingress; egress only to the stack endpoints and S3'
+      VpcId:
+        Ref: Vpc
+      SecurityGroupEgress:
+      - IpProtocol: tcp
+        FromPort: 443
+        ToPort: 443
+        DestinationPrefixListId:
+          Ref: S3PrefixListId
+        Description: Image layers from S3 through the gateway endpoint
+  TaskToEndpoints:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      IpProtocol: tcp
+      FromPort: 443
+      ToPort: 443
+      GroupId:
+        Fn::GetAtt:
+        - TaskSecurityGroup
+        - GroupId
+      DestinationSecurityGroupId:
+        Fn::GetAtt:
+        - EndpointSecurityGroup
+        - GroupId
+      Description: ECR and CloudWatch Logs through their interface endpoints
+  EndpointSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: 'Interface endpoints: TCP 443 from sandbox tasks only'
+      VpcId:
+        Ref: Vpc
+      SecurityGroupIngress:
+      - IpProtocol: tcp
+        FromPort: 443
+        ToPort: 443
+        SourceSecurityGroupId:
+          Fn::GetAtt:
+          - TaskSecurityGroup
+          - GroupId
+        Description: Sandbox tasks
+      SecurityGroupEgress:
+      - IpProtocol: '-1'
+        CidrIp: 127.0.0.1/32
+        Description: No egress; replaces the default rule that allows all
+  EcrApiEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcEndpointType: Interface
+      ServiceName:
+        Fn::Sub: com.amazonaws.${AWS::Region}.ecr.api
+      VpcId:
+        Ref: Vpc
+      SubnetIds:
+      - Ref: Subnet
+      SecurityGroupIds:
+      - Ref: EndpointSecurityGroup
+      PrivateDnsEnabled: true
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal: '*'
+          Action: ecr:GetAuthorizationToken
+          Resource: '*'
+          Condition:
+            ArnEquals:
+              aws:PrincipalArn:
+                Fn::GetAtt:
+                - ExecutionRole
+                - Arn
+        - Effect: Allow
+          Principal: '*'
+          Action:
+          - ecr:BatchCheckLayerAvailability
+          - ecr:BatchGetImage
+          - ecr:GetDownloadUrlForLayer
+          Resource:
+            Fn::GetAtt:
+            - Repository
+            - Arn
+          Condition:
+            ArnEquals:
+              aws:PrincipalArn:
+                Fn::GetAtt:
+                - ExecutionRole
+                - Arn
+  EcrDockerEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcEndpointType: Interface
+      ServiceName:
+        Fn::Sub: com.amazonaws.${AWS::Region}.ecr.dkr
+      VpcId:
+        Ref: Vpc
+      SubnetIds:
+      - Ref: Subnet
+      SecurityGroupIds:
+      - Ref: EndpointSecurityGroup
+      PrivateDnsEnabled: true
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal: '*'
+          Action: ecr:GetAuthorizationToken
+          Resource: '*'
+          Condition:
+            ArnEquals:
+              aws:PrincipalArn:
+                Fn::GetAtt:
+                - ExecutionRole
+                - Arn
+        - Effect: Allow
+          Principal: '*'
+          Action:
+          - ecr:BatchCheckLayerAvailability
+          - ecr:BatchGetImage
+          - ecr:GetDownloadUrlForLayer
+          Resource:
+            Fn::GetAtt:
+            - Repository
+            - Arn
+          Condition:
+            ArnEquals:
+              aws:PrincipalArn:
+                Fn::GetAtt:
+                - ExecutionRole
+                - Arn
+  LogsEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcEndpointType: Interface
+      ServiceName:
+        Fn::Sub: com.amazonaws.${AWS::Region}.logs
+      VpcId:
+        Ref: Vpc
+      SubnetIds:
+      - Ref: Subnet
+      SecurityGroupIds:
+      - Ref: EndpointSecurityGroup
+      PrivateDnsEnabled: true
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal: '*'
+          Action:
+          - logs:CreateLogStream
+          - logs:PutLogEvents
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LogGroup}:log-stream:*
+          Condition:
+            ArnEquals:
+              aws:PrincipalArn:
+                Fn::GetAtt:
+                - ExecutionRole
+                - Arn
+  S3Endpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcEndpointType: Gateway
+      ServiceName:
+        Fn::Sub: com.amazonaws.${AWS::Region}.s3
+      VpcId:
+        Ref: Vpc
+      RouteTableIds:
+      - Ref: RouteTable
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal: '*'
+          Action: s3:GetObject
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:s3:::prod-${AWS::Region}-starport-layer-bucket/*
+  AmazonDomains:
+    Type: AWS::Route53Resolver::FirewallDomainList
+    Properties:
+      Name:
+        Fn::Sub: ${AWS::StackName}-amazonaws
+      Domains:
+      - amazonaws.com
+      - '*.amazonaws.com'
+  AllDomains:
+    Type: AWS::Route53Resolver::FirewallDomainList
+    Properties:
+      Name:
+        Fn::Sub: ${AWS::StackName}-all
+      Domains:
+      - '*'
+  DnsFirewall:
+    Type: AWS::Route53Resolver::FirewallRuleGroup
+    Properties:
+      Name:
+        Fn::Sub: ${AWS::StackName}
+      FirewallRules:
+      - Priority: 1
+        FirewallDomainListId:
+          Fn::GetAtt:
+          - AmazonDomains
+          - Id
+        Action: ALLOW
+      - Priority: 2
+        FirewallDomainListId:
+          Fn::GetAtt:
+          - AllDomains
+          - Id
+        Action: BLOCK
+        BlockResponse: NXDOMAIN
+  DnsFirewallAssociation:
+    Type: AWS::Route53Resolver::FirewallRuleGroupAssociation
+    Properties:
+      Name:
+        Fn::Sub: ${AWS::StackName}
+      FirewallRuleGroupId:
+        Fn::GetAtt:
+        - DnsFirewall
+        - Id
+      VpcId:
+        Ref: Vpc
+      Priority: 1000
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterSettings:
+      - Name: containerInsights
+        Value: disabled
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName:
+        Fn::Sub: /swiftarena/${AWS::StackName}
+      RetentionInDays: 1
+  Repository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName:
+        Ref: RepositoryName
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Pulls the sandbox image and ships the relay log stream
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Service: ecs-tasks.amazonaws.com
+          Action: sts:AssumeRole
+          Condition:
+            StringEquals:
+              aws:SourceAccount:
+                Ref: AWS::AccountId
+            ArnLike:
+              aws:SourceArn:
+                Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:*
+      Policies:
+      - PolicyName: pull-image-and-ship-logs
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Effect: Allow
+            Action: ecr:GetAuthorizationToken
+            Resource: '*'
+          - Effect: Allow
+            Action:
+            - ecr:BatchCheckLayerAvailability
+            - ecr:BatchGetImage
+            - ecr:GetDownloadUrlForLayer
+            Resource:
+              Fn::GetAtt:
+              - Repository
+              - Arn
+          - Effect: Allow
+            Action:
+            - logs:CreateLogStream
+            - logs:PutLogEvents
+            Resource:
+              Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LogGroup}:log-stream:*
+  TaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family:
+        Ref: AWS::StackName
+      RequiresCompatibilities:
+      - FARGATE
+      NetworkMode: awsvpc
+      Cpu: '256'
+      Memory: '512'
+      RuntimePlatform:
+        CpuArchitecture: X86_64
+        OperatingSystemFamily: LINUX
+      ExecutionRoleArn:
+        Fn::GetAtt:
+        - ExecutionRole
+        - Arn
+      Volumes:
+      - Name: workspace
+      - Name: scratch
+      - Name: io
+      ContainerDefinitions:
+      - Name: relay
+        Image:
+          Fn::Sub: ${Repository.RepositoryUri}@${ImageDigest}
+        Essential: true
+        User: '0'
+        ReadonlyRootFilesystem: true
+        EntryPoint:
+        - sh
+        - -c
+        - |
+          set -eu
+          : "${SWIFTARENA_OUTPUT_BYTES:?}" "${SWIFTARENA_DEADLINE_S:?}"
+          trap '' TERM
+          trap 'echo "swiftarena: the task passed its deadline" >&2; exit 124' USR1
+          ( sleep "$SWIFTARENA_DEADLINE_S"; kill -USR1 $$ ) < /dev/null > /dev/null 2>&1 &
+          deadline=$!
+          cd /workspace
+          if [ -n "${SWIFTARENA_FILES:-}" ]; then
+            printf %s "$SWIFTARENA_FILES" | base64 -d | tar -xzf -
+          fi
+          chown -R 65534:65534 .
+          chmod 1777 /tmp
+          printf %s "${SWIFTARENA_STDIN:-}" | base64 -d > /swiftarena/stdin
+          mkfifo -m 622 /swiftarena/stdout /swiftarena/stderr
+          set +e
+          relay() {
+            { head -c "$SWIFTARENA_OUTPUT_BYTES"; cat > /dev/null; } < /swiftarena/"$1" | base64 | {
+              n=0
+              while IFS= read -r line || [ -n "$line" ]; do
+                [ -n "$line" ] || continue
+                n=$((n + 1))
+                printf '%s %s %s\n' "$1" "$n" "$line"
+              done
+              printf '%s %s\n' "$1" "$n"
+            }
+          }
+          relay stdout & stdout=$!
+          relay stderr & stderr=$!
+          : > /swiftarena/ready
+          wait "$stdout"
+          wait "$stderr"
+          kill -KILL "$deadline" 2> /dev/null
+          printf 'end\n'
+        Memory: 64
+        StopTimeout: 30
+        MountPoints:
+        - SourceVolume: workspace
+          ContainerPath: /workspace
+          ReadOnly: false
+        - SourceVolume: scratch
+          ContainerPath: /tmp
+          ReadOnly: false
+        - SourceVolume: io
+          ContainerPath: /swiftarena
+          ReadOnly: false
+        LinuxParameters:
+          Capabilities:
+            Drop:
+            - AUDIT_CONTROL
+            - AUDIT_WRITE
+            - BLOCK_SUSPEND
+            - DAC_OVERRIDE
+            - DAC_READ_SEARCH
+            - FOWNER
+            - FSETID
+            - IPC_LOCK
+            - IPC_OWNER
+            - KILL
+            - LEASE
+            - LINUX_IMMUTABLE
+            - MAC_ADMIN
+            - MAC_OVERRIDE
+            - MKNOD
+            - NET_ADMIN
+            - NET_BIND_SERVICE
+            - NET_BROADCAST
+            - NET_RAW
+            - SETFCAP
+            - SETGID
+            - SETPCAP
+            - SETUID
+            - SYS_ADMIN
+            - SYS_BOOT
+            - SYS_CHROOT
+            - SYS_MODULE
+            - SYS_NICE
+            - SYS_PACCT
+            - SYS_PTRACE
+            - SYS_RAWIO
+            - SYS_RESOURCE
+            - SYS_TIME
+            - SYS_TTY_CONFIG
+            - SYSLOG
+            - WAKE_ALARM
+        LogConfiguration:
+          LogDriver: awslogs
+          Options:
+            awslogs-group:
+              Ref: LogGroup
+            awslogs-region:
+              Ref: AWS::Region
+            awslogs-stream-prefix: task
+      - Name: job
+        Image:
+          Fn::Sub: ${Repository.RepositoryUri}@${ImageDigest}
+        Essential: false
+        User: 65534:65534
+        ReadonlyRootFilesystem: true
+        EntryPoint:
+        - sh
+        - -c
+        - |
+          until [ -e /swiftarena/ready ]; do sleep 0.1 2> /dev/null || sleep 1; done
+          exec "$@" < /swiftarena/stdin > /swiftarena/stdout 2> /swiftarena/stderr
+        - swiftarena
+        Command:
+        - 'true'
+        WorkingDirectory: /workspace
+        Environment:
+        - Name: HOME
+          Value: /tmp
+        Memory: 448
+        StopTimeout: 2
+        MountPoints:
+        - SourceVolume: workspace
+          ContainerPath: /workspace
+          ReadOnly: false
+        - SourceVolume: scratch
+          ContainerPath: /tmp
+          ReadOnly: false
+        - SourceVolume: io
+          ContainerPath: /swiftarena
+          ReadOnly: true
+        LinuxParameters:
+          Capabilities:
+            Drop:
+            - ALL
+          InitProcessEnabled: true
+        Ulimits:
+        - Name: nproc
+          SoftLimit: 256
+          HardLimit: 256
+  CallerPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Run SwiftArena jobs on this stack, and nothing else
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Action: cloudformation:DescribeStacks
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*
+        - Effect: Allow
+          Action: ecs:DescribeTaskDefinition
+          Resource: '*'
+        - Effect: Allow
+          Action: ecs:RunTask
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/${AWS::StackName}:*
+          Condition:
+            ArnEquals:
+              ecs:cluster:
+                Fn::GetAtt:
+                - Cluster
+                - Arn
+        - Effect: Allow
+          Action:
+          - ecs:DescribeTasks
+          - ecs:StopTask
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/${Cluster}/*
+          Condition:
+            ArnEquals:
+              ecs:cluster:
+                Fn::GetAtt:
+                - Cluster
+                - Arn
+        - Effect: Allow
+          Action: ecs:ListTasks
+          Resource: '*'
+          Condition:
+            ArnEquals:
+              ecs:cluster:
+                Fn::GetAtt:
+                - Cluster
+                - Arn
+        - Effect: Allow
+          Action: logs:GetLogEvents
+          Resource:
+            Fn::Sub: arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LogGroup}:log-stream:*
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: CreatesGitHubOidcProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList:
+      - sts.amazonaws.com
+      ThumbprintList:
+      - 6938fd4d98bab03faadb97b34396831e3780aea1
+      - 1c58a3a8518e8759bf075b76b750d4f2df264fcd
+  GitHubRole:
+    Type: AWS::IAM::Role
+    Condition: HasGitHubRepository
+    Properties:
+      Description: GitHub Actions runs FargateSandbox live tests on this stack
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+        - Effect: Allow
+          Principal:
+            Federated:
+              Fn::If:
+              - CreatesGitHubOidcProvider
+              - Ref: GitHubOidcProvider
+              - Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+          Action: sts:AssumeRoleWithWebIdentity
+          Condition:
+            StringEquals:
+              token.actions.githubusercontent.com:aud: sts.amazonaws.com
+              token.actions.githubusercontent.com:sub:
+              - Fn::Sub: repo:${GitHubRepository}:ref:refs/heads/main
+              - Fn::Sub: repo:${GitHubRepository}:pull_request
+      ManagedPolicyArns:
+      - Ref: CallerPolicy
+      Policies:
+      - PolicyName: copy-the-image-into-the-repository
+        PolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+          - Effect: Allow
+            Action: ecr:GetAuthorizationToken
+            Resource: '*'
+          - Effect: Allow
+            Action:
+            - ecr:BatchCheckLayerAvailability
+            - ecr:BatchGetImage
+            - ecr:GetDownloadUrlForLayer
+            - ecr:CompleteLayerUpload
+            - ecr:DescribeImages
+            - ecr:InitiateLayerUpload
+            - ecr:PutImage
+            - ecr:UploadLayerPart
+            Resource:
+              Fn::GetAtt:
+              - Repository
+              - Arn
+Outputs:
+  Cluster:
+    Description: ECS cluster the tasks run in
+    Value:
+      Fn::GetAtt:
+      - Cluster
+      - Arn
+  TaskDefinition:
+    Description: The task every session runs
+    Value:
+      Ref: TaskDefinition
+  Subnet:
+    Description: Subnet with no route out of the VPC
+    Value:
+      Ref: Subnet
+  SecurityGroup:
+    Description: Security group of every task
+    Value:
+      Ref: TaskSecurityGroup
+  LogGroup:
+    Description: Log group of the relay's output
+    Value:
+      Ref: LogGroup
+  Repository:
+    Description: ECR repository of the stack's image
+    Value:
+      Fn::GetAtt:
+      - Repository
+      - RepositoryUri
+  ImageDigest:
+    Description: Digest of the one image the stack runs
+    Value:
+      Ref: ImageDigest
+  CallerPolicy:
+    Description: Managed policy for whoever runs jobs
+    Value:
+      Ref: CallerPolicy
+  GitHubRole:
+    Condition: HasGitHubRepository
+    Description: Role GitHub Actions assumes for live tests
+    Value:
+      Fn::GetAtt:
+      - GitHubRole
+      - Arn
