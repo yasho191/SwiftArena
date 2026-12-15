@@ -96,6 +96,21 @@ The `ollama` provider calls Ollama at its default address,
 Also change the run directory, for example to `runs/llama`. A run directory
 belongs to one labeler configuration, and a different backend is a different
 configuration, so reusing `runs/quickstart` raises `ResumeConflictError`.
+
+## Providers
+
+`OpenAIBackend` reaches any OpenAI-compatible API. Pass `provider` the name of a
+registered provider, or a `Provider` with the base URL, the environment variable
+that holds the key, and the structured-output strategy. A provider is registered
+only together with a passing run of the provider contract suite, and
+`scripts/render_providers.py` writes this table from those runs:
+
+<!-- --8<-- [start:providers] -->
+| Provider | Base URL | Key variable | Structured output | Contract run |
+|---|---|---|---|---|
+| `ollama` | `http://127.0.0.1:11434/v1` | none | `json_schema` | unverified: no passing run recorded |
+| `openai` | `https://api.openai.com/v1` | `OPENAI_API_KEY` | `json_schema` | unverified: no passing run recorded |
+<!-- --8<-- [end:providers] -->
 <!-- --8<-- [end:about] -->
 
 ## Learn more

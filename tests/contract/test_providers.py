@@ -1,12 +1,16 @@
 """The provider contract suite: offline on a scripted engine, live on every provider we reach."""
 
 import asyncio
+import json
 import os
 import shutil
-from collections.abc import AsyncIterator, Iterator, Mapping
-from dataclasses import dataclass, field
+import subprocess
+import sys
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import get_args
+from typing import Any, get_args
+from xml.etree import ElementTree
 
 import httpx2
 import pytest
@@ -23,7 +27,12 @@ ONE_ATTEMPT = RetryPolicy(max_attempts=1)
 UNREACHABLE = "http://127.0.0.1:9/v1"
 SCRIPTED_URL = "http://127.0.0.1:8000/v1"
 REVIEW = Review(verdict="correct", grade=Grade(score=1.0, reason="2 + 2 is 4"), confident=True)
-QWEN_05B = load_models(Path(__file__).parents[2] / "infra" / "models.yaml")["qwen-05b"]
+ROOT = Path(__file__).parents[2]
+QWEN_05B = load_models(ROOT / "infra" / "models.yaml")["qwen-05b"]
+RENDER = ROOT / "scripts" / "render_providers.py"
+CASE_PROPERTY = "contract_case"
+
+RecordProperty = Callable[[str, object], None]
 
 
 @dataclass(frozen=True)
@@ -33,6 +42,10 @@ class Case:
     provider: Provider
     model: str
     params: Mapping[str, JsonValue] = field(default_factory=dict)
+
+    def recorded(self) -> str:
+        """The case as the JUnit property that `scripts/render_providers.py --record` reads."""
+        return json.dumps({"provider": asdict(self.provider), "model": self.model})
 
 
 def openai_connector(case: Case, http_client: httpx2.AsyncClient | None = None) -> MakeBackend:
@@ -130,8 +143,10 @@ class TestOllama(BackendContract):
     """The `ollama` entry on a local deploy; CI runs it on every PR and push, and nightly."""
 
     @pytest.fixture
-    def connector(self, ollama: None) -> MakeBackend:
-        return openai_connector(Case(PROVIDERS["ollama"], QWEN_05B.model, {"temperature": 0}))
+    def connector(self, ollama: None, record_property: RecordProperty) -> MakeBackend:
+        case = Case(PROVIDERS["ollama"], QWEN_05B.model, {"temperature": 0})
+        record_property(CASE_PROPERTY, case.recorded())
+        return openai_connector(case)
 
 
 @pytest.mark.live
@@ -139,9 +154,88 @@ class TestHosted(BackendContract):
     """Each hosted provider whose key is set; CI runs it nightly with repository secrets."""
 
     @pytest.fixture(params=HOSTED, ids=lambda case: case.provider.name)
-    def connector(self, request: pytest.FixtureRequest) -> MakeBackend:
+    def connector(
+        self, request: pytest.FixtureRequest, record_property: RecordProperty
+    ) -> MakeBackend:
         case: Case = request.param
         key_env = case.provider.api_key_env or ""
         if not os.environ.get(key_env):
             pytest.skip(f"set {key_env} to run the {case.provider.name} contract")
+        record_property(CASE_PROPERTY, case.recorded())
         return openai_connector(case)
+
+
+CONTRACT_TESTS = sorted(name for name in dir(BackendContract) if name.startswith("test_"))
+GITHUB_RUN = {
+    "GITHUB_SERVER_URL": "https://github.com",
+    "GITHUB_REPOSITORY": "owner/repo",
+    "GITHUB_RUN_ID": "42",
+}
+
+
+def junit_report(*runs: tuple[Case, Mapping[str, str]]) -> str:
+    """A JUnit report like `pytest --junitxml -o junit_family=xunit1`: outcomes by contract test."""
+    report = ElementTree.Element("testsuites")
+    suite = ElementTree.SubElement(report, "testsuite")
+    for case, outcomes in runs:
+        for test, outcome in outcomes.items():
+            testcase = ElementTree.SubElement(suite, "testcase", name=f"{test}[{case.model}]")
+            properties = ElementTree.SubElement(testcase, "properties")
+            ElementTree.SubElement(
+                properties, "property", name=CASE_PROPERTY, value=case.recorded()
+            )
+            if outcome != "passed":
+                ElementTree.SubElement(testcase, outcome)
+    return ElementTree.tostring(report, encoding="unicode")
+
+
+def by_name(runs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {run["provider"]["name"]: run for run in runs}
+
+
+def render(*arguments: str, env: Mapping[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(RENDER), *arguments], env=env, capture_output=True, text=True
+    )
+
+
+def test_the_readme_table_shows_every_registry_entry_and_its_recorded_run() -> None:
+    checked = render("--check", env=os.environ)
+
+    assert checked.returncode == 0, checked.stdout
+
+
+def test_record_adds_only_registered_providers_that_passed_every_contract_test(
+    tmp_path: Path,
+) -> None:
+    passed = dict.fromkeys(CONTRACT_TESTS, "passed")
+    ollama = Case(PROVIDERS["ollama"], "qwen2.5:0.5b")
+    openai = Case(PROVIDERS["openai"], "gpt-6-luna")
+    groq = Case(Provider("groq", "https://groq.test/v1", "GROQ_API_KEY", "json_schema"), "oss")
+    (tmp_path / "ollama.xml").write_text(
+        junit_report((ollama, {**passed, CONTRACT_TESTS[0]: "skipped"}))
+    )
+    (tmp_path / "hosted.xml").write_text(
+        junit_report(
+            (openai, {**passed, CONTRACT_TESTS[1]: "failure"}),
+            (Case(openai.provider, "gpt-incomplete"), dict(list(passed.items())[1:])),
+            (groq, passed),
+        )
+    )
+    committed = json.loads((ROOT / "tests" / "contract" / "passed.json").read_text())
+
+    recorded = render("--record", str(tmp_path), env={**os.environ, **GITHUB_RUN})
+
+    assert recorded.returncode == 0, recorded.stderr
+    runs = by_name(json.loads(recorded.stdout))
+    added = runs.pop("ollama")
+    assert added["model"] == "qwen2.5:0.5b"
+    assert added["run"] == "https://github.com/owner/repo/actions/runs/42"
+    assert runs == {name: run for name, run in by_name(committed).items() if name != "ollama"}
+    assert "groq passed on oss but is not in PROVIDERS" in recorded.stderr
+
+
+def test_record_refuses_to_run_outside_github_actions(tmp_path: Path) -> None:
+    local = {name: value for name, value in os.environ.items() if not name.startswith("GITHUB_")}
+
+    assert render("--record", str(tmp_path), env=local).returncode == 1

@@ -28,7 +28,9 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: docker version && docker compose version
       - name: Ollama, deployed by ComposeTarget on 127.0.0.1, on every run
-        run: pytest -m live tests/contract -k TestOllama -v -rs
+        run: >-
+          pytest -m live tests/contract -k TestOllama -v -rs
+          --junitxml contract-results/ollama.xml -o junit_family=xunit1
       - name: Hosted providers whose secret is set, nightly and on manual runs
         if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         env:
@@ -37,7 +39,19 @@ jobs:
           TOGETHER_API_KEY: ${{ secrets.TOGETHER_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: pytest -m live tests/contract -k TestHosted -v -rs
+        run: >-
+          pytest -m live tests/contract -k TestHosted -v -rs
+          --junitxml contract-results/hosted.xml -o junit_family=xunit1
+      - name: Record each registered provider that passed, with this run
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p contract-results
+          python scripts/render_providers.py --record contract-results > contract-results/passed.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: contract-results
+          path: contract-results/
       - name: Teardown left nothing behind
         if: always()
         run: |
