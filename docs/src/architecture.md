@@ -547,7 +547,7 @@ flowchart TD
   claim --> same{"stored fingerprint = ours?<br/>runtime settings excluded"}
   same -- no --> conflict["ResumeConflictError<br/>nothing was touched"]:::bad
   same -- yes --> repair["truncate a partial last line"]
-  repair --> load["read records.jsonl<br/>done = ids whose latest record is not Failed"]
+  repair --> load["read records.jsonl<br/>done = ids whose latest record is not Failed,<br/>or failed deterministically on the same input"]
   load --> next{"next item"}
   next -- "already done or duplicate" --> skip["skip"] --> next
   next -- new --> slot["wait for a free slot<br/>at most 'concurrency' in flight"]

@@ -1,3 +1,5 @@
+import hashlib
+import json
 from typing import Annotated, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
@@ -10,6 +12,7 @@ from swiftarena.annotate.annotators import (
     Score,
     Validator,
 )
+from swiftarena.annotate.errors import Undecidable
 from swiftarena.components import ComponentSpec, spec_of
 from swiftarena.errors import ItemError
 from swiftarena.types import Item, JsonDict, Usage
@@ -67,19 +70,26 @@ class Unvalidated(BaseModel):
 
 
 class Failed(BaseModel):
-    """The item raised an `ItemError`."""
+    """The item raised an `ItemError`; `input_digest` is set when a rerun can't change that."""
 
     model_config = _FROZEN
 
     status: Literal["failed"] = "failed"
     item_id: str
     error: str
+    input_digest: str | None = None
     previous_attempts: list[Attempt] = []
     usage: Usage = Usage()
 
 
 LabelRecord = Annotated[Accepted | Rejected | Unvalidated | Failed, Field(discriminator="status")]
 LABEL_RECORD: TypeAdapter[LabelRecord] = TypeAdapter(LabelRecord)
+
+
+def input_digest(item: Item) -> str:
+    """Stable hash of an item's content, which tells a resume whether the item changed."""
+    canonical = json.dumps(item.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 class Labeler(Generic[ItemT, LabelT]):
@@ -132,9 +142,13 @@ class Labeler(Generic[ItemT, LabelT]):
                 attempts.append(Attempt(label=label, validation=verdict.value))
                 feedback = Feedback(output.value, verdict.value.reason)
         except ItemError as error:
+            # Undecidable is a deterministic labeler's verdict on this input, so only a changed
+            # input can change it; other item errors come from backends and sandboxes.
+            settled = self.deterministic and isinstance(error, Undecidable)
             return Failed(
                 item_id=item.id,
                 error=f"{type(error).__name__}: {error}",
+                input_digest=input_digest(item) if settled else None,
                 previous_attempts=attempts,
                 usage=usage,
             )
@@ -154,6 +168,13 @@ class Labeler(Generic[ItemT, LabelT]):
             validator=self.validator,
             threshold=self.threshold,
             max_attempts=self.max_attempts,
+        )
+
+    @property
+    def deterministic(self) -> bool:
+        """True when the annotator and the validator, if any, are deterministic."""
+        return self.annotator.deterministic and (
+            self.validator is None or self.validator.deterministic
         )
 
     @property

@@ -153,6 +153,8 @@ one of four:
   threshold, or scored every attempt below it.
 - `failed`: the item raised an `ItemError`, such as `Undecidable` or a backend
   error that retries didn't fix. `error` says which, and there is no `label`.
+  `input_digest` is set when a rerun can't change the outcome; see
+  [Resume a run](#resume-a-run).
 
 [Labeler](../design.md#labeler) in the design lists each record's fields.
 
@@ -160,7 +162,7 @@ one of four:
 record types. A rerun can append a second record for an item after a failure,
 and the later record wins. It doesn't claim the directory or create anything, so
 it can read a run that is still writing. Like `label_dataset_sync`, it starts an
-event loop; in code that already runs one, `await store.latest()`:
+event loop. In code that already runs one, `await store.latest()` instead:
 
 ```python
 from swiftarena.annotate import Failed, Score, read_records
@@ -260,10 +262,27 @@ deterministic annotator raises `ValueError` unless `max_attempts=1`.
 ## Resume a run
 
 Run the same command again and the run picks up where it stopped. It skips
-every item whose latest record isn't `failed`, and labels the rest. A failed
-item is retried on each rerun, so fix what made it fail first. Here the
-dataset gains the reference that `sub` was missing, and the same call runs
-again. `JsonlSource` reads the file again on each pass:
+every item whose latest record isn't `failed`, and it retries the failed items
+that a retry can change. A deterministic labeler, such as one with a code
+judge, raises `Undecidable` again for the same item. That record keeps a hash
+of the item in `input_digest`, and a rerun skips the item until its data
+changes. Every other failure, such as a backend error or a model judge's
+`Undecidable`, is retried on each rerun.
+
+A rerun with the same data labels nothing, and appends nothing for `sub`:
+
+```python
+summary = label_dataset_sync(labeler, source, RunDirectory("runs/math"))
+
+print(summary)
+```
+
+```text
+RunSummary(counts=Counter(), skipped=3, usage=Usage(input_tokens=0, output_tokens=0))
+```
+
+Here the dataset gains the reference that `sub` was missing, and the same call
+runs again. `JsonlSource` reads the file again on each pass:
 
 ```python
 fixed = [*items[:2], items[2].model_copy(update={"reference": "5"})]
@@ -282,6 +301,10 @@ RunSummary(counts=Counter({'unvalidated': 1}), skipped=2, usage=Usage(input_toke
 
 The rerun labeled only `sub` and appended its new record, so
 `records.jsonl` now has four lines, two of them for `sub`.
+
+`retry_all_failed=True` retries every failed item, including the ones a rerun
+skips. Use it when something outside the item and the spec changed, such as a
+file the judge reads.
 
 A run can stop at any point and still resume:
 

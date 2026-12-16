@@ -212,12 +212,13 @@ print(asyncio.run(Labeler(numeric_answer).label(vague)))
 ```
 
 ```text
-status='failed' item_id='vague' error='Undecidable: no number in the response' previous_attempts=[] usage=Usage(input_tokens=0, output_tokens=0)
+status='failed' item_id='vague' error='Undecidable: no number in the response' input_digest='11904629e3e6356ad22780ecf05c1ef59a9603886df5fef639f23932a786ab6d' previous_attempts=[] usage=Usage(input_tokens=0, output_tokens=0)
 ```
 
-A rerun of a dataset retries its failed items, and a code judge raises
-`Undecidable` again for the same item, so fix the data first; see
-[Resume a run](datasets.md#resume-a-run). The built-in judges raise
+A code judge is deterministic, so it raises `Undecidable` again for the same
+item. `input_digest` is a hash of the item, and a rerun of the dataset skips
+the item until its data changes; see [Resume a run](datasets.md#resume-a-run).
+The built-in judges raise
 `Undecidable` the same way: `exact_match` and `regex_answer` when the item has
 no reference, and `regex_answer` when nothing matches its pattern.
 

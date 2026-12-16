@@ -1342,6 +1342,7 @@ class Labeler(Generic[ItemT, LabelT]):
     async def label(self, item: ItemT, journal: Journal | None = None) -> LabelRecord: ...
     def spec(self) -> ComponentSpec: ...   # annotator, validator, threshold, max_attempts
     fingerprint: str                       # property: spec().fingerprint()
+    deterministic: bool                    # property: the annotator and the validator, if any, are
 ```
 
 The Labeler is a component like any other, so `build(labeler.spec())` rebuilds
@@ -1355,7 +1356,7 @@ class Attempt(BaseModel):      label: JsonDict; validation: Score
 class Accepted(BaseModel):     status: Literal["accepted"];    item_id; label; validation; previous_attempts; usage
 class Rejected(BaseModel):     status: Literal["rejected"];    item_id; label; validation; previous_attempts; usage
 class Unvalidated(BaseModel):  status: Literal["unvalidated"]; item_id; label; usage
-class Failed(BaseModel):       status: Literal["failed"];      item_id; error: str; previous_attempts; usage
+class Failed(BaseModel):       status: Literal["failed"];      item_id; error: str; input_digest: str | None; previous_attempts; usage
 
 LabelRecord = Annotated[Accepted | Rejected | Unvalidated | Failed, Field(discriminator="status")]
 ```
@@ -1366,8 +1367,14 @@ LabelRecord = Annotated[Accepted | Rejected | Unvalidated | Failed, Field(discri
 | `validation.value >= threshold` | `Accepted` |
 | All `max_attempts` rejected | `Rejected` (final label and validation, earlier ones in `previous_attempts`) |
 | `ItemError` | `Failed` |
+| `Undecidable` from a deterministic labeler | `Failed` with `input_digest`, a hash of the item's content |
 
 `usage` sums every model call for the item. A run of code judges has zero usage.
+A Labeler is deterministic when its annotator and its validator, if any, are
+deterministic. For such a labeler, `Undecidable` is its verdict on that input,
+so `input_digest` tells a resume that only a changed item can change the
+outcome. Other item errors come from backends and sandboxes, which can work on
+a rerun, so their records leave `input_digest` out.
 
 ### Stores (`swiftarena.annotate.stores`) {#stores}
 
@@ -1428,7 +1435,7 @@ def read_records(store: RecordStore) -> dict[str, LabelRecord]   # store.latest(
 ### Dataset runs (`swiftarena.annotate.runner`) {#dataset-runs}
 
 ```pyi
-async def label_dataset(labeler, items: ItemSource[ItemT] | Iterable[ItemT], store: RecordStore, *, concurrency=8, progress=True) -> RunSummary
+async def label_dataset(labeler, items: ItemSource[ItemT] | Iterable[ItemT], store: RecordStore, *, concurrency=8, progress=True, retry_all_failed=False) -> RunSummary
 def label_dataset_sync(...) -> RunSummary
 
 @dataclass
@@ -1448,13 +1455,17 @@ settings are the first run's.
   settings such as a timeout or a retry policy are not part of the fingerprint,
   so changing them still resumes. A partially written last line in
   `records.jsonl` is truncated. Items whose latest record is not `Failed` are
-  skipped. Failed items are retried, and their new record is appended.
+  skipped. Failed items are retried, and their new record is appended. A
+  failure with `input_digest` is the exception. Its item is skipped while the
+  item's digest matches, because a deterministic labeler would raise
+  `Undecidable` again and append the same record on every rerun.
+  `retry_all_failed=True` retries every failed item.
 - **Duplicates.** An id seen earlier in the same run is skipped with a warning on
   the `swiftarena` logger. `RunSummary.skipped` counts duplicates and items
   that were already done.
 - **Memory.** Items stream and at most `concurrency` are in flight. The one
   structure that grows is the set of item ids, which resume and duplicate
-  detection need.
+  detection need, plus the digest of each failure that a resume skips.
 - **Bugs.** An exception other than `ItemError` cancels the items in flight and
   leaves the run as an `ExceptionGroup`. Rerunning labels the cancelled items.
 - **Scale-out (Phase 1).** `shard(items, index, count)` partitions by a hash of

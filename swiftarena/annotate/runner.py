@@ -7,7 +7,7 @@ from typing import Any, TypeVar
 
 from tqdm import tqdm
 
-from swiftarena.annotate.labeler import Labeler
+from swiftarena.annotate.labeler import Failed, Labeler, input_digest
 from swiftarena.annotate.stores.base import RecordStore
 from swiftarena.sources.base import ItemSource
 from swiftarena.types import Item, Usage
@@ -33,13 +33,15 @@ async def label_dataset(
     *,
     concurrency: int = 8,
     progress: bool = True,
+    retry_all_failed: bool = False,
 ) -> RunSummary:
-    """Label every item that has no record yet, or whose latest record failed."""
+    """Label every item that has no record yet, or whose latest failure a rerun can change."""
     if concurrency < 1:
         raise ValueError("concurrency must be at least 1")
     await store.open(labeler.fingerprint, labeler.spec())
     try:
-        return await _label_new_items(labeler, items, store, concurrency, progress)
+        finished = await _finished(store, retry_all_failed)
+        return await _label_new_items(labeler, items, store, finished, concurrency, progress)
     finally:
         await store.close()
 
@@ -48,10 +50,10 @@ async def _label_new_items(
     labeler: Labeler[ItemT, Any],
     items: ItemSource[ItemT] | Iterable[ItemT],
     store: RecordStore,
+    finished: dict[str, str | None],
     concurrency: int,
     progress: bool,
 ) -> RunSummary:
-    done = await _done_ids(store)
     seen: set[str] = set()
     summary = RunSummary()
     slots = asyncio.Semaphore(concurrency)
@@ -75,7 +77,7 @@ async def _label_new_items(
                 seen.add(item.id)
                 if duplicate:
                     logger.warning("skipped duplicate item id %r", item.id)
-                if duplicate or item.id in done:
+                if duplicate or _is_finished(item, finished):
                     summary.skipped += 1
                     bar.update()
                     continue
@@ -91,10 +93,18 @@ def label_dataset_sync(
     *,
     concurrency: int = 8,
     progress: bool = True,
+    retry_all_failed: bool = False,
 ) -> RunSummary:
     """`label_dataset` for code that has no event loop."""
     return asyncio.run(
-        label_dataset(labeler, items, store, concurrency=concurrency, progress=progress)
+        label_dataset(
+            labeler,
+            items,
+            store,
+            concurrency=concurrency,
+            progress=progress,
+            retry_all_failed=retry_all_failed,
+        )
     )
 
 
@@ -103,6 +113,21 @@ async def _each(items: Iterable[ItemT]) -> AsyncIterator[ItemT]:
         yield item
 
 
-async def _done_ids(store: RecordStore) -> set[str]:
-    latest_ok = {record.item_id: record.status != "failed" async for record in store.existing()}
-    return {item_id for item_id, ok in latest_ok.items() if ok}
+async def _finished(store: RecordStore, retry_all_failed: bool) -> dict[str, str | None]:
+    """Each id a resume skips, mapped to None if labeled, or to the input its failure holds for."""
+    finished: dict[str, str | None] = {}
+    async for record in store.existing():
+        if not isinstance(record, Failed):
+            finished[record.item_id] = None
+        elif record.input_digest is not None and not retry_all_failed:
+            finished[record.item_id] = record.input_digest
+        else:
+            finished.pop(record.item_id, None)
+    return finished
+
+
+def _is_finished(item: Item, finished: dict[str, str | None]) -> bool:
+    if item.id not in finished:
+        return False
+    digest = finished[item.id]
+    return digest is None or digest == input_digest(item)
