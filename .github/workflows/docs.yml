@@ -23,6 +23,7 @@ jobs:
       - run: pip install ".[dev,docs]"
       - run: mkdocs build --strict -f docs/mkdocs.yml
       - run: python scripts/check_docs.py
+      - run: python scripts/render_diagrams.py --check
       - name: Render every Mermaid diagram
         run: |
           echo '{"args": ["--no-sandbox"]}' > "$RUNNER_TEMP/puppeteer.json"

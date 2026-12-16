@@ -56,3 +56,15 @@
 .md-typeset .hero .md-button {
     margin: 0.25rem;
 }
+
+.md-typeset img.arch-hero {
+    display: block;
+    width: 100%;
+    margin: 1em auto;
+    border-radius: 12px;
+    box-shadow: 0 1px 3px rgba(31, 35, 40, 0.12);
+}
+
+.md-grid {
+    max-width: 76rem;
+}

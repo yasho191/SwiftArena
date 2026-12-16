@@ -11,57 +11,15 @@ The platform orchestrates the rest.
 
 The harness is being built. These diagrams show the target design, and the
 [harness design](harness.md) holds the interfaces, protocols, and roadmap behind
-each one. The last part shows the core that already ships. Read the "Notice"
-box under each diagram for the decision it shows.
+each one. The last part shows the core that already ships. Every diagram uses
+the same colors: purple for the control plane, teal for the data plane, amber
+for hardware, and blue for what you bring.
 
 ## The harness at a glance
 
 The control plane decides what runs. The data plane runs it.
 
-```mermaid
-flowchart LR
-  subgraph users["People and tools"]
-    ui["Browser"]
-    cli["CLI and outside proposers<br/>OpenEvolve, scripts"]
-  end
-  subgraph cp["Control plane"]
-    api["API and UI<br/>campaigns, experiments, leaderboard"]
-    sched["Scheduler<br/>tasks, budgets, retries"]
-    referee["Referee<br/>verification protocol and reports"]
-    gw["Model gateway<br/>LiteLLM proxy, metered"]
-    pg[("Postgres<br/>state")]
-    s3[("Object storage<br/>candidates, traces, reports")]
-  end
-  kueue["Kubernetes API<br/>and Kueue queues"]
-  subgraph dp["Data plane: Kubernetes Jobs"]
-    rs["Researcher sessions<br/>your agents and plugins"]
-    stages["Stage Jobs<br/>correctness, micro, integration, e2e"]
-    bench["Benchmark pool<br/>whole devices, tainted nodes"]
-  end
-  subgraph hw["Hardware"]
-    nv["NVIDIA GPUs"]
-    trn["Trainium 2"]
-    later["TPUs, NPUs later"]
-  end
-  ui --> api
-  cli --> api
-  api --> pg
-  api --> s3
-  sched --> pg
-  referee --> pg
-  sched --> kueue
-  kueue --> rs
-  kueue --> stages
-  stages --> bench
-  bench --> nv
-  bench --> trn
-  bench -.-> later
-  rs -- "pull tasks, submit experiments" --> api
-  rs -- "model calls" --> gw
-  stages -- "reports, through relay logs" --> referee
-  classDef plane fill:#eef3fc,stroke:#3b6fd8,color:#1f2328
-  class api,sched,referee,gw plane
-```
+![SwiftArena architecture. People and tools reach the control plane's API. The control plane holds the scheduler, referee, leaderboard, model gateway, Postgres, and object storage. The scheduler creates Kubernetes Jobs through Kueue on three pools: benchmark, compile, and dev, where researcher sessions run your agents and plugins. The pools run on NVIDIA GPUs and Trainium 2, with TPUs and other NPUs later.](images/architecture.svg){ .arch-hero }
 
 !!! note "Notice"
 
@@ -70,6 +28,8 @@ flowchart LR
       state worth keeping.
     - Nothing connects into a running pod. Pods pull their task and push
       results, and pods that run candidate code have no network at all.
+    - Researcher pods reach models only through the gateway, so provider keys
+      never enter a pod that runs agent code, and every token is metered.
     - One campaign can target several kinds of hardware. Each target is a
       connector, so Trainium 2 and later TPUs and NPUs plug in the same way.
 
@@ -89,18 +49,18 @@ sequenceDiagram
   participant R as Researchers
   participant D as Data plane
   participant Ref as Referee
-  Owner->>API: create campaign: model, goal, workload trace, targets, budget
+  Owner->>API: create campaign: model, goal, trace, targets, budget
   API->>D: measure the pinned baseline on each target
-  D-->>API: baseline report
-  API->>R: start researcher sessions with the brief
+  D-->>API: baseline and its noise bar
+  API->>R: start sessions with the brief and your plugins
   loop until the budget is spent
-    R->>API: read notebook and leaderboard
+    R->>API: read the notebook and the leaderboard
     R->>D: try ideas in the playground
     R->>API: submit an experiment: candidate and hypothesis
     API->>D: dispatch stage Jobs, cheapest first
-    D-->>Ref: stage reports
+    D-->>Ref: stage reports, through relay logs
     Ref->>API: verdict per target
-    API-->>R: verdict, leaderboard update
+    API-->>R: verdict and leaderboard update
   end
   Owner->>API: review verified wins
   API->>D: confirm on a second device, then promote
@@ -118,30 +78,7 @@ sequenceDiagram
 A researcher is a coding agent you already use, with plugins you push. The
 platform starts it on the right device, meters it, and judges what it submits.
 
-```mermaid
-flowchart LR
-  subgraph you["You bring"]
-    spec["Researcher spec<br/>agent, model, instructions"]
-    plug["Plugins<br/>skills, subagents, hooks, MCP servers"]
-  end
-  reg[("Plugin store<br/>pinned by digest")]
-  subgraph pod["Researcher pod"]
-    lab["swiftarena-lab plugin<br/>built in"]
-    agent["Claude Code or Codex"]
-  end
-  subgraph plat["The platform runs"]
-    sch["Scheduler<br/>devices, budgets, deadlines"]
-    gw["Model gateway<br/>metered"]
-    ref["Referee and leaderboard"]
-  end
-  plug -- "swiftarena plugin push" --> reg
-  spec --> sch
-  sch -- "starts the session" --> pod
-  reg -- "mounted read-only" --> agent
-  lab --> agent
-  agent -- "model calls" --> gw
-  agent -- "swiftarena lab submit" --> ref
-```
+![What you bring and what the platform runs. You bring a researcher spec, plugins, your own agent if you want one, and the budgets and goal. The scheduler starts the researcher pod, object storage mounts your plugins read-only, and the agent calls models through the metered gateway and submits experiments to the referee.](images/plugins.svg){ .arch-hero }
 
 !!! note "Notice"
 
@@ -156,64 +93,34 @@ flowchart LR
 
 ## How researchers collaborate
 
-Researchers are existing coding agents. They share findings, never the referee.
+Researchers share findings and build on each other's experiments. None of them
+sees the referee's hidden inputs.
 
-```mermaid
-flowchart TB
-  subgraph team["Researchers in one campaign"]
-    a["Claude Agent SDK"]
-    b["Codex"]
-    c["Evolutionary search<br/>OpenEvolve"]
-  end
-  nb[("Notebook<br/>shared findings")]
-  lb["Leaderboard<br/>verified results only"]
-  exp[("Experiments<br/>with parent links")]
-  hidden["Referee internals<br/>hidden tests, seeds, references"]:::secret
-  a & b & c -- "read and write" --> nb
-  a & b & c -- "submit, naming parents" --> exp
-  exp --> lb
-  lb -- "read" --> a & b & c
-  hidden -. "never visible" .- team
-  classDef secret fill:#fdecea,stroke:#c62828,color:#1f2328
-```
+![How researchers collaborate. Researchers in one campaign read and write findings in a shared notebook, submit experiments that name their parents, and read verdicts from the leaderboard. The referee runs experiments as stage Jobs with hidden tests, seeds, and references that never enter a researcher pod, and its verdicts feed the leaderboard.](images/collaboration.svg){ .arch-hero }
 
 !!! note "Notice"
 
     - An experiment names the experiments it builds on, across researchers, so
       the lineage of every win is on record.
-    - A researcher sees verdicts and reports, never the hidden tests or seeds
-      that produced them.
+    - A researcher sees verdicts and report summaries, never the hidden tests or
+      seeds that produced them.
 
 ## How the referee verifies an optimization
 
 Each experiment climbs a ladder of stages and stops at the first one it fails,
 so most candidates die cheaply.
 
-```mermaid
-flowchart LR
-  sub["Submitted"] --> st["static<br/>what does it touch?"]
-  st --> co["correctness<br/>numerics, edge shapes, anti-cheat"]
-  co --> mi["micro<br/>interleaved A/B, noise bar"]
-  mi --> ig["integration<br/>built into the pinned engine"]
-  ig --> e2e["e2e<br/>serving benchmark on the trace"]
-  e2e --> at["attribution<br/>predicted vs measured gain"]
-  at --> cf["confirm<br/>second device"]
-  cf --> ok["Verified"]:::good
-  ok -.-> pr["Promotion<br/>shadow or canary, later"]
-  st & co & mi & ig & e2e --> rj["Rejected or no gain"]:::bad
-  at --> rj
-  classDef good fill:#e6f4ea,stroke:#2e7d32,color:#1f2328
-  classDef bad fill:#fdecea,stroke:#c62828,color:#1f2328
-```
+![The referee's stage ladder. Static, correctness, and micro are cheap filters that can only reject. Integration, e2e, attribution, and confirm are measured from outside the engine and are the only path to verified. Any stage can reject, and promotion comes later.](images/referee-ladder.svg){ .arch-hero }
 
 !!! note "Notice"
 
+    - Amber stages run the candidate's code in the process that takes the
+      measurement, so a kernel could patch a timer or detect the test. They can
+      stop a candidate early, but they can never accept one.
     - A kernel that is 3 times faster alone can move end-to-end throughput by a
       few percent. Attribution compares the gain the op's share of step time
       predicts with the gain the serving benchmark measures, and explains the
       gap.
-    - A stage that the candidate's own code could tamper with can reject a
-      candidate but never accept one.
 
 See [The referee](harness.md#referee) for each stage's protocol.
 
@@ -222,28 +129,7 @@ See [The referee](harness.md#referee) for each stage's protocol.
 The scheduler turns campaigns into Kubernetes Jobs. Every Job runs one task and
 reports back.
 
-```mermaid
-flowchart LR
-  subgraph cp["Control plane"]
-    tasks[("Tasks in Postgres<br/>id from input fingerprint")]
-    sched["Scheduler<br/>reconcile loop"]
-  end
-  subgraph kq["Kueue"]
-    lq["LocalQueue per campaign"]
-    cq["ClusterQueue per team and work class"]
-    fl["Flavors per pool<br/>nvidia-h100, trn2, cpu"]
-  end
-  subgraph pools["Node pools"]
-    dev["Dev pool<br/>researchers, integration"]
-    benchp["Benchmark pool<br/>one bench slot per node"]
-    cpu["Compile pool<br/>CPU"]
-  end
-  tasks --> sched
-  sched -- "create Job" --> lq
-  lq --> cq --> fl
-  fl --> dev & benchp & cpu
-  dev & benchp & cpu -- "heartbeat, report" --> sched
-```
+![Scheduler and workers. The scheduler reads tasks from Postgres, whose ids come from their inputs, and creates a Job in the campaign's Kueue LocalQueue. Kueue admits it through the team's ClusterQueue onto one pool's ResourceFlavor: dev, benchmark, or compile. Workers send heartbeats, reports, and lease renewals back to the scheduler.](images/scheduler.svg){ .arch-hero }
 
 !!! note "Notice"
 
@@ -264,11 +150,14 @@ kernel languages it runs, and how to lock it down for a benchmark.
 
 ```mermaid
 flowchart TB
-  t["Target connector"]
-  t --> nv["NVIDIA<br/>nvidia.com/gpu, vLLM<br/>Triton, CUDA"]
-  t --> trn["Trainium 2<br/>aws.amazon.com/neuron<br/>vllm-neuron, NKI"]
-  t -.-> tpu["TPU, later<br/>XLA, Pallas"]
-  t -.-> npu["Other NPUs, later"]
+  t["Target connector<br/>request, engine, kernels,<br/>benchmark lock-down"]:::cp
+  t --> nv["NVIDIA<br/>nvidia.com/gpu<br/>vLLM · Triton, CUDA"]:::hw
+  t --> trn["Trainium 2<br/>aws.amazon.com/neuron<br/>vllm-neuron · NKI"]:::hw
+  t -.-> tpu["TPU, later<br/>XLA, Pallas"]:::later
+  t -.-> npu["Other NPUs, later"]:::later
+  classDef cp fill:#f3e8fd,stroke:#5b089b,color:#1f2328
+  classDef hw fill:#fff8ec,stroke:#b26a00,color:#1f2328
+  classDef later fill:#ffffff,stroke:#b26a00,color:#8c6d3f,stroke-dasharray:5 4
 ```
 
 !!! note "Notice"
@@ -282,27 +171,7 @@ flowchart TB
 
 One Helm chart installs the control plane. The cluster provides the devices.
 
-```mermaid
-flowchart TB
-  subgraph cluster["Kubernetes cluster"]
-    subgraph sys["swiftarena-system"]
-      cpd["API, UI, scheduler, gateway"]
-      db[("Postgres, or external")]
-      obj[("SeaweedFS, or any S3")]
-    end
-    subgraph team["One namespace per team"]
-      jobs["Researcher and stage Jobs"]
-    end
-    kueue["Kueue"]
-    ops["NVIDIA GPU Operator<br/>Neuron device plugin"]
-    ds["Node DaemonSets<br/>clock lock, telemetry"]
-  end
-  idp["Your OIDC provider"]
-  cpd -- "login" --> idp
-  cpd --> kueue --> jobs
-  ops --> jobs
-  ds --> jobs
-```
+![SwiftArena on Kubernetes. People reach the API through an Ingress that requires login. The swiftarena-system namespace holds the API and UI, scheduler, referee, model gateway, Postgres, and SeaweedFS. Kueue admits Jobs into one namespace per team. Every GPU and Trainium node runs the device plugins and the clock-lock and telemetry DaemonSets.](images/deployment.svg){ .arch-hero }
 
 !!! note "Notice"
 
