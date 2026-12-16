@@ -11,8 +11,8 @@ is the API-key variable of a registered provider or of a serving engine, and eac
 an attribute or field of the part before it.
 
 A name that doesn't exist passes only when its line, or the nearest heading above it, carries a
-phase marker: "Phase 1" to "Phase 4", a track PR such as "M.1" or "I.3", or a track such as
-"S-track".
+phase marker: "Phase 1" to "Phase 4", a track PR such as "M.1" or "R.3", or a track such as
+"S-track" or "R-track".
 
 Run it from the repository root: `python scripts/check_docs.py`.
 """
@@ -35,7 +35,7 @@ DESIGN = Path(__file__).parent.parent / "docs" / "src" / "design.md"
 SPAN = re.compile(r"`([^`]+)`")
 NAME = re.compile(r"@?(?P<path>[A-Za-z_]\w*(?:\.\w+)*)(?:\(.*\))?")
 FILE = re.compile(r"\.(md|py|jsonl?|ya?ml|toml)$")
-PHASE_MARKER = re.compile(r"Phase [1-4]|\b[IMNSLP]\.\d\b|\b[IMNSLP]-track\b")
+PHASE_MARKER = re.compile(r"Phase [1-4]|\b[IMNSLPR]\.\d\b|\b[IMNSLPR]-track\b")
 
 
 def code_names() -> dict[str, object]:

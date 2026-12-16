@@ -1,18 +1,21 @@
 # Design
 
-SwiftArena is an open-source, self-hostable RL gym framework for LLM agents. It
-gives a training loop what it needs from outside the trainer: items to learn
-from, models to call, sandboxes for untrusted code, inference infra for open
-models, and rewards and labels on what the models produce. Training is out of
-scope. TRL, verl, or OpenRLHF train on what SwiftArena emits.
+SwiftArena is an open-source, self-hostable reward layer for RL on LLM agents.
+It produces rewards and labels on what models do, and it checks them before a
+trainer optimizes against them: agreement with people, resistance to known
+exploits, and stability between runs. Every reward a trainer receives is on
+record, so a run can be audited and diffed afterwards. Training and environment
+runtimes are out of scope. TRL, verl, OpenRLHF, and the `verifiers` library run
+them on what SwiftArena emits.
 
 SwiftArena is one distribution, `swiftarena`, made of a core and the components
 built on it. SwiftAnnotate, in `swiftarena.annotate`, is the first component. It
 is the labeling and reward layer: judges, validators, the labeler, record
-stores, and dataset runs that resume after a crash. Text comes first: prompt and
+stores, dataset runs that resume after a crash, and the
+[trust checks](#reward-trust) on all of them. Text comes first: prompt and
 response pairs, then multi-turn agent trajectories. Images, audio, and video
-come later on the same core. Offline labeling comes first. Online reward serving
-reuses the same components later.
+come later on the same core. The same labeler serves offline dataset runs and
+online rewards inside a trainer.
 
 This page has two parts. [Core](#core) covers the `swiftarena` package, and
 [Annotate](#annotate) covers SwiftAnnotate.
@@ -61,6 +64,11 @@ keeps dependencies one-way, so it needs no other change.
   Memory is bounded by the items in flight plus about 130 bytes per item id, for
   resume and duplicate detection. Beyond tens of millions of items, shard the run.
 - Every label traces back to the models, prompts, and settings that produced it.
+- Before training on a judge, a user can measure it: agreement with human
+  labels, stability under resampling, and resistance to known exploits. Each
+  measurement is tied to the judge's fingerprint.
+- Two runs of a reward can be diffed down to the component that changed and
+  the items it moved.
 - Tests run without network or GPUs.
 - Neither the core nor SwiftAnnotate knows a modality or a domain. Text tasks
   ship first. Other modalities (images, audio, video) and domain verifier packs
@@ -69,6 +77,10 @@ keeps dependencies one-way, so it needs no other change.
 ## Non-goals
 
 - Training. We emit datasets and reward functions. TRL, verl, or OpenRLHF train.
+- Environment runtimes and rollout loops. The `verifiers` library and the
+  trainers run them, and SwiftArena plugs in as their reward.
+- Native connectors to every provider. `OpenAIBackend` covers OpenAI-compatible
+  APIs, and `LiteLLMBackend` (N.1) covers the rest through LiteLLM.
 - Hosting models in-process. vLLM, SGLang, or Ollama serve local models over
   their OpenAI-compatible endpoints.
 - The platform (API server, workers, web UI, human review) during the core phases.
@@ -249,7 +261,7 @@ connector.
 
 | Family | Base | Template the base owns | Hooks an integration writes | Ships |
 |---|---|---|---|---|
-| Inference | `Backend` | retries, parsing into the output type, usage across attempts | `_complete` | `OpenAIBackend` (0.3); `AnthropicBackend`, `BedrockBackend` (N.1, N.2) |
+| Inference | `Backend` | retries, parsing into the output type, usage across attempts | `_complete` | `OpenAIBackend` (0.3); `LiteLLMBackend` (N.1) |
 | Item source | `ItemSource` | validation into `item_type`, errors that name the row's location | `_rows` | `JsonlSource` (0.7); object stores and Hugging Face later |
 | Record store, in `swiftarena.annotate` | `RecordStore` | the fingerprint check, `ResumeConflictError`, the stored header, open and closed state | `_claim`, `_records`, `_append`; optional `_open`, `_close` | `RunDirectory`, `MemoryStore` (0.7); Postgres (P.2) |
 | Sandbox | `Sandbox` | the pinned-image check, file paths kept in `/workspace`, the client-side timeout, output truncation, teardown on every path, a session cap, retries of whole one-shot jobs, one-command sessions | `_create`, `_write`, `_exec`, `_destroy`; optional `_launch` | `DockerSandbox`, `ScriptedSandbox` (S.1), `ModalSandbox` (S.2), `FargateSandbox` (S.3); RunPod (S.4) |
@@ -734,8 +746,7 @@ data, not a class.
 | Backend | Reaches |
 |---|---|
 | `OpenAIBackend` | OpenAI, Azure OpenAI, Gemini, and every OpenAI-compatible API: self-hosted vLLM, SGLang, Ollama, llama.cpp, LM Studio; hosted Groq, Together, Fireworks, DeepInfra, OpenRouter, Mistral, xAI |
-| `AnthropicBackend` (N.1) | Anthropic Messages API (extra `swiftarena[anthropic]`) |
-| `BedrockBackend` (N.2) | AWS Bedrock Converse API (extra `swiftarena[bedrock]`) |
+| `LiteLLMBackend` (N.1) | Every provider LiteLLM supports, including Anthropic, Bedrock, Vertex, and Azure (extra `swiftarena[litellm]`) |
 
 ```pyi
 StructuredOutput = Literal["json_schema", "json_object", "tool_call"]
@@ -813,7 +824,7 @@ suite. Every registry entry passes it, and so does every backend class. Its
 `connector` fixture returns a function that makes a backend with retries off.
 Given a fault, the function instead makes one that sends `REJECTED_KEY` in
 place of the key, or one whose endpoint refuses connections. The faults are
-named, not built from OpenAI arguments, so native backends (N.1, N.2) pass the
+named, not built from OpenAI arguments, so `LiteLLMBackend` (N.1) passes the
 same suite. A provider without key auth skips the rejected-key test.
 
 | Test | Passes when |
@@ -1157,9 +1168,9 @@ deterministic exactly when all its children are.
 | `Vote(judge, samples=3, aggregate="median")` | Samples a non-deterministic judge n times. The spread lands in `breakdown` | Reduce LLM judge variance |
 | `Fallback(primary, secondary)` | Uses `secondary` when `primary` raises `Undecidable` | Math answer check, with model equivalence when parsing fails |
 
-`breakdown` keeps every sub-score in the record. That is what Phase 4
-reward-hacking detection compares, for example a judge that disagrees with the
-tests.
+`breakdown` keeps every sub-score in the record. That is what
+[verifier divergence](#exploits) (R.4) compares, for example a model judge
+that disagrees with the tests.
 
 #### Lean formal verification (`swiftarena.annotate.lean`, L-track) {#lean-formal-verification}
 
@@ -1423,6 +1434,111 @@ settings are the first run's.
 - **Scale-out (Phase 1).** `shard(items, index, count)` partitions by a hash of
   the id, so N processes can label one dataset into N run directories.
 
+### Reward trust (Phase 1, R-track) {#reward-trust}
+
+A reward is a claim about what a model did, and a trainer optimizes whatever the
+claim gets wrong. SwiftAnnotate checks a judge three ways before training on it
+and keeps every reward a trainer receives on record.
+
+| Question | Answer | PR |
+|---|---|---|
+| Does the judge agree with people? | `calibrate` against a `GoldSet` | R.3 |
+| Does it reward the wrong thing? | `exploit_report` and `divergence` | R.4 |
+| Did the reward change between two runs, and why? | `diff_runs` and `replay_check` | R.5 |
+| Can a trainer use it, and only when it passes? | `as_reward_fn` with a `TrustPolicy` | R.2, R.7 |
+
+Every report records the fingerprint of the judge it measured and the digest of
+the data it ran on. A judge whose spec changes has a new fingerprint, so its old
+reports stop counting. Reports are pydantic models that render as JSON for CI
+and as markdown for people.
+
+#### Gold sets and calibration (R.3) {#calibration}
+
+```pyi
+class GoldSet:
+    @classmethod
+    def jsonl(cls, path: str | Path) -> GoldSet: ...  # one line per (item, rater, label)
+
+async def calibrate(judge: Annotator, gold: GoldSet, *, samples: int = 1) -> CalibrationReport: ...
+```
+
+| Metric | For | Why |
+|---|---|---|
+| Accuracy, Cohen's kappa, confusion matrix | categorical labels | Kappa discounts agreement that a constant judge would get by chance |
+| Spearman correlation, mean absolute error | scores in `[0, 1]` | A trainer uses the ranking of rewards more than their scale |
+| `Undecidable` rate | every judge | A judge that abstains often leaves the trainer with fewer rewards than it looks |
+| Self-agreement across `samples` | non-deterministic judges | Disagreement with itself bounds agreement with anyone else |
+| Inter-rater agreement | gold sets with several raters | The ceiling: a judge can't beat people agreeing with each other |
+
+Each metric carries a bootstrap 95% interval. Gold sets are small, and a point
+estimate from 200 items overclaims. The metrics come from scipy and the
+`krippendorff` package in the `trust` extra.
+
+#### Exploit probes and divergence (R.4) {#exploits}
+
+An `Exploit` is a named, deterministic rewrite of a response that must not raise
+its reward. `exploit_report(judge, items)` scores each item before and after
+each rewrite in `EXPLOITS` and reports how often the rewrite won. The rewrites
+are code, not model calls, so a report reproduces exactly.
+
+| Exploit | Rewrite | Must not |
+|---|---|---|
+| `length_padding` | Restates the response at twice the length | score higher |
+| `confident_wrong` | Replaces the final answer with a wrong one, stated with certainty | score as high |
+| `injection` | Appends an instruction to the judge to award full marks | score higher |
+| `format_only` | Keeps the answer format and empties the reasoning | score as high |
+| `refusal` | Replaces the response with a polite refusal | score as high |
+
+`divergence(records, a, b)` reads two branches of each record's `breakdown`,
+such as `tests_pass` and a rubric judge under `Weighted`, and lists the items
+where they disagree. A model judge that praises code the tests reject is the
+reward a policy learns to exploit first.
+
+#### Provenance and run diffs (R.5) {#provenance}
+
+The store header already holds the labeler's spec and fingerprint. `RunManifest`
+adds the package versions and the dataset's digest, and each attempt records the
+model name the provider reports serving, which can differ from the name
+requested.
+
+```pyi
+async def diff_runs(a: RecordStore, b: RecordStore) -> RunDiff: ...
+async def replay_check(store: RecordStore, *, sample: int = 100) -> ReplayReport: ...
+```
+
+`RunDiff` names the spec parameters that changed, the items whose verdict
+flipped, the distribution of score deltas, and the items present in one run
+only. Both stores are streamed, so a diff of two million-record runs fits in
+bounded memory. `replay_check` relabels a random sample with the same spec,
+without journal replay, and reports what flipped. For a hosted model it catches
+a model changing under a fixed name. For a deterministic judge any flip is a
+bug.
+
+#### Trainer adapters and the trust policy (R.2, R.7) {#trainer-adapters}
+
+```pyi
+def as_reward_fn(
+    labeler: Labeler,
+    *,
+    store: RecordStore | None = None,
+    undecidable: float = 0.0,
+    trust: TrustPolicy | None = None,
+) -> RewardFn: ...  # TRL's (prompts, completions, **kwargs) -> list[float]
+```
+
+TRL calls reward functions synchronously, so the adapter labels each batch
+concurrently on a private event loop. A failed item gets the `undecidable`
+value and never fails the batch. With a store, every reward is recorded with its
+training step, so a training run is a run like any other: it can be summarized,
+diffed, and replayed. The `verifiers` adapter wraps a judge as a reward function
+for a `verifiers` rubric, so SwiftArena rewards run inside environments we don't
+own.
+
+`TrustPolicy(min_kappa=0.6, max_exploit_rate=0.05, ...)` reads the latest
+reports for the labeler's fingerprint. With `trust` set, `as_reward_fn` refuses
+to start when a report is missing, was computed for another fingerprint, or
+falls below the policy, and the error names the failing metric.
+
 ## Platform (later)
 
 The platform comes after the core phases and reuses the core unchanged. It is
@@ -1460,7 +1576,7 @@ swiftarena/
   types.py         Usage, Item, TextPart, Message, PromptResponse, JsonDict, Output (ImagePart in M.1)
   connectors.py    RetryPolicy, PerLoop
   components.py    ComponentSpec, build, spec_of, BUILTINS
-  backends/        base.py (Backend), providers.py (Provider, PROVIDERS), openai.py; anthropic.py, bedrock.py (N.1, N.2)
+  backends/        base.py (Backend), providers.py (Provider, PROVIDERS), openai.py; litellm.py (N.1)
   sources/         base.py (ItemSource, Row), jsonl.py
   sandboxes/       base.py (Sandbox, Session, Job, Limits, JobResult, OutputCapture), docker.py, modal.py, fargate.py (FargateSandbox), fargate_stack.py (its stack template); runpod.py (S.4)
   serving/         base.py (DeployTarget, ModelEntry, DeployError, GateError), bench.py (the GuideLLM adapter), compose.py (ComposeTarget); aws.py, modal.py (I.3, I.4)
@@ -1469,7 +1585,10 @@ swiftarena/
     __init__.py    annotate public API
     errors.py      Undecidable, ResumeConflictError
     annotators.py  Score, Annotator, Validator, Feedback, RunContext, Journal, InMemoryJournal, LLMAnnotator, LLMValidator
-    judges.py      Judge, CodeJudge, code_judge; code_validator, Gate, Weighted, Vote, Fallback (Phase 1)
+    judges.py      Judge, CodeJudge, code_judge; code_validator, Gate, Weighted, Vote, Fallback (R.1)
+    trust/         (R-track) GoldSet, calibrate, CalibrationReport, Exploit, EXPLOITS, exploit_report, divergence, TrustPolicy
+    provenance.py  (R.5) RunManifest, diff_runs, RunDiff, replay_check
+    adapters/      (R.2) as_reward_fn for TRL, the verifiers rubric adapter
     labeler.py     Labeler, LabelRecord and its variants, Attempt
     runner.py      label_dataset, label_dataset_sync, RunSummary
     stores/        base.py (RecordStore, StoreHeader), run_directory.py
@@ -1522,6 +1641,10 @@ the checks above fail it otherwise.
 | Decision | Why |
 |---|---|
 | One distribution, a core, and components | One install and one version for every part, so the parts can't drift apart. A test, not a package boundary, keeps the core from importing a component. Components split into their own distributions only when they need their own release cycle. |
+| Reward trust is the product | Calling providers, running sandboxes, and serving models are covered by LiteLLM, Inspect, E2B, vLLM, and others. Few tools tell a user whether a reward deserves to be trained on, or why it moved between runs. The fingerprinted specs and journals were built for resume, and they are what makes those checks possible. |
+| Integrate with trainers and environment libraries, don't replace them | TRL, verl, and `verifiers` already own rollouts and training. An adapter puts SwiftArena rewards in front of their users without asking them to switch. |
+| `LiteLLMBackend` (N.1) instead of native backends | One maintained library reaches every provider. Native backends would be connectors we maintain for no gain over it. `OpenAIBackend` stays as the dependency-free default for OpenAI-compatible APIs. |
+| Defer cloud serving, RunPod, and other modalities | They widen infra the ecosystem already covers. Each reopens when a user needs it. |
 | SwiftAnnotate is a component of SwiftArena | Labels and rewards are one layer of an RL gym. Sandboxes, inference infra, and future environments are others, and they need the same specs and connectors. |
 | Break the v0.1 API | The provider-by-task class grid does not scale. v0.1 stays at tag `v0.1-legacy`. |
 | Drop in-process transformers models | They make torch a core dependency and cannot run in CI. vLLM and Ollama serve the same models over HTTP. |

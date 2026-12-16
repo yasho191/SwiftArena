@@ -1,6 +1,6 @@
 # Architecture
 
-Fourteen sections, ordered from the outside in. Each one answers a single
+Fifteen sections, ordered from the outside in. Each one answers a single
 question. Read the "Notice" box under each diagram. It points out the design
 decision the picture shows. [Design](design.md) holds the interfaces and tables
 behind each picture.
@@ -8,8 +8,9 @@ behind each picture.
 ## Where SwiftArena fits in an RL gym
 
 An agent acts in an environment and leaves behind trajectories. SwiftAnnotate,
-the annotation component of SwiftArena, turns them into training signal. The
-trainer consumes that signal and updates the policy. SwiftAnnotate runs on the
+the annotation component of SwiftArena, turns them into training signal and
+checks that signal before the trainer uses it. The trainer consumes it and
+updates the policy. SwiftAnnotate runs on the
 SwiftArena core, which holds what every component shares: model backends,
 sandboxes, inference infra, and component specs.
 
@@ -24,23 +25,55 @@ flowchart TB
   end
   subgraph arena["SwiftArena"]
     direction TB
-    sa["<b>SwiftAnnotate</b><br/>rewards · preferences · step labels · QA"]:::hero
+    sa["<b>SwiftAnnotate</b><br/>rewards · trust checks · provenance"]:::hero
     core["<b>Core</b><br/>backends · sandboxes · inference infra · specs"]
     sa -- uses --> core
   end
   env == "recorded trajectories" ==> sa
-  sa == "labeled dataset" ==> trainer["Trainer<br/>TRL · verl · OpenRLHF"]
-  sa -. "Phase 3: online reward fn" .-> trainer
+  sa == "labeled dataset" ==> trainer["Trainer<br/>TRL · verl · verifiers"]
+  sa -. "R.2: online reward fn" .-> trainer
   trainer -- "new weights" --> policy
   classDef hero fill:#3b6fd8,color:#fff,stroke:#2a56b0,stroke-width:2px
 ```
 
 !!! note "Notice"
 
-    - SwiftArena never trains. SwiftAnnotate only produces labels and rewards,
-      so it works with any trainer.
-    - Offline first (solid arrows). The dotted online path in Phase 3 reuses the
-      same components.
+    - SwiftArena never trains or runs environments. It produces rewards and
+      checks them, so it works with any trainer.
+    - Offline first (solid arrows). The dotted online path (R.2) reuses the
+      same components, and records every reward the trainer receives.
+
+## How a judge earns trust
+
+A judge is measured before a trainer may use it, and every measurement is tied
+to the judge's fingerprint. See [Reward trust](design.md#reward-trust) in the
+design.
+
+```mermaid
+flowchart LR
+  judge["<b>Judge</b><br/>fingerprint f"]:::hero
+  gold[("gold set<br/>human labels")]
+  judge --> cal["<b>calibrate</b> · R.3<br/>kappa · correlation · intervals"]
+  gold --> cal
+  judge --> exp["<b>exploit_report</b> · R.4<br/>padding · injection · refusal"]
+  judge --> rep["<b>replay_check</b> · R.5<br/>flips on a resample"]
+  cal & exp & rep --> reports[("reports for f")]
+  reports --> policy{"<b>TrustPolicy</b> · R.7<br/>clears the bar?"}
+  policy -- yes --> fn["<b>as_reward_fn</b> · R.2"]
+  policy -- no --> stop["refuses to start,<br/>names the metric"]:::bad
+  fn --> trainer["Trainer"]
+  fn --> store[("every reward<br/>on record")]
+  store --> diff["<b>diff_runs</b> · R.5<br/>what changed, which items moved"]
+  classDef hero fill:#3b6fd8,color:#fff,stroke:#2a56b0,stroke-width:2px
+  classDef bad fill:#fdecea,stroke:#c62828,color:#1f2328
+```
+
+!!! note "Notice"
+
+    - A report vouches for one fingerprint. Change the judge's model, prompt, or
+      version, and it has to earn trust again.
+    - The checks are cheap next to a training run. A judge that rewards padding
+      is caught on a few hundred items, not after a policy has learned it.
 
 ## The layers, top to bottom
 
@@ -62,8 +95,7 @@ flowchart TB
     items[("item source<br/>text · agent trajectories<br/>later: images · audio · video")]
     be["<b>Backend</b><br/>structured output · retries"]
     oa["OpenAIBackend"]
-    an["AnthropicBackend"]
-    br["BedrockBackend"]
+    ll["LiteLLMBackend · N.1"]
   end
   run -- reads --> items
   run -- writes --> dir
@@ -71,11 +103,10 @@ flowchart TB
   labeler --> ann & val
   ann --> be
   val --> be
-  be --> oa & an & br
+  be --> oa & ll
   oa --> hosted["hosted APIs<br/>OpenAI · Gemini · Groq · Together · …"]
   oa --> selfhosted["self-hosted<br/>vLLM · SGLang · Ollama"]
-  an --> anthropic["Anthropic API"]
-  br --> bedrock["AWS Bedrock"]
+  ll --> others["every other provider<br/>Anthropic · Bedrock · Vertex · Azure · …"]
   selfhosted -.- infra["infra/<br/>we operate these"]:::ops
   classDef main fill:#eef3fc,stroke:#3b6fd8,color:#1f2328
   classDef ops fill:#fff4e5,stroke:#d9822b,color:#1f2328
@@ -494,7 +525,7 @@ flowchart LR
   reg --> s3["tool_call<br/>forced function call"]
   s1 & s2 & s3 --> parse["pydantic validation<br/>OutputParseError if invalid"]
   contract["BackendContract<br/>Ollama in CI · hosted nightly"] -. "a provider enters the table<br/>only after passing" .-> reg
-  native["AnthropicBackend · BedrockBackend<br/>native APIs, same error tree"] --> parse
+  native["LiteLLMBackend · N.1<br/>every other provider, same error tree"] --> parse
 ```
 
 !!! note "Notice"
@@ -677,16 +708,23 @@ flowchart TB
   subgraph track["Infra and provider track"]
     direction LR
     i1["I.1 DeployTarget + Compose"]:::ops --> i2["I.2 contract suite"]:::ops
-    i2 --> n1["N.1 Anthropic"]
-    i2 --> n2["N.2 Bedrock"]
-    i2 --> i3["I.3 AWS"]:::ops
-    i2 --> i4["I.4 Modal"]:::ops
+    i2 --> n1["N.1 LiteLLM"]
+    i2 --> i3["I.3 AWS"]:::blocked
+    i2 --> i4["I.4 Modal"]:::blocked
   end
   subgraph sbtrack["Sandbox track"]
     direction LR
     s1["S.1 base + Docker"]:::ops --> s2["S.2 Modal"]:::ops
     s1 --> s3["S.3 AWS Fargate"]:::ops
     s1 --> s4["S.4 RunPod"]:::blocked
+  end
+  subgraph rtrack["Reward trust track · Phase 1"]
+    direction LR
+    r1["R.1 combinators"]:::trust --> r2["R.2 trainer adapters"]:::trust
+    r1 --> r3["R.3 calibration"]:::trust --> r4["R.4 exploits"]:::trust
+    r2 --> r5["R.5 provenance"]:::trust
+    r2 & r4 --> r7["R.7 trust policy"]:::trust
+    r1 --> r6["R.6 trajectories"]:::trust
   end
   subgraph leantrack["Lean track"]
     direction LR
@@ -698,6 +736,8 @@ flowchart TB
   p07 ==> i1
   p07 ==> s1
   s1 ==> l1
+  s1 ==> r1
+  classDef trust fill:#eef3fc,stroke:#3b6fd8,color:#1f2328
   classDef ops fill:#fff4e5,stroke:#d9822b,color:#1f2328
   classDef blocked fill:#f1f1f1,stroke:#999,color:#666,stroke-dasharray:4 3
   classDef code fill:#e0f2f1,stroke:#00796b,color:#12312e
@@ -705,8 +745,9 @@ flowchart TB
 
 !!! note "Notice"
 
-    - 0.1 to 0.8 are built. With every connector on a family base, the serving
-      and sandbox tracks run in parallel.
-    - Native Anthropic and Bedrock backends wait for the contract suite, so they
-      are proven the same way as everything else.
+    - 0.1 to 0.8, S.1 to S.3, I.1, and I.2 are built. The reward trust track is
+      next, because it is what SwiftArena offers that other tools don't.
+    - Grey boxes are deferred. They widen infra the ecosystem already covers.
+    - `LiteLLMBackend` waits for the contract suite, so it is proven the same
+      way as everything else.
 

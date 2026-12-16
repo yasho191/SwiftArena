@@ -3,23 +3,33 @@
 ![SwiftArena](https://github.com/yasho191/SwiftArena/blob/main/assets/swiftarena-logo.png?raw=true)
 
 <!-- --8<-- [start:about] -->
-SwiftArena is an open-source, self-hostable RL gym framework for LLM agents. It
-provides the parts of an RL gym that live outside the trainer, in two parts:
+SwiftArena is an open-source, self-hostable reward layer for RL on LLM agents.
+A trainer optimizes whatever its reward gets wrong, so SwiftArena produces
+rewards and then checks them before a policy learns from them.
 
-- The core, `swiftarena`, holds what every gym component needs: types,
-  component specs, and connectors to models, datasets, sandboxes, and inference
-  infra. Models are reached through any OpenAI-compatible API, hosted or
-  self-hosted, such as OpenAI, vLLM, SGLang, or Ollama. Untrusted code runs in
-  Docker sandboxes with no network.
-- SwiftAnnotate, `swiftarena.annotate`, is the labeling and reward component. It
-  turns model outputs into training signal: rewards from code judges and LLM
-  judges, labels, and the checks on those labels. Every record keeps the models,
-  prompts, and settings that produced it, and a crashed run resumes where it
-  stopped.
+What works today:
 
-SwiftArena doesn't train. TRL, verl, or OpenRLHF train on the rewards and
-datasets that it produces. Text comes first. Prompt and response pairs work
-today, and agent trajectories come next.
+- Rewards from code judges and LLM judges, through SwiftAnnotate
+  (`swiftarena.annotate`). Every record keeps the models, prompts, and settings
+  that produced it, and a crashed run resumes where it stopped.
+- Models through any OpenAI-compatible API, hosted or self-hosted, such as
+  OpenAI, vLLM, SGLang, or Ollama, with a Compose stack to serve open models
+  on your own GPU.
+- Untrusted code in sandboxes with no network, on Docker, Modal, or AWS Fargate.
+
+What comes next, in the [roadmap](https://yasho191.github.io/SwiftArena/roadmap/):
+
+- Calibration of a judge against human labels, with confidence intervals.
+- Exploit probes that catch a judge rewarding padding, injected instructions,
+  or confident wrong answers.
+- Diffs between two reward runs, down to the component that changed and the
+  items it moved.
+- Reward functions for TRL and the `verifiers` library that record every reward
+  and refuse to start on a judge that hasn't passed its checks.
+
+SwiftArena doesn't train or run environments. TRL, verl, OpenRLHF, and
+`verifiers` do, on the rewards and datasets that SwiftArena produces. Text comes
+first. Prompt and response pairs work today, and agent trajectories come next.
 
 ## Install
 

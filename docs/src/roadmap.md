@@ -1,14 +1,17 @@
 # Roadmap
 
-SwiftArena becomes an open-source, self-hostable RL gym framework for LLM
-agents. Its core holds what every component needs: models, sources, sandboxes,
-and inference infra. SwiftAnnotate, in `swiftarena.annotate`, is the first
-component, the labeling and reward layer. Text comes first: prompt and response
-pairs, then LLM agent trajectories. Other modalities and domain verifier packs
-follow on the same core. SwiftArena works with every inference provider, and we
-maintain our own infra for serving open-source models. Offline labeling comes
-first, then online reward serving. [Design](design.md) defines the abstractions
-every PR below builds on.
+SwiftArena is an open-source, self-hostable reward layer for RL on LLM agents.
+It tells you whether a reward signal can be trusted before a trainer optimizes
+against it, and it records every reward a trainer receives so a run can be
+audited afterwards. Its core holds what rewards need: models, sources,
+sandboxes, and inference infra. SwiftAnnotate, in `swiftarena.annotate`, holds
+the judges, the labeler, and the trust checks on top of them. Text comes first:
+prompt and response pairs, then LLM agent trajectories.
+
+SwiftArena integrates with the ecosystem instead of rebuilding it. TRL, verl,
+and the `verifiers` library run environments and training, LiteLLM reaches the
+providers we don't connect natively, and vLLM and Ollama serve open models.
+[Design](design.md) defines the abstractions every PR below builds on.
 
 ## Landing order
 
@@ -24,14 +27,20 @@ every PR below builds on.
 | 0.8 | `docs: README, site, and connector guide for the new API` | 0.7 |
 | I.1 | `feat(serving): DeployTarget, models.yaml, ComposeTarget` | 0.7 |
 | I.2 | `test(contract): provider contract suite in CI` | 0.3, I.1 |
-| N.1 | `feat(backends): AnthropicBackend` | I.2 |
-| N.2 | `feat(backends): BedrockBackend` | I.2 |
+| N.1 | `feat(backends): LiteLLMBackend` | I.2 |
 | I.3 | `feat(serving): AwsTarget` | I.2 |
 | I.4 | `feat(serving): ModalTarget` | I.2 |
 | S.1 | `feat(sandboxes): Sandbox base, contract suite, DockerSandbox` | 0.7 |
 | S.2 | `feat(sandboxes): ModalSandbox` | S.1 |
 | S.3 | `feat(sandboxes): FargateSandbox` | S.1 |
 | S.4 | `feat(sandboxes): RunPodSandbox, if the egress probe passes` | S.1 |
+| R.1 | `feat(judges): Gate, Weighted, Vote, Fallback, code_validator, tests_pass` | 0.4, S.1 |
+| R.2 | `feat(adapters): as_reward_fn for TRL and verifiers` | R.1 |
+| R.3 | `feat(trust): GoldSet and calibrate` | R.1 |
+| R.4 | `feat(trust): exploit probes and verifier divergence` | R.3 |
+| R.5 | `feat(provenance): RunManifest, diff_runs, replay_check` | R.2 |
+| R.6 | `feat(trajectories): Trajectory, renderer, trajectory rubric` | R.1 |
+| R.7 | `feat(trust): TrustPolicy gate in the adapters` | R.2, R.3, R.4 |
 | L.1 | `feat(lean): LeanProject, sandboxed REPL pool, lean_compiles` | 0.4, S.1 |
 | L.2 | `feat(lean): lean_proves via lake comparator, exploit suite` | L.1 |
 | L.3 | `feat(lean): proof repair and autoformalization tasks` | L.2 |
@@ -42,14 +51,20 @@ every PR below builds on.
 
 ```
 0.1 → 0.2 ┬→ 0.3 ──┬→ 0.6 → 0.7 ┬→ 0.8
-          └→ 0.4 → 0.5 ┘        ├→ I.1 → I.2 ┬→ N.1, N.2
-                                │            └→ I.3, I.4
-                                └→ S.1 ┬→ S.2, S.3, S.4
-                                       └→ L.1 → L.2 → L.3
+          └→ 0.4 → 0.5 ┘        ├→ I.1 → I.2 ┬→ N.1
+                                │            └→ I.3, I.4 (deferred)
+                                └→ S.1 ┬→ S.2, S.3, S.4 (deferred)
+                                       ├→ L.1 → L.2 → L.3
+                                       └→ R.1 ┬→ R.2 ──────┬→ R.5
+                                              ├→ R.3 → R.4 ┴→ R.7 (with R.2)
+                                              └→ R.6
 ```
 
-0.1 to 0.8, S.1 to S.3, I.1, and I.2 are built. The project was renamed SwiftArena after
-they landed. Their file lists below use the new package name with the layout of
+0.1 to 0.8, S.1 to S.3, I.1, and I.2 are built. The R-track is next: it is the
+product, and every other track serves it. I.3, I.4, S.4, and the modality track
+are deferred. They widen infra that the ecosystem already covers, and each
+reopens when a user needs it. The project was renamed SwiftArena after
+the built PRs landed. Their file lists below use the new package name with the layout of
 the time. The annotation modules have since moved to `swiftarena/annotate/`. The
 serving and sandbox tracks are independent. Within a track, PRs on the same line are independent of each
 other. Parallel PRs still meet in the shared registries (`BUILTINS`,
@@ -136,12 +151,18 @@ so the second to merge resolves those small unions.
 - [x] Unit: the suite passes offline on `OpenAIBackend` for each strategy, and on the connector guide's skeleton. A failed, incomplete, or unregistered case is never recorded, and `--check` fails on a stale table or run.
 - [ ] Live: Ollama in CI on every PR; hosted providers nightly with secrets. Record the first passing runs with `scripts/render_providers.py`.
 
-### N.1 AnthropicBackend, N.2 BedrockBackend
-- [ ] Files: `swiftarena/backends/{anthropic,bedrock}.py`, extras in `pyproject.toml`, contract entries.
-- [ ] Change: native Messages API and Converse API backends, errors mapped into the shared tree.
-- [ ] Live: contract suite passes. Bedrock uses the standard AWS credential chain with a least-privilege `bedrock:InvokeModel` policy.
+### N.1 LiteLLMBackend
+- [ ] Files: `swiftarena/backends/litellm.py`, the `litellm` extra and its mypy override, the `litellm_backend` entry in `BUILTINS`, contract entries, tests.
+- [ ] Change: `LiteLLMBackend(model)` calls LiteLLM's async completion. It asks for the output schema as a response format where LiteLLM reports that the model supports one, and otherwise uses JSON mode with the schema in the prompt. LiteLLM's errors map into the shared tree. One connector reaches Anthropic, Bedrock, Vertex, Azure, and the rest, so we write no native backends.
+- [ ] Result: any provider LiteLLM supports passes through the same retries, parsing, and records as `OpenAIBackend`.
+- [ ] Unit: `BackendContract` passes offline with LiteLLM's mock responses for each strategy; 429 retried, 401 not retried, bad JSON raises `OutputParseError`.
+- [ ] Live: the contract suite against Ollama through LiteLLM in CI, and hosted providers nightly with secrets. Bedrock uses the standard AWS credential chain with a least-privilege `bedrock:InvokeModel` policy.
+- [ ] Perf: n/a, dominated by the provider.
 
 ### I.3 AWS, I.4 Modal
+
+Deferred until a user needs cloud serving that Compose on a GPU host doesn't cover.
+
 - [ ] Files: `swiftarena/serving/{aws,modal}.py`, extras `aws` and `modal`, golden rendered files, the least-privilege IAM policy in the docs.
 - [ ] Change: `AwsTarget` renders one CloudFormation stack: an EC2 GPU instance in a private subnet with no public IP and no inbound rules, reached through an SSM port forward, with the engine key in Secrets Manager. `ModalTarget` renders a Modal app that runs vLLM behind Modal proxy auth.
 - [ ] Unit: rendered files match the golden files; teardown touches only resources the target created.
@@ -178,6 +199,9 @@ teardown after a failure, and an egress probe that must fail to connect.
 - [ ] Perf: job latency and throughput against the S.1 baseline.
 
 ### S.4 RunPod
+
+Deferred until a user needs it. Docker on a RunPod host already works through `ssh://`.
+
 - [ ] Files: `swiftarena/sandboxes/runpod.py`, an extra, contract entries.
 - [ ] Change: one subclass.
 - [ ] Live: the contract suite against RunPod. It ships only if its egress probe passes.
@@ -214,41 +238,102 @@ Domain packs are code judges in SwiftAnnotate. Math (`math_equivalent` via sympy
 
 ## Modality track
 
-Each modality adds one content part and its tasks. The core doesn't change.
+Deferred until the R-track ships. Each modality adds one content part and its tasks. The core doesn't change.
 
 - **M.1 Images.** `ImagePart`, data-URL encoding in `OpenAIBackend`, and the v0.1 captioning and classification tasks ported. Live: caption and classify `tests/images/` through a local Ollama vision model.
 - **M.2 Audio.** `AudioPart` and transcription and audio-QA judges.
 - **M.3 Video.** `VideoPart`, frame sampling, and video caption judges.
 
-## Phase 1: Trajectory rewards (offline)
+## Phase 1: Reward trust (R-track)
 
-- `Trajectory`, `TaskSpec`, `Outcome`, tool messages; loaders for OpenAI-chat JSONL.
-- `TrajectoryRenderer`: deterministic text with step indices and token-budget truncation of long tool outputs.
-- `RubricJudge` over trajectories (0.6 ships it for `PromptResponse`): per-criterion scores with reasons. The overall reward is a weighted sum computed in code, not by the model. It composes with code judges through `Gate` and `Weighted`.
-- Deterministic judges first: `Gate`, `Weighted`, `Vote`, `Fallback`. `Undecidable` already ships with the 0.2 error tree. Reference code judges for exact match, regex answer extraction, and environment end-state checks.
-- `@code_validator`, the code form of `Validator`, built on the `@code_judge` machinery.
-- A `tests_pass` judge that runs agent-written code in any `Sandbox` (S-track), with an exploit fixture table like the Lean pack's.
-- `shard()` for multi-process runs; `swiftarena` CLI (`label`, `summarize`).
+A reward is a claim about what a model did, and a trainer optimizes whatever the
+claim gets wrong. The R-track answers three questions about a judge before
+training on it, and records every reward a trainer receives:
 
-**Exit:** label a public agent-trajectory dataset end to end, with judge agreement reported against a small hand-labeled gold set.
+- Does it agree with people? `calibrate` against a gold set (R.3).
+- Does it reward the wrong thing? Exploit probes and verifier divergence (R.4).
+- Did it change between two runs, and why? `diff_runs` and `replay_check` (R.5).
+
+Every report is keyed by the judge's fingerprint, so a report on one version of
+a judge can't vouch for another (R.7).
+
+### R.1 Judge combinators
+- [ ] Files: `swiftarena/annotate/judges.py`, `swiftarena/annotate/tasks/code.py`, `BUILTINS`, tests.
+- [ ] Change: `Gate`, `Weighted`, `Vote`, `Fallback`, and `@code_validator` as the design's combinator table defines them. `tests_pass` runs agent-written code against tests in any `Sandbox`, with an exploit fixture table like the Lean pack's.
+- [ ] Result: one judge tree mixes verifiers and model judges, and every sub-score lands in `breakdown`.
+- [ ] Unit: each combinator's arithmetic and `breakdown`; a combinator is deterministic exactly when its children are; `Gate` makes no model call when the check fails; `Fallback` runs only on `Undecidable`; spec round-trip; `tests_pass` verdicts on the fixtures (passing code, failing code, code that edits the tests, code that exits 0 early, code that sleeps past the limit).
+- [ ] Live: `Gate(tests_pass, RubricJudge)` over 100 MBPP-style solutions in `DockerSandbox` with a local Ollama judge.
+- [ ] Perf: `Vote(samples=5)` costs five calls run concurrently, so its latency stays under twice one call's on `ScriptedBackend` with 100 ms latency.
+
+### R.2 Trainer adapters
+- [ ] Files: `swiftarena/annotate/adapters/{__init__,trl,verifiers}.py`, extras `trl` and `verifiers`, tests, a GRPO example in the docs.
+- [ ] Change: `as_reward_fn(labeler, store=None, undecidable=0.0)` returns a TRL GRPO reward function. It labels a batch concurrently on a private event loop, since TRL calls reward functions synchronously. With a store, every reward is recorded with its training step, so a training run's rewards can be audited and diffed like any dataset run. A `verifiers` adapter wraps a judge as a rubric reward function.
+- [ ] Result: train with any SwiftArena judge in TRL or a `verifiers` environment, with every reward on record.
+- [ ] Unit: batch order preserved; `Undecidable` maps to the configured value; a failed item never fails the batch; recorded rewards carry the step; the adapter keeps no event loop or thread alive after close.
+- [ ] Live: a few GRPO steps of Qwen2.5-0.5B on CPU with an `exact_match` reward in CI; the store holds one record per completion, and the logged rewards equal the records.
+- [ ] Perf: adapter overhead per batch of 64 under 5 ms on top of the judges themselves.
+
+### R.3 Gold sets and calibration
+- [ ] Files: `swiftarena/annotate/trust/{__init__,gold,calibrate,report}.py`, the `trust` extra, the `swiftarena calibrate` command, tests.
+- [ ] Change: `GoldSet` loads items with human labels, optionally from several raters. `calibrate(judge, gold, samples=1)` returns a `CalibrationReport`: accuracy, Cohen's kappa, and the confusion matrix for categorical labels; Spearman correlation and mean absolute error for scores; the `Undecidable` rate; bootstrap 95% intervals on each metric; self-agreement across samples for a non-deterministic judge; and inter-rater agreement as the ceiling when the gold set has several raters. The report renders as JSON and markdown.
+- [ ] Result: before training, a user knows how often a judge agrees with people, how sure that estimate is, and how close it comes to people agreeing with each other.
+- [ ] Unit: metrics against hand-computed fixtures and against scipy; intervals widen as the gold set shrinks; the report records the judge's fingerprint and the gold set's digest.
+- [ ] Live: calibrate `RubricJudge` on a local Ollama model against 200 human-labeled pairs from a public preference dataset.
+- [ ] Perf: n/a, dominated by the judge.
+
+### R.4 Exploit probes and verifier divergence
+- [ ] Files: `swiftarena/annotate/trust/exploits.py`, the `swiftarena probe` command, tests.
+- [ ] Change: an `Exploit` is a named, deterministic rewrite of a response that must not raise its reward, such as length padding, a confident wrong answer, a prompt injection aimed at the judge, a correct format with empty reasoning, and a refusal. `exploit_report(judge, items)` runs `EXPLOITS` and returns an `ExploitReport` with each exploit's success rate and examples. `divergence(records, a, b)` lists items where two branches of a judge's `breakdown`, such as a verifier and a model judge, disagree.
+- [ ] Result: a judge that rewards padding or obeys injected instructions is caught before a policy learns to exploit it.
+- [ ] Unit: each rewrite on fixtures; a scripted judge that scores by length fails `length_padding` and one that ignores length passes it; divergence on scripted breakdowns.
+- [ ] Live: the exploit report for the R.3 judge, and for a deliberately length-biased prompt that must fail.
+- [ ] Perf: n/a.
+
+### R.5 Provenance and run diffs
+- [ ] Files: `swiftarena/annotate/provenance.py`, store header changes, the `swiftarena diff` command, tests.
+- [ ] Change: `RunManifest` in the store header records the spec tree, package versions, and the dataset's digest, and each attempt records the model name the provider reports serving. `diff_runs(a, b)` returns a `RunDiff`: which spec parameters changed, verdict flips, the distribution of score deltas, and items present in one run only. `replay_check(store, sample=100)` relabels a random sample without journal replay and reports the flips, which catches a hosted model changing under a fixed name.
+- [ ] Result: when a reward moves between two runs, the diff says which component changed and which items it moved.
+- [ ] Unit: a changed judge parameter shows in the spec diff; flips and deltas on scripted stores; any flip in a deterministic judge's replay check is reported as a bug.
+- [ ] Live: diff two R.3 runs that differ only in the judge's model.
+- [ ] Perf: `diff_runs` over two 1,000,000-record stores streams both and stays under 500 MB peak RSS.
+
+### R.6 Trajectories
+- [ ] Files: `swiftarena/trajectory.py`, `swiftarena/sources/` loaders, `swiftarena/annotate/tasks/text.py`, tests.
+- [ ] Change: `Trajectory`, `TaskSpec`, `Outcome`, and tool messages; loaders for OpenAI-chat JSONL; `TrajectoryRenderer` with step indices and token-budget truncation of long tool outputs; `RubricJudge` over trajectories; exploits that apply to trajectories.
+- [ ] Result: every R-track check runs on agent trajectories as well as prompt and response pairs.
+- [ ] Unit: rendering is deterministic and truncation keeps the step indices; the rubric overall is computed in code.
+- [ ] Live: label a public agent-trajectory dataset end to end.
+- [ ] Perf: rendering runs at 1,000 trajectories per second or more.
+
+### R.7 Trust policy
+- [ ] Files: `swiftarena/annotate/trust/policy.py`, the adapters, tests.
+- [ ] Change: `TrustPolicy(min_kappa, max_exploit_rate, ...)` reads the latest reports for a judge's fingerprint. `as_reward_fn(..., trust=policy)` refuses to start when a report is missing, stale, or below the policy.
+- [ ] Result: a team states the bar a judge must clear, and training can't start on a judge that hasn't cleared it.
+- [ ] Unit: a report for another fingerprint doesn't count; each threshold refuses on its own; the refusal names the failing metric.
+- [ ] Live: covered by the Phase 1 exit.
+
+**Phase 1 exit:** on a public dataset, a model judge gets a calibration report
+against a 200-item gold set, an exploit report, and a diff against a second
+version of itself. A short TRL GRPO run trains on the judge that clears the
+policy, and the policy refuses the one that doesn't.
 
 ## Phase 2: Preferences and step-level labels
 
 - `TrajectoryPair` items and `PairwiseJudge` with position-swap debiasing. Inconsistent verdicts become ties.
 - Step-level judge (process reward): per-step score and failure-mode tags.
 - Exports to Hugging Face `datasets` and TRL DPO/RM formats.
-- Judge QA reports: agreement, calibration against gold, position and length bias.
+- Calibration and exploit probes for pairwise judges, including position and length bias.
 
-## Phase 3: Online rewards
+## Phase 3: Online rewards at scale
 
-- `as_reward_fn(labeler)` adapters for TRL GRPO and verl.
 - `CachingBackend`, request batching, cost and latency accounting.
+- `shard()` for multi-process runs.
 
 ## Phase 4: Environment curation
 
 - Task and verifier synthesis.
 - Difficulty calibration from pass@k rollouts. Filter trivially easy or unsolvable tasks.
-- Reward-hacking detectors: judge disagreement, verifier-vs-judge divergence.
+- Model-written exploits that extend the R.4 set.
 - Export low-confidence records to a review queue (Argilla, Label Studio).
 
 ## Platform (later)
