@@ -19,6 +19,14 @@ verifies each one end to end, and moves verified wins toward production.
 
 </div>
 
+<div class="ticker">
+  <div><strong>2</strong><span>Verification axes: accuracy and performance</span></div>
+  <div><strong>7</strong><span>Referee stages, static to confirm</span></div>
+  <div><strong>4</strong><span>Default accuracy evals</span></div>
+  <div><strong>3</strong><span>Default performance traces</span></div>
+  <div><strong>5</strong><span>Accelerators: H100, H200, B200, L40S, Trainium 2</span></div>
+</div>
+
 <div class="grid cards" markdown>
 
 -   :material-flag-checkered:{ .lg .middle } **Campaigns and researchers**
