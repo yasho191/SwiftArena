@@ -177,6 +177,26 @@ def test_follows_constraints_scores_each_constraint() -> None:
 def test_follows_constraints_needs_a_constraint() -> None:
     with pytest.raises(ValueError):
         follows_constraints(pair("Paris."))
+    with pytest.raises(ValueError):
+        follows_constraints.with_options(include=[])
+
+
+def test_regex_answer_refuses_a_pattern_that_does_not_compile() -> None:
+    with pytest.raises(ValueError):
+        regex_answer.with_options(pattern="Answer: (")
+
+
+async def test_an_unconfigured_judge_leaves_the_run_directory_for_the_fixed_one(
+    tmp_path: Path,
+) -> None:
+    run = tmp_path / "run"
+
+    with pytest.raises(ValueError):
+        await label_dataset(Labeler(follows_constraints), [pair("Paris.")], RunDirectory(run))
+    fixed = Labeler(follows_constraints.with_options(max_words=5))
+    summary = await label_dataset(fixed, [pair("Paris.")], RunDirectory(run), progress=False)
+
+    assert summary.counts == {"unvalidated": 1}
 
 
 async def test_end_to_end_classification_run(tmp_path: Path) -> None:

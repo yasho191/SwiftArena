@@ -1,6 +1,8 @@
+import asyncio
 import contextlib
 import logging
 import os
+import sys
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -10,6 +12,9 @@ from swiftarena.annotate.labeler import LABEL_RECORD, LabelRecord
 from swiftarena.annotate.stores.base import RecordStore, StoreHeader
 from swiftarena.components import ComponentSpec, spec_of
 
+if sys.platform == "darwin":
+    import fcntl
+
 logger = logging.getLogger("swiftarena")
 
 
@@ -17,6 +22,9 @@ class RunDirectory(RecordStore):
     """A directory with `labeler.json`, the store header, and append-only `records.jsonl`."""
 
     _appender: BinaryIO
+    _syncing: asyncio.Lock
+    _written: int
+    _synced: int
 
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
@@ -35,15 +43,32 @@ class RunDirectory(RecordStore):
         if self.records_file.exists() and _truncate_partial_line(self.records_file):
             logger.warning("removed a partially written last line from %s", self.records_file)
         self._appender = self.records_file.open("ab")
+        _sync_directory(self.path)
+        self._syncing = asyncio.Lock()
+        self._written = self._synced = 0
 
     async def _records(self) -> AsyncIterator[LabelRecord]:
-        with self.records_file.open(encoding="utf-8") as lines:
+        with self.records_file.open("rb") as lines:
             for line in lines:
-                yield LABEL_RECORD.validate_json(line)
+                # A last line without its newline is a record that a writer hasn't finished.
+                if line.endswith(b"\n"):
+                    yield LABEL_RECORD.validate_json(line)
 
     async def _append(self, record: LabelRecord) -> None:
         self._appender.write(LABEL_RECORD.dump_json(record) + b"\n")
-        self._appender.flush()
+        self._written += 1
+        await self._sync_through(self._written)
+
+    async def _sync_through(self, record: int) -> None:
+        # Group commit: one sync covers every record written before it starts, so the appends
+        # that finish while a sync runs share the next one instead of queueing a sync each.
+        async with self._syncing:
+            if self._synced >= record:
+                return
+            written = self._written
+            self._appender.flush()
+            await asyncio.to_thread(_sync, self._appender.fileno())
+            self._synced = written
 
     async def _close(self) -> None:
         self._appender.close()
@@ -53,7 +78,10 @@ def _create_if_absent(path: Path, text: str) -> None:
     # A hard link fails if the target exists, so of two racing writers exactly one wins, and
     # nobody can read the file before its content is complete.
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}")
-    temporary.write_text(text, encoding="utf-8")
+    with temporary.open("w", encoding="utf-8") as file:
+        file.write(text)
+        file.flush()
+        _sync(file.fileno())
     try:
         with contextlib.suppress(FileExistsError):
             os.link(temporary, path)
@@ -78,3 +106,22 @@ def _truncate_partial_line(path: Path, chunk_size: int = 1 << 16) -> bool:
             return False
         file.truncate(cut)
         return True
+
+
+def _sync(descriptor: int) -> None:
+    """Write a file's data through to stable storage."""
+    if sys.platform == "darwin":
+        # macOS fsync leaves data in the drive's cache; F_FULLFSYNC flushes it. A filesystem
+        # without F_FULLFSYNC, such as SMB, refuses it, and gets fsync.
+        with contextlib.suppress(OSError):
+            fcntl.fcntl(descriptor, fcntl.F_FULLFSYNC)
+            return
+    os.fsync(descriptor)
+
+
+def _sync_directory(path: Path) -> None:
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        _sync(descriptor)
+    finally:
+        os.close(descriptor)

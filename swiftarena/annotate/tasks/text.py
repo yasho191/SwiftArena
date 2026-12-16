@@ -139,7 +139,14 @@ def exact_match(item: PromptResponse) -> Score:
     return Score(value=float(hit), reason="matches the reference" if hit else "differs")
 
 
-@code_judge(version="1")
+def _compiles(*, pattern: str) -> None:
+    try:
+        re.compile(pattern)
+    except re.error as error:
+        raise ValueError(f"pattern {pattern!r} is not a regular expression: {error}") from error
+
+
+@code_judge(version="1", check_options=_compiles)
 def regex_answer(item: PromptResponse, *, pattern: str = r"(?i)\banswer\s*[:=]\s*(.+)") -> Score:
     """1 when the last `pattern` match (its first group, if any) equals the reference."""
     matches = list(re.finditer(pattern, item.response))
@@ -160,7 +167,21 @@ def json_valid(item: PromptResponse) -> Score:
     return Score(value=1.0, reason="valid JSON")
 
 
-@code_judge(version="1")
+def _has_a_constraint(
+    *,
+    min_words: int | None,
+    max_words: int | None,
+    include: Sequence[str],
+    exclude: Sequence[str],
+) -> None:
+    if min_words is None and max_words is None and not include and not exclude:
+        raise ValueError(
+            "follows_constraints needs a constraint: set min_words, max_words, include, "
+            "or exclude with with_options(...)"
+        )
+
+
+@code_judge(version="1", check_options=_has_a_constraint)
 def follows_constraints(
     item: PromptResponse,
     *,
@@ -178,8 +199,6 @@ def follows_constraints(
         **{f"include:{word}": word.casefold() in text for word in include},
         **{f"exclude:{word}": word.casefold() not in text for word in exclude},
     }
-    if not checks:
-        raise ValueError("configure follows_constraints with with_options(...)")
     failed = [name for name, passed in checks.items() if not passed]
     return Score(
         value=sum(checks.values()) / len(checks),

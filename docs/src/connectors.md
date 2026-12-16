@@ -252,7 +252,11 @@ store holds a connection:
 - The base compares the stored fingerprint with the labeler's and raises
   `ResumeConflictError` on a mismatch, before `_open` runs. A conflicting open
   changes nothing.
-- `_append` returns only when the record is durable.
+- `_records` yields every record in append order without `_open`, and changes
+  nothing, because `latest()` and `read_records` read a store that no run has
+  opened. A store whose `_open` holds a connection opens its own for reading.
+- `_append` returns only when the record is durable. Appends from items in
+  flight can share one commit, as `RunDirectory`'s do.
 
 This skeleton keeps the header and the records in SQLite. `INSERT OR IGNORE`
 into a one-row table makes the claim atomic:
@@ -296,8 +300,10 @@ class SqliteStore(RecordStore):
         self._db = sqlite3.connect(self.path)
 
     async def _records(self) -> AsyncIterator[LabelRecord]:
-        for (line,) in self._db.execute("SELECT json FROM records ORDER BY rowid"):
-            yield LABEL_RECORD.validate_json(line)
+        read_only = f"{self.path.absolute().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(read_only, uri=True)) as db:
+            for (line,) in db.execute("SELECT json FROM records ORDER BY rowid"):
+                yield LABEL_RECORD.validate_json(line)
 
     async def _append(self, record: LabelRecord) -> None:
         with self._db:

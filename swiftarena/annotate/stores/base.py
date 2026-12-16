@@ -1,3 +1,4 @@
+import asyncio
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 
@@ -43,6 +44,10 @@ class RecordStore(ABC):
         self._require_open()
         return self._records()
 
+    async def latest(self) -> dict[str, LabelRecord]:
+        """The latest record for each item id, read without claiming or opening the store."""
+        return {record.item_id: record async for record in self._records()}
+
     async def append(self, record: LabelRecord) -> None:
         """Store `record`; it is durable when this returns."""
         self._require_open()
@@ -65,7 +70,8 @@ class RecordStore(ABC):
         """Store `header` unless the store has one, atomically, and return the stored header."""
 
     @abstractmethod
-    def _records(self) -> AsyncIterator[LabelRecord]: ...
+    def _records(self) -> AsyncIterator[LabelRecord]:
+        """Every record in append order, whether or not the store is open; changes nothing."""
 
     @abstractmethod
     async def _append(self, record: LabelRecord) -> None: ...
@@ -75,3 +81,8 @@ class RecordStore(ABC):
 
     async def _close(self) -> None:  # noqa: B027
         """Release what `_open` acquired."""
+
+
+def read_records(store: RecordStore) -> dict[str, LabelRecord]:
+    """`store.latest()` for code that has no event loop."""
+    return asyncio.run(store.latest())

@@ -103,6 +103,21 @@ class StoreContract:
 
         assert stored == RECORDS
 
+    async def test_the_latest_records_are_readable_without_claiming_the_store(
+        self, connector: OpenStore
+    ) -> None:
+        writer = connector()
+        await claim(writer, OWNER)
+        for record in RECORDS:
+            await writer.append(record)
+
+        while_open = await connector().latest()
+        await writer.close()
+        after_close = await connector().latest()
+
+        latest = {"a": RECORDS[0], "b": RECORDS[4], "c": RECORDS[2], "d": RECORDS[3]}
+        assert while_open == after_close == latest
+
     async def test_concurrent_opens_agree_on_one_owner(self, connector: OpenStore) -> None:
         handles = [connector(), connector()]
 

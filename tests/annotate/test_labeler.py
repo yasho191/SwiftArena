@@ -195,6 +195,17 @@ async def test_model_output_that_never_parses_becomes_failed() -> None:
 
     assert isinstance(record, Failed)
     assert record.error.startswith("OutputParseError")
+    assert record.input_digest is None
+
+
+async def test_a_deterministic_undecidable_failure_holds_for_its_input() -> None:
+    first = await Labeler(needs_reference).label(ITEM)
+    again = await Labeler(needs_reference).label(ITEM)
+    edited = await Labeler(needs_reference).label(ITEM.model_copy(update={"response": "Wind."}))
+
+    assert isinstance(first, Failed) and isinstance(again, Failed) and isinstance(edited, Failed)
+    assert first.input_digest is not None
+    assert first.input_digest == again.input_digest != edited.input_digest
 
 
 async def test_other_exceptions_stop_the_run() -> None:

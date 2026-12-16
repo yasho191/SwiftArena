@@ -547,11 +547,11 @@ flowchart TD
   claim --> same{"stored fingerprint = ours?<br/>runtime settings excluded"}
   same -- no --> conflict["ResumeConflictError<br/>nothing was touched"]:::bad
   same -- yes --> repair["truncate a partial last line"]
-  repair --> load["read records.jsonl<br/>done = ids whose latest record is not Failed"]
+  repair --> load["read records.jsonl<br/>done = ids whose latest record is not Failed,<br/>or failed deterministically on the same input"]
   load --> next{"next item"}
   next -- "already done or duplicate" --> skip["skip"] --> next
   next -- new --> slot["wait for a free slot<br/>at most 'concurrency' in flight"]
-  slot --> label["Labeler.label(item)<br/>append record + flush"] --> next
+  slot --> label["Labeler.label(item)<br/>append record, then a sync<br/>shared by the items that finish together"] --> next
   next -- "no more items" --> summary(["RunSummary"])
   classDef bad fill:#fde7e9,stroke:#c62828,color:#1f2328
 ```

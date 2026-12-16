@@ -14,18 +14,30 @@ from swiftarena.annotate.runner import RunSummary, label_dataset, label_dataset_
 from swiftarena.annotate.stores import RunDirectory
 from swiftarena.annotate.testing import MemoryStore
 from swiftarena.components import ComponentSpec
+from swiftarena.errors import ItemError, TransientBackendError
 from swiftarena.types import Item, Output
 
-ITEMS = [Item(id=f"item-{n}") for n in range(10)]
+
+class Question(Item):
+    text: str = "?"
+
+
+ITEMS = [Question(id=f"item-{n}") for n in range(10)]
 
 
 class Recorder:
     label_type = Score
     deterministic = True
 
-    def __init__(self, failing: frozenset[str] = frozenset(), delay: float = 0.0) -> None:
+    def __init__(
+        self,
+        failing: frozenset[str] = frozenset(),
+        delay: float = 0.0,
+        error: type[ItemError] = Undecidable,
+    ) -> None:
         self.failing = failing
         self.delay = delay
+        self.error = error
         self.labeled: list[str] = []
         self.in_flight = 0
         self.peak_in_flight = 0
@@ -39,11 +51,15 @@ class Recorder:
         self.in_flight -= 1
         self.labeled.append(item.id)
         if item.id in self.failing:
-            raise Undecidable("not today")
+            raise self.error("not today")
         return Output(Score(value=1.0, reason="ok"))
 
     def spec(self) -> ComponentSpec:
         return ComponentSpec(type="recorder", params={})
+
+
+class Sampler(Recorder):
+    deterministic = False
 
 
 def records(run: Path) -> list[dict[str, Any]]:
@@ -72,8 +88,8 @@ async def test_labeler_json_records_fingerprint_spec_and_version(tmp_path: Path)
     assert "swiftarena" in written
 
 
-async def test_resume_skips_done_items_and_retries_failed_ones(tmp_path: Path) -> None:
-    flaky = Recorder(failing=frozenset({"item-3", "item-7"}))
+async def test_resume_skips_done_items_and_retries_transient_failures(tmp_path: Path) -> None:
+    flaky = Recorder(failing=frozenset({"item-3", "item-7"}), error=TransientBackendError)
     first = await label_dataset(Labeler(flaky), ITEMS, RunDirectory(tmp_path), progress=False)
     healed = Recorder()
 
@@ -88,9 +104,8 @@ async def test_resume_skips_done_items_and_retries_failed_ones(tmp_path: Path) -
 
 async def test_a_memory_store_resumes_like_a_run_directory() -> None:
     store = MemoryStore()
-    await label_dataset(
-        Labeler(Recorder(failing=frozenset({"item-3"}))), ITEMS, store, progress=False
-    )
+    flaky = Recorder(failing=frozenset({"item-3"}), error=TransientBackendError)
+    await label_dataset(Labeler(flaky), ITEMS, store, progress=False)
     healed = Recorder()
 
     second = await label_dataset(Labeler(healed), ITEMS, store, progress=False)
@@ -98,6 +113,55 @@ async def test_a_memory_store_resumes_like_a_run_directory() -> None:
     assert healed.labeled == ["item-3"]
     assert second == RunSummary(counts=Counter(unvalidated=1), skipped=9)
     assert [record.item_id for record in store.records] == [*(item.id for item in ITEMS), "item-3"]
+
+
+async def test_resume_skips_a_deterministic_undecidable_item_until_its_input_changes(
+    tmp_path: Path,
+) -> None:
+    await label_dataset(
+        Labeler(Recorder(failing=frozenset({"item-3"}))),
+        ITEMS,
+        RunDirectory(tmp_path),
+        progress=False,
+    )
+    unchanged = Recorder()
+
+    rerun = await label_dataset(Labeler(unchanged), ITEMS, RunDirectory(tmp_path), progress=False)
+    edited = [*ITEMS[:3], ITEMS[3].model_copy(update={"text": "What is 2 + 2?"}), *ITEMS[4:]]
+    fixed = Recorder()
+    after_edit = await label_dataset(Labeler(fixed), edited, RunDirectory(tmp_path), progress=False)
+
+    assert (unchanged.labeled, rerun) == ([], RunSummary(skipped=10))
+    assert (fixed.labeled, after_edit) == (["item-3"], RunSummary(Counter(unvalidated=1), 9))
+    assert [record["status"] for record in records(tmp_path)].count("failed") == 1
+
+
+async def test_resume_retries_undecidable_items_of_a_non_deterministic_labeler(
+    tmp_path: Path,
+) -> None:
+    await label_dataset(
+        Labeler(Sampler(failing=frozenset({"item-3"}))),
+        ITEMS,
+        RunDirectory(tmp_path),
+        progress=False,
+    )
+    again = Sampler()
+
+    await label_dataset(Labeler(again), ITEMS, RunDirectory(tmp_path), progress=False)
+
+    assert again.labeled == ["item-3"]
+
+
+async def test_retry_all_failed_retries_a_failure_the_rerun_cannot_change(tmp_path: Path) -> None:
+    stuck = Recorder(failing=frozenset({"item-3"}))
+    await label_dataset(Labeler(stuck), ITEMS, RunDirectory(tmp_path), progress=False)
+    forced = Recorder()
+
+    await label_dataset(
+        Labeler(forced), ITEMS, RunDirectory(tmp_path), progress=False, retry_all_failed=True
+    )
+
+    assert forced.labeled == ["item-3"]
 
 
 async def test_a_finished_run_converges(tmp_path: Path) -> None:

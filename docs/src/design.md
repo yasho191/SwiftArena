@@ -229,8 +229,8 @@ def spec_of(component, *, runtime=None, **params) -> ComponentSpec   # what ever
   this for every built-in component, so a spec can never silently lose a setting.
 - The fingerprint is the hash of the canonical spec with `runtime` left out, in
   the spec and in every nested spec. Runtime settings are the arguments that can't
-  change a label: `OpenAIBackend`'s `timeout` and `retry`, and `ScriptedBackend`'s
-  `latency` and `retry`. Every other argument is in `params` and changes the
+  change a label: `OpenAIBackend`'s `timeout` and `retry`, `ScriptedBackend`'s
+  `latency` and `retry`, and a code judge's `run_in`. Every other argument is in `params` and changes the
   fingerprint. The spec keeps both, so provenance and reconstruction are the same
   data.
 - Secrets never appear in a spec. Backends store the name of the environment
@@ -244,8 +244,8 @@ def spec_of(component, *, runtime=None, **params) -> ComponentSpec   # what ever
   whenever that code changes, so a run directory never mixes labels from two
   versions.
 - Code judges serialize as `type: "code_judge"` with their `version`, the
-  function's import path, and `options`. `build` imports the `@code_judge` at that
-  path.
+  function's import path, and `options`, plus `run_in` as a runtime setting.
+  `build` imports the `@code_judge` at that path.
 - Phase 0 resolves built-in names and import paths. Plugin discovery through the
   `swiftarena.components` entry-point group arrives with the CLI (P.1).
 
@@ -502,7 +502,9 @@ class OutputCapture:                      # one output stream, kept up to a byte
   image belongs to each job, so it is in the spec of the judge that builds the
   job.
 
-`ModalSandbox` drives the `modal` SDK, the `modal` extra:
+`ModalSandbox` drives the `modal` SDK, the `modal` extra. Without the extra,
+the first session raises `SandboxError` with the install command, so each item
+fails with that error instead of the run stopping on `ModuleNotFoundError`.
 
 - **Account.** The SDK reads the token from its own environment variables or
   `~/.modal.toml`, and the spec holds none of it. Every session is a sandbox in
@@ -1131,22 +1133,36 @@ def exact_match(item: QAItem) -> Score: ...
 @code_judge(version="2", run_in="process")
 def tests_pass(item: Trajectory) -> Score: ...
 
-@code_judge(version="1")
+def positive(*, words: int) -> None: ...          # raises ValueError for options it can't score with
+
+@code_judge(version="1", check_options=positive)
 def longer_than(item: PromptResponse, *, words: int = 50) -> Score: ...
 
 longer_than.with_options(words=200)    # options reach the function as keyword arguments
 ```
 
 - `code_judge` wraps a plain function in `CodeJudge`, with `deterministic = True`
-  and zero usage. `name` defaults to the function name. `version` is required and
-  goes into `spec()`. Bump it when the judge's logic changes, and the fingerprint
-  changes with it.
+  and zero usage. `version` is required and goes into `spec()`. Bump it when the
+  judge's logic changes, and the fingerprint changes with it.
 - Code runs off the event loop so it never stalls model calls. `run_in="thread"`
-  (default) suits light checks. `run_in="process"` suits CPU-heavy checks and
-  needs a module-level function. Process judges run in a shared spawn-based
-  process pool and pickle as their spec.
+  (default) suits light checks. `run_in="process"` suits CPU-heavy checks.
+  Process judges run in a shared spawn-based process pool and pickle as their
+  spec.
+- `spec()` raises `TypeError` unless the function's import path names a
+  `@code_judge`, because that decorator is the one place the judge's `version`
+  is declared, and `build` checks it. A lambda, a nested function, or
+  `CodeJudge(function, ...)` of an undecorated function fails there, so a run
+  with it stops before it claims a store, and a process judge never reaches a
+  worker that can't rebuild it.
 - `with_options(**options)` returns a configured copy. Options are JSON values,
   are checked against the function's signature when set, and go into `spec()`.
+- `check_options` holds the judge's own rules for its options, such as "at least
+  one constraint" or "the pattern compiles". It gets every option, defaults
+  included, as a keyword argument and raises `ValueError` for a configuration
+  the judge can't score with. It runs when options are set, when the judge
+  scores, and when `spec()` is taken. A labeler takes its spec before a run
+  claims a store, so a bad configuration never claims a directory that its
+  fixed configuration would then conflict with.
 - Untrusted code, such as a patch the agent wrote, never runs in-process. Judges
   that execute it run it through a `Sandbox`, described in
   [Sandboxes](#sandboxes).
@@ -1283,8 +1299,10 @@ mean computed in code from the per-criterion scores.
 
 - A code judge that needs `reference` raises `Undecidable` when it is missing.
   `regex_answer` also raises `Undecidable` when nothing matches.
-- `follows_constraints` with no options raises `ValueError` and stops the run,
-  because a judge with no constraints would reward every response.
+- `follows_constraints` without a constraint raises `ValueError` before a run
+  claims its store, because a judge with no constraints would reward every
+  response. `regex_answer` raises `ValueError` when `pattern` is set to a string
+  that doesn't compile.
 - Rubric criterion names become JSON keys through field aliases, so any string
   works as a name.
 
@@ -1324,6 +1342,7 @@ class Labeler(Generic[ItemT, LabelT]):
     async def label(self, item: ItemT, journal: Journal | None = None) -> LabelRecord: ...
     def spec(self) -> ComponentSpec: ...   # annotator, validator, threshold, max_attempts
     fingerprint: str                       # property: spec().fingerprint()
+    deterministic: bool                    # property: the annotator and the validator, if any, are
 ```
 
 The Labeler is a component like any other, so `build(labeler.spec())` rebuilds
@@ -1337,7 +1356,7 @@ class Attempt(BaseModel):      label: JsonDict; validation: Score
 class Accepted(BaseModel):     status: Literal["accepted"];    item_id; label; validation; previous_attempts; usage
 class Rejected(BaseModel):     status: Literal["rejected"];    item_id; label; validation; previous_attempts; usage
 class Unvalidated(BaseModel):  status: Literal["unvalidated"]; item_id; label; usage
-class Failed(BaseModel):       status: Literal["failed"];      item_id; error: str; previous_attempts; usage
+class Failed(BaseModel):       status: Literal["failed"];      item_id; error: str; input_digest: str | None; previous_attempts; usage
 
 LabelRecord = Annotated[Accepted | Rejected | Unvalidated | Failed, Field(discriminator="status")]
 ```
@@ -1348,8 +1367,14 @@ LabelRecord = Annotated[Accepted | Rejected | Unvalidated | Failed, Field(discri
 | `validation.value >= threshold` | `Accepted` |
 | All `max_attempts` rejected | `Rejected` (final label and validation, earlier ones in `previous_attempts`) |
 | `ItemError` | `Failed` |
+| `Undecidable` from a deterministic labeler | `Failed` with `input_digest`, a hash of the item's content |
 
 `usage` sums every model call for the item. A run of code judges has zero usage.
+A Labeler is deterministic when its annotator and its validator, if any, are
+deterministic. For such a labeler, `Undecidable` is its verdict on that input,
+so `input_digest` tells a resume that only a changed item can change the
+outcome. Other item errors come from backends and sandboxes, which can work on
+a rerun, so their records leave `input_digest` out.
 
 ### Stores (`swiftarena.annotate.stores`) {#stores}
 
@@ -1365,14 +1390,17 @@ class StoreHeader(BaseModel):        # labeler.json
 class RecordStore(ABC):
     async def open(self, fingerprint: str, spec: ComponentSpec) -> StoreHeader: ...   # template: claim, compare, then _open
     def existing(self) -> AsyncIterator[LabelRecord]: ...      # in append order
+    async def latest(self) -> dict[str, LabelRecord]: ...      # the latest record per item id, without claiming or opening
     async def append(self, record: LabelRecord) -> None: ...   # durable when it returns
     async def close(self) -> None: ...
     def spec(self) -> ComponentSpec: ...                       # abstract
     async def _claim(self, header: StoreHeader) -> StoreHeader: ...   # hook: store the header if none exists; return the stored one
-    def _records(self) -> AsyncIterator[LabelRecord]: ...      # hook
+    def _records(self) -> AsyncIterator[LabelRecord]: ...      # hook: works without _open and changes nothing
     async def _append(self, record: LabelRecord) -> None: ...  # hook
     async def _open(self) -> None: ...                         # optional hook: runs only after a successful claim
     async def _close(self) -> None: ...                        # optional hook: runs only after _open
+
+def read_records(store: RecordStore) -> dict[str, LabelRecord]   # store.latest() for code with no event loop
 ```
 
 - **One conflict rule for every store.** `open` builds the header, calls
@@ -1386,23 +1414,36 @@ class RecordStore(ABC):
   `_claim` holds nothing open when it returns, so a store needs no cleanup after
   a conflict.
 - `label_dataset` calls `close()` when the run ends, even on error.
+- **Reading.** `latest()` and `read_records(store)` read records without the
+  labeler: they call `_records` on a store that need not be open, so they claim
+  nothing, create nothing, and can read while a run appends. `RunDirectory`'s
+  `_records` skips a last line that has no newline yet, since a writer hasn't
+  finished it, and raises `FileNotFoundError` when the path holds no run.
 - **Two implementations.** `RunDirectory(path)`, and `MemoryStore()` in
   `swiftarena.annotate.testing`. A `MemoryStore` is reopened by opening the
   same object again. Both stores pass the store contract. The platform adds a
   Postgres store behind the same base.
-- `RunDirectory`'s `_claim` writes `labeler.json` to a temp file, then hard-links
-  it into place. The link fails when `labeler.json` exists, so of two racing
-  runs exactly one claims the directory, and no reader sees a half-written file.
-  A rename would replace an existing `labeler.json` and let both runs believe
-  they own it. `_open` truncates a partially written last line of
-  `records.jsonl` and opens one append handle. Each record is flushed as it is
-  written. Opening the file per record cost more CPU than the rest of the runner
-  per item.
+- `RunDirectory`'s `_claim` writes `labeler.json` to a temp file, syncs it,
+  then hard-links it into place. The link fails when `labeler.json` exists, so
+  of two racing runs exactly one claims the directory, and no reader sees a
+  half-written file. A rename would replace an existing `labeler.json` and let
+  both runs believe they own it. `_open` truncates a partially written last line
+  of `records.jsonl`, opens one append handle, and syncs the directory, so the
+  two files' entries survive a power loss. Opening the file per record cost
+  more CPU than the rest of the runner per item.
+- **Durable appends.** `RunDirectory.append` returns once its record is on
+  stable storage. It writes the line and then joins a group commit. One flush
+  and sync, in a worker thread, covers every record written before the sync
+  starts, so the appends that finish while a sync runs share the next one. The
+  sync is `fsync`, and on macOS `fcntl.F_FULLFSYNC`, because macOS `fsync`
+  leaves the data in the drive's cache. A filesystem that refuses
+  `fcntl.F_FULLFSYNC` gets `fsync`. [Decisions](#decisions) has the
+  measurements.
 
 ### Dataset runs (`swiftarena.annotate.runner`) {#dataset-runs}
 
 ```pyi
-async def label_dataset(labeler, items: ItemSource[ItemT] | Iterable[ItemT], store: RecordStore, *, concurrency=8, progress=True) -> RunSummary
+async def label_dataset(labeler, items: ItemSource[ItemT] | Iterable[ItemT], store: RecordStore, *, concurrency=8, progress=True, retry_all_failed=False) -> RunSummary
 def label_dataset_sync(...) -> RunSummary
 
 @dataclass
@@ -1422,13 +1463,17 @@ settings are the first run's.
   settings such as a timeout or a retry policy are not part of the fingerprint,
   so changing them still resumes. A partially written last line in
   `records.jsonl` is truncated. Items whose latest record is not `Failed` are
-  skipped. Failed items are retried, and their new record is appended.
+  skipped. Failed items are retried, and their new record is appended. A
+  failure with `input_digest` is the exception. Its item is skipped while the
+  item's digest matches, because a deterministic labeler would raise
+  `Undecidable` again and append the same record on every rerun.
+  `retry_all_failed=True` retries every failed item.
 - **Duplicates.** An id seen earlier in the same run is skipped with a warning on
   the `swiftarena` logger. `RunSummary.skipped` counts duplicates and items
   that were already done.
 - **Memory.** Items stream and at most `concurrency` are in flight. The one
   structure that grows is the set of item ids, which resume and duplicate
-  detection need.
+  detection need, plus the digest of each failure that a resume skips.
 - **Bugs.** An exception other than `ItemError` cancels the items in flight and
   leaves the run as an `ExceptionGroup`. Rerunning labels the cancelled items.
 - **Scale-out (Phase 1).** `shard(items, index, count)` partitions by a hash of
@@ -1671,4 +1716,5 @@ the checks above fail it otherwise.
 | Hosted providers are candidates until a contract run passes | A provider's docs say what it accepts, not what it returns for our requests, and structured-output support varies by model. Users rely on a registry entry, so an entry waits for a passing run. |
 | The contract run deploys Ollama with `ComposeTarget` | It is what users deploy: the image pinned in `ENGINES`, published on loopback only. A service container would copy the image pin into the workflow and publish the port on every interface of the runner. |
 | The provider table comes from recorded CI runs | Each pass links to the GitHub Actions run that proved it, and a run whose entry changed since no longer counts. The README needs committed text, so the runs are committed data, not fetched when the docs build. |
+| `RunDirectory` appends with a group commit | `append` promises a durable record, and a flush alone leaves it in the OS cache. On the runner bench (`scripts/bench_runner.py`: 10,000 items, 100 ms scripted latency, concurrency 32, gate 250 items/s), on an M3 Pro Mac with APFS and 5 alternating runs each, a flush alone gave a median of 310 items/s (308 to 312). The group commit gave 304 (303 to 305). Each append waits a median 4.8 ms for its sync, and 2.4 records share each one. An `fcntl.F_FULLFSYNC` per record on the event loop gave 238 (225 to 241), under the gate, because each one blocks the loop for about 3 ms. With no model latency, a sync per record held a run to about 350 items/s, and the group commit put 31 records in each sync. |
 | Run context and journal in Phase 0 | They change the annotator signature, so adding them later would break every annotator. In memory they cost nothing. |

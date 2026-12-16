@@ -129,7 +129,9 @@ created it:
           "function": "swiftarena.annotate.tasks.text:regex_answer",
           "options": {}
         },
-        "runtime": {}
+        "runtime": {
+          "run_in": "thread"
+        }
       },
       "validator": null,
       "threshold": 0.5,
@@ -151,27 +153,21 @@ one of four:
   threshold, or scored every attempt below it.
 - `failed`: the item raised an `ItemError`, such as `Undecidable` or a backend
   error that retries didn't fix. `error` says which, and there is no `label`.
+  `input_digest` is set when a rerun can't change the outcome; see
+  [Resume a run](#resume-a-run).
 
 [Labeler](../design.md#labeler) in the design lists each record's fields.
 
-`LabelRecord` is the union of the four record types, so pydantic reads a line
-into the right one. A rerun can append a second record for an item, after a
-failure, so keep the last record for each id:
+`read_records` returns the latest record for each item id, as one of the four
+record types. A rerun can append a second record for an item after a failure,
+and the later record wins. It doesn't claim the directory or create anything, so
+it can read a run that is still writing. Like `label_dataset_sync`, it starts an
+event loop. In code that already runs one, `await store.latest()` instead:
 
 ```python
-from pydantic import TypeAdapter
+from swiftarena.annotate import Failed, Score, read_records
 
-from swiftarena.annotate import Failed, LabelRecord, Score
-
-parse_record = TypeAdapter(LabelRecord).validate_json
-
-
-def latest_records(run: str) -> dict[str, LabelRecord]:
-    lines = Path(run, "records.jsonl").read_text().splitlines()
-    return {record.item_id: record for record in map(parse_record, lines)}
-
-
-records = latest_records("runs/math")
+records = read_records(RunDirectory("runs/math"))
 rewards = {
     item_id: Score.model_validate(record.label).value
     for item_id, record in records.items()
@@ -266,10 +262,27 @@ deterministic annotator raises `ValueError` unless `max_attempts=1`.
 ## Resume a run
 
 Run the same command again and the run picks up where it stopped. It skips
-every item whose latest record isn't `failed`, and labels the rest. A failed
-item is retried on each rerun, so fix what made it fail first. Here the
-dataset gains the reference that `sub` was missing, and the same call runs
-again. `JsonlSource` reads the file again on each pass:
+every item whose latest record isn't `failed`, and it retries the failed items
+that a retry can change. A deterministic labeler, such as one with a code
+judge, raises `Undecidable` again for the same item. That record keeps a hash
+of the item in `input_digest`, and a rerun skips the item until its data
+changes. Every other failure, such as a backend error or a model judge's
+`Undecidable`, is retried on each rerun.
+
+A rerun with the same data labels nothing, and appends nothing for `sub`:
+
+```python
+summary = label_dataset_sync(labeler, source, RunDirectory("runs/math"))
+
+print(summary)
+```
+
+```text
+RunSummary(counts=Counter(), skipped=3, usage=Usage(input_tokens=0, output_tokens=0))
+```
+
+Here the dataset gains the reference that `sub` was missing, and the same call
+runs again. `JsonlSource` reads the file again on each pass:
 
 ```python
 fixed = [*items[:2], items[2].model_copy(update={"reference": "5"})]
@@ -278,7 +291,7 @@ Path("data.jsonl").write_text("".join(item.model_dump_json() + "\n" for item in 
 summary = label_dataset_sync(labeler, source, RunDirectory("runs/math"))
 
 print(summary)
-print(latest_records("runs/math")["sub"].label)
+print(read_records(RunDirectory("runs/math"))["sub"].label)
 ```
 
 ```text
@@ -289,10 +302,15 @@ RunSummary(counts=Counter({'unvalidated': 1}), skipped=2, usage=Usage(input_toke
 The rerun labeled only `sub` and appended its new record, so
 `records.jsonl` now has four lines, two of them for `sub`.
 
+`retry_all_failed=True` retries every failed item, including the ones a rerun
+skips. Use it when something outside the item and the spec changed, such as a
+file the judge reads.
+
 A run can stop at any point and still resume:
 
-- Each record is flushed to `records.jsonl` as it is written, so a crash of
-  the process loses at most the items in flight.
+- Each record is synced to stable storage before its append returns, so a
+  crash of the process or the machine loses at most the items in flight.
+  Items that finish at the same time share one sync.
 - A record cut off partway is removed when the next run opens the directory,
   with a warning on the `swiftarena` logger.
 - An exception that isn't an `ItemError` is a bug. It cancels the items in
