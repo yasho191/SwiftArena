@@ -768,7 +768,10 @@ in H.15. Equivalence through Volta waits until a campaign shows it accepts
 Triton's PTX output, which is unverified.
 
 Lachesis proves kernels by hand. Each proof is written in Lean for one build
-of one kernel, and its FlashAttention-4 proof spans 542 files. Its checker,
+of one kernel, as an invariant on each line of its PTX, so a rebuild that
+changes the PTX needs the proof repaired. The FlashAttention-4 proof is 321
+files and about 34,000 lines, on top of about 69,000 lines of lemmas the
+kernel proofs share. Its checker,
 `evtchk`, searches small litmus tests; given a kernel's PTX it only decodes it,
 reporting whether the model covers it. It refuses `wgmma`, function calls, and
 sparse and block-scaled `tcgen05` MMAs, so Hopper's tensor-core kernels and the
