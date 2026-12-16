@@ -325,6 +325,20 @@ async def test_the_key_is_read_from_its_variable_at_call_time(
     assert server.received[0].headers["authorization"] == "Bearer tg-123"
 
 
+async def test_an_error_that_echoes_the_key_does_not_carry_it(
+    server: ScriptedServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server.replies = [(401, {"error": {"message": "Incorrect API key provided: tg-123"}})]
+    hosted = LiteLLMBackend("openai/m", api_base=server.base_url, api_key_env="TOGETHER_KEY")
+    monkeypatch.setenv("TOGETHER_KEY", "tg-123")
+
+    with pytest.raises(BackendError) as raised:
+        await hosted.complete(PROMPT, Verdict)
+
+    assert "Incorrect API key" in str(raised.value)
+    assert "tg-123" not in str(raised.value)
+
+
 async def test_an_unset_key_variable_fails_the_call_before_any_request(
     server: ScriptedServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:

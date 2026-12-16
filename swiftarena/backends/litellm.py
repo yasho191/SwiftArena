@@ -139,12 +139,13 @@ class LiteLLMBackend(Backend):
         if litellm.drop_params:
             raise ValueError("unset litellm.drop_params: it drops request fields without an error")
         wire_messages = [message.model_dump(mode="json", exclude_none=True) for message in messages]
+        key = self._api_key()
         request = {
             **self.params,
             **self._strategy.build_request(wire_messages, output_type),
             "model": self.model,
             "api_base": self.api_base,
-            "api_key": self._api_key(),
+            "api_key": key,
             "timeout": self.timeout,
             "drop_params": False,
             "num_retries": 0,
@@ -155,7 +156,9 @@ class LiteLLMBackend(Backend):
         try:
             response = await complete(**request)
         except litellm_errors as error:
-            raise _backend_error(error) from error
+            secret = key if self.api_key_env else None
+            # A chained cause would print the provider's message, key and all, in a traceback.
+            raise _backend_error(error, secret) from None
         if not isinstance(response, litellm.ModelResponse):
             raise TypeError(f"expected one reply, not a stream: {self.params}")
         choice = response.choices[0] if response.choices else None
@@ -190,11 +193,12 @@ class LiteLLMBackend(Backend):
         return key
 
 
-def _backend_error(error: Exception) -> BackendError:
+def _backend_error(error: Exception, secret: str | None) -> BackendError:
     from litellm import exceptions
 
+    message = str(error).replace(secret, "[redacted]") if secret else str(error)
     if isinstance(error, exceptions.APIResponseValidationError):
-        return OutputParseError(str(error))
+        return OutputParseError(message)
     transient_types = (
         exceptions.APIConnectionError,
         exceptions.BadGatewayError,
@@ -207,4 +211,4 @@ def _backend_error(error: Exception) -> BackendError:
     transient = isinstance(error, transient_types) or (
         isinstance(status, int) and (status in _TRANSIENT_STATUS or status >= 500)
     )
-    return (TransientBackendError if transient else BackendError)(str(error))
+    return (TransientBackendError if transient else BackendError)(message)
