@@ -38,6 +38,17 @@ def worker_pid(item: Answer) -> Score:
     return Score(value=1.0, reason=str(os.getpid()))
 
 
+def positive_words(*, words: int) -> None:
+    if words < 1:
+        raise ValueError("words must be at least 1")
+
+
+@code_judge(version="1", check_options=positive_words)
+def at_least(item: Answer, *, words: int = 0) -> Score:
+    count = len(item.text.split())
+    return Score(value=float(count >= words), reason=f"{count} words")
+
+
 def plain_function(item: Answer) -> Score:
     return Score(value=1.0, reason="not decorated")
 
@@ -59,6 +70,32 @@ async def test_options_reach_the_function_as_keyword_arguments() -> None:
 def test_unknown_options_fail_when_configured() -> None:
     with pytest.raises(TypeError):
         longer_than.with_options(characters=5)
+
+
+def test_a_judge_checks_its_options_when_they_are_set() -> None:
+    with pytest.raises(ValueError):
+        at_least.with_options(words=0)
+    with pytest.raises(ValueError):
+        build(
+            ComponentSpec(
+                type="code_judge",
+                version="1",
+                params={"function": f"{__name__}:at_least", "options": {"words": 0}},
+            )
+        )
+
+
+def test_an_unconfigured_judge_refuses_to_score() -> None:
+    with pytest.raises(ValueError):
+        at_least(ITEMS[0])
+
+    assert at_least.with_options(words=2)(ITEMS[0]) == Score(value=1.0, reason="2 words")
+
+
+async def test_an_unconfigured_judge_fails_before_a_run_claims_a_store(tmp_path: Path) -> None:
+    with pytest.raises(ValueError):
+        await label_dataset(Labeler(at_least), ITEMS, RunDirectory(tmp_path / "run"))
+    assert not (tmp_path / "run").exists()
 
 
 async def test_process_judges_run_in_another_process() -> None:

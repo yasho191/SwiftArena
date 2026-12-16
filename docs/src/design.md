@@ -1131,7 +1131,9 @@ def exact_match(item: QAItem) -> Score: ...
 @code_judge(version="2", run_in="process")
 def tests_pass(item: Trajectory) -> Score: ...
 
-@code_judge(version="1")
+def positive(*, words: int) -> None: ...          # raises ValueError for options it can't score with
+
+@code_judge(version="1", check_options=positive)
 def longer_than(item: PromptResponse, *, words: int = 50) -> Score: ...
 
 longer_than.with_options(words=200)    # options reach the function as keyword arguments
@@ -1152,6 +1154,13 @@ longer_than.with_options(words=200)    # options reach the function as keyword a
   worker that can't rebuild it.
 - `with_options(**options)` returns a configured copy. Options are JSON values,
   are checked against the function's signature when set, and go into `spec()`.
+- `check_options` holds the judge's own rules for its options, such as "at least
+  one constraint" or "the pattern compiles". It gets every option, defaults
+  included, as a keyword argument and raises `ValueError` for a configuration
+  the judge can't score with. It runs when options are set, when the judge
+  scores, and when `spec()` is taken. A labeler takes its spec before a run
+  claims a store, so a bad configuration never claims a directory that its
+  fixed configuration would then conflict with.
 - Untrusted code, such as a patch the agent wrote, never runs in-process. Judges
   that execute it run it through a `Sandbox`, described in
   [Sandboxes](#sandboxes).
@@ -1288,8 +1297,10 @@ mean computed in code from the per-criterion scores.
 
 - A code judge that needs `reference` raises `Undecidable` when it is missing.
   `regex_answer` also raises `Undecidable` when nothing matches.
-- `follows_constraints` with no options raises `ValueError` and stops the run,
-  because a judge with no constraints would reward every response.
+- `follows_constraints` without a constraint raises `ValueError` before a run
+  claims its store, because a judge with no constraints would reward every
+  response. `regex_answer` raises `ValueError` when `pattern` is set to a string
+  that doesn't compile.
 - Rubric criterion names become JSON keys through field aliases, so any string
   works as a name.
 

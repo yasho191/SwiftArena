@@ -31,12 +31,19 @@ class CodeJudge(Generic[ItemT]):
         version: str,
         run_in: RunIn = "thread",
         options: Mapping[str, JsonValue] | None = None,
+        check_options: Callable[..., None] | None = None,
     ) -> None:
         self.function = function
         self.version = version
         self.run_in = run_in
         self.options = dict(options or {})
-        inspect.signature(function).bind(None, **self.options)
+        self.check_options = check_options
+        bound = inspect.signature(function).bind(None, **self.options)
+        bound.apply_defaults()
+        self._options_with_defaults = dict(list(bound.arguments.items())[1:])
+        # A judge fresh from @code_judge can need options to be valid, so it's checked when used.
+        if self.options:
+            self._check_options()
 
     def with_options(self, **options: JsonValue) -> "CodeJudge[ItemT]":
         """This judge with `options` passed to its function as keyword arguments."""
@@ -45,9 +52,11 @@ class CodeJudge(Generic[ItemT]):
             version=self.version,
             run_in=self.run_in,
             options={**self.options, **options},
+            check_options=self.check_options,
         )
 
     def __call__(self, item: ItemT) -> Score:
+        self._check_options()
         return self.function(item, **self.options)
 
     async def annotate(
@@ -62,6 +71,7 @@ class CodeJudge(Generic[ItemT]):
         """The spec that rebuilds this judge; `TypeError` if no `@code_judge` declares it."""
         function = import_path(self.function)
         _declared(function)
+        self._check_options()
         return ComponentSpec(
             type="code_judge",
             version=self.version,
@@ -72,14 +82,18 @@ class CodeJudge(Generic[ItemT]):
     def __reduce__(self) -> tuple[Any, ...]:
         return build, (self.spec(),)
 
+    def _check_options(self) -> None:
+        if self.check_options is not None:
+            self.check_options(**self._options_with_defaults)
+
 
 def code_judge(
-    *, version: str, run_in: RunIn = "thread"
+    *, version: str, run_in: RunIn = "thread", check_options: Callable[..., None] | None = None
 ) -> Callable[[Callable[[ItemT], Score]], CodeJudge[ItemT]]:
     """Wrap a module-level function from item to `Score` in a `CodeJudge`."""
 
     def wrap(function: Callable[[ItemT], Score]) -> CodeJudge[ItemT]:
-        return CodeJudge(function, version=version, run_in=run_in)
+        return CodeJudge(function, version=version, run_in=run_in, check_options=check_options)
 
     return wrap
 
@@ -93,6 +107,7 @@ def load_code_judge(
         version=judge.version,
         run_in=run_in or judge.run_in,
         options={**judge.options, **options},
+        check_options=judge.check_options,
     )
 
 

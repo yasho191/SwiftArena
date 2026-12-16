@@ -46,8 +46,9 @@ and compares only that.
 ## Configure a judge with options
 
 Some judges take options. `with_options` returns a configured copy, and checks
-the options against the judge's signature when you set them, so a misspelled
-option raises `TypeError` before a run starts.
+the options when you set them. A misspelled option raises `TypeError`, and a
+value the judge can't score with, such as a `regex_answer` pattern that doesn't
+compile, raises `ValueError`.
 
 `follows_constraints` scores the fraction of its constraints that a response
 meets, and puts each constraint's result in `breakdown`:
@@ -68,9 +69,22 @@ value=0.6666666666666666 reason='failed max_words' breakdown={'max_words': 0.0, 
 sees only `value` and `reason`, because `breakdown` is left out of the JSON
 schema.
 
-`follows_constraints` with no options raises `ValueError` on the first item
-and stops the run, because a judge with no constraints would reward every
-response.
+`follows_constraints` needs at least one constraint, because a judge with no
+constraints would reward every response. Without one it raises `ValueError`
+when it scores, and when a run takes its spec, before the run claims its run
+directory. The fixed configuration can still use that directory:
+
+```python
+try:
+    follows_constraints(item)
+except ValueError as error:
+    print(error)
+```
+
+```text
+follows_constraints needs a constraint: set min_words, max_words, include, or exclude with with_options(...)
+```
+
 `regex_answer` takes a `pattern` option for answers that aren't written as
 `Answer: ...`.
 
@@ -112,7 +126,12 @@ from swiftarena.annotate import Score, Undecidable, code_judge
 NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
 
 
-@code_judge(version="1")
+def non_negative(*, tolerance: float) -> None:
+    if tolerance < 0:
+        raise ValueError("tolerance must be at least 0")
+
+
+@code_judge(version="1", check_options=non_negative)
 def numeric_answer(item: PromptResponse, *, tolerance: float = 0.0) -> Score:
     """1 when the last number in the response is within `tolerance` of the reference."""
     if item.reference is None:
@@ -144,6 +163,11 @@ value=1.0 reason='answered 3.14' breakdown={}
 - `version` is required. It stands for the function's logic, which nothing
   else in the spec describes. Bump it when you change the logic; see
   [Version a judge](#version-a-judge).
+- `check_options` takes a function that raises `ValueError` for options the
+  judge can't score with, here a negative `tolerance`. It gets every option,
+  defaults included, as a keyword argument. It runs when the options are set,
+  so `numeric_answer.with_options(tolerance=-1)` raises, and again before a run
+  claims its run directory.
 - The judge runs off the event loop, so it never stalls model calls for other
   items. `run_in="thread"`, the default, suits light checks.
   `run_in="process"` runs the judge in a shared process pool and suits
