@@ -142,6 +142,8 @@ nav:
   - Concepts:
       - Architecture: architecture.md
       - Design: design.md
+      - Research:
+          - Reward trust survey: research/reward-trust-survey.md
   - Extending:
       - Writing a connector: connectors.md
       - Contributing: contributing.md
