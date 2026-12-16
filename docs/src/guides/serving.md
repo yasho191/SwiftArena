@@ -53,7 +53,7 @@ qwen-05b:
   engine: ollama
   context: 4096
   tokenizer: Qwen/Qwen2.5-0.5B-Instruct
-  baseline_tokens_per_s: 23.6
+  baseline_tokens_per_s: 18.6
 """,
     encoding="utf-8",
 )
@@ -201,12 +201,12 @@ Any failure tears the deploy down before the error reaches you. A failed gate
 raises `GateError`, whose `gate` is `"anonymous"`, `"contract"`, or `"bench"`.
 Other failures, such as a Compose error or a readiness timeout, raise
 `DeployError`, which `GateError` subclasses. Here the scripted endpoint serves
-15 output tokens a second against the entry's baseline of 23.6:
+10 output tokens a second against the entry's baseline of 18.6:
 
 ```python
 from swiftarena import GateError
 
-slow = ScriptedTarget(api_key_env=None, tokens_per_s=15.0)
+slow = ScriptedTarget(api_key_env=None, tokens_per_s=10.0)
 try:
     asyncio.run(slow.deploy(entry))
 except GateError as error:
@@ -217,7 +217,7 @@ print(slow.engine.served)
 
 ```text
 bench
-bench gate: 15.0 output tokens/s is below 18.9, 80% of the 23.6 baseline
+bench gate: 10.0 output tokens/s is below 14.9, 80% of the 18.6 baseline
 set()
 ```
 
