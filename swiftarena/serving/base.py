@@ -22,12 +22,11 @@ from pydantic import (
     model_validator,
 )
 
-from swiftarena.backends.litellm import CompletionFn, LiteLLMBackend
 from swiftarena.components import ComponentSpec
 from swiftarena.connectors import RetryPolicy
-from swiftarena.errors import BackendError, SwiftArenaError
+from swiftarena.errors import SwiftArenaError
 from swiftarena.serving.bench import BenchError, BenchResult, bench, key_headers
-from swiftarena.types import Message
+from swiftarena.types import JsonDict
 
 logger = logging.getLogger("swiftarena")
 
@@ -37,11 +36,13 @@ Gate = Literal["anonymous", "contract", "bench"]
 BENCH_FLOOR = 0.8
 _POLL_S = 2.0
 _CONTRACT_RETRY = RetryPolicy(max_attempts=3, base_delay=0.5)
-PROBE = [Message.user("What is 2 + 2? Reply in JSON with the field `answer`.")]
+PROBE = "What is 2 + 2? Reply in JSON with the field `answer`."
 
 
 class ProbeReply(BaseModel):
     """The probe's output type: any reply that fits it shows structured output works."""
+
+    model_config = ConfigDict(extra="forbid")
 
     answer: int
 
@@ -98,7 +99,7 @@ def load_models(path: str | Path) -> Mapping[str, ModelEntry]:
 
 @dataclass(frozen=True)
 class Endpoint:
-    """A served model as `LiteLLMBackend` calls it: the model string, base URL, and key variable."""
+    """A served model: the id its engine lists, its OpenAI-compatible base URL, and key variable."""
 
     model: str
     api_base: str
@@ -128,12 +129,10 @@ class DeployTarget(ABC):
         *,
         ready_timeout: float = 1800.0,
         http_client: httpx2.AsyncClient | None = None,
-        acompletion: CompletionFn | None = None,
         bench: Bench = bench,
     ) -> None:
         self.ready_timeout = float(ready_timeout)
         self.http_client = http_client
-        self.acompletion = acompletion
         self.bench = bench
 
     def render(self, model: ModelEntry) -> Mapping[str, str]:
@@ -154,7 +153,7 @@ class DeployTarget(ABC):
                     http = await stack.enter_async_context(httpx2.AsyncClient())
                 await _wait_until_listed(http, endpoint, model, self.ready_timeout)
                 await _refuses_anonymous(http, endpoint)
-                await _passes_contract(endpoint, self.acompletion)
+                await probe(http, endpoint)
                 await _meets_baseline(self.bench, endpoint, model)
         except BaseException:
             await self._destroy(model)
@@ -228,7 +227,7 @@ async def _refuses_anonymous(http: httpx2.AsyncClient, endpoint: Endpoint) -> No
                 "anonymous", f"{endpoint.api_base} takes no key, so it must be on loopback"
             )
         return
-    probes = [
+    unkeyed = [
         http.build_request("GET", f"{endpoint.api_base}/models"),
         http.build_request(
             "POST",
@@ -236,14 +235,15 @@ async def _refuses_anonymous(http: httpx2.AsyncClient, endpoint: Endpoint) -> No
             json={"model": "any", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1},
         ),
     ]
-    for probe in probes:
+    for request in unkeyed:
         try:
-            response = await http.send(probe)
+            response = await http.send(request)
         except httpx2.TransportError as error:
-            raise GateError("anonymous", f"{probe.url} without a key: {error!r}") from error
+            raise GateError("anonymous", f"{request.url} without a key: {error!r}") from error
         if response.status_code not in (401, 403):
             raise GateError(
-                "anonymous", f"{probe.url} answered a request without a key: {response.status_code}"
+                "anonymous",
+                f"{request.url} answered a request without a key: {response.status_code}",
             )
 
 
@@ -254,20 +254,70 @@ def _is_loopback(url: str) -> bool:
         return False
 
 
-async def _passes_contract(endpoint: Endpoint, acompletion: CompletionFn | None) -> None:
-    backend = LiteLLMBackend(
-        endpoint.model,
-        api_base=endpoint.api_base,
-        api_key_env=endpoint.api_key_env,
-        retry=_CONTRACT_RETRY,
-        acompletion=acompletion,
-    )
+async def probe(http: httpx2.AsyncClient, endpoint: Endpoint) -> ProbeReply:
+    """Ask `endpoint` for a `ProbeReply` under its JSON schema; anything else fails the contract.
+
+    Network errors, 429s, and 5xx responses are retried, and fail the gate once retries run out.
+    """
+    url = f"{endpoint.api_base}/chat/completions"
+    body: JsonDict = {
+        "model": endpoint.model,
+        "messages": [{"role": "user", "content": PROBE}],
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "probe_reply",
+                "schema": ProbeReply.model_json_schema(),
+                "strict": True,
+            },
+        },
+        "temperature": 0,
+        "max_tokens": 64,
+    }
+    attempt = 1
+    while True:
+        try:
+            response = await http.post(url, headers=key_headers(endpoint), json=body)
+        except httpx2.TransportError as error:
+            failure = repr(error)
+        else:
+            if response.status_code != 429 and response.status_code < 500:
+                return _read_probe_reply(url, response)
+            failure = f"status {response.status_code}"
+        if attempt == _CONTRACT_RETRY.max_attempts:
+            raise GateError("contract", f"{url} failed {attempt} times, last with {failure}")
+        await asyncio.sleep(_CONTRACT_RETRY.delay(attempt))
+        attempt += 1
+
+
+class _Message(BaseModel):
+    content: str
+
+
+class _Choice(BaseModel):
+    message: _Message
+
+
+class _Usage(BaseModel):
+    completion_tokens: int
+
+
+class _Completion(BaseModel):
+    choices: list[_Choice] = Field(min_length=1)
+    usage: _Usage
+
+
+def _read_probe_reply(url: str, response: httpx2.Response) -> ProbeReply:
+    if response.status_code != 200:
+        raise GateError("contract", f"{url} answered a structured call with {response.status_code}")
     try:
-        output = await backend.complete(PROBE, ProbeReply)
-    except BackendError as error:
-        raise GateError("contract", f"a structured call failed: {error}") from error
-    if output.usage.output_tokens == 0:
+        completion = _Completion.model_validate_json(response.content)
+        reply = ProbeReply.model_validate_json(completion.choices[0].message.content)
+    except ValidationError as error:
+        raise GateError("contract", f"a structured call returned no ProbeReply: {error}") from error
+    if completion.usage.completion_tokens == 0:
         raise GateError("contract", "a structured call reported no output tokens")
+    return reply
 
 
 async def _meets_baseline(bench: Bench, endpoint: Endpoint, model: ModelEntry) -> None:

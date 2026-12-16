@@ -44,7 +44,7 @@ design reuses.
 6. **Researchers are existing coding agents, and users bring their own plugins.** A plugin is a directory in the Claude Code plugin layout, holding skills, subagents, commands, hooks, and local MCP servers. Each `Researcher` loads it through its agent's own mechanism. SwiftArena ships one optimization plugin of its own, the SwiftArena harness plugin, which campaigns opt into and which is on by default for campaigns on the default datasets. The platform orchestrates everything else: sessions on devices, budgets and deadlines, the model gateway to Amazon Bedrock that meters every call, verification, and the leaderboard. Researchers collaborate through a shared notebook, experiment lineage, and a leaderboard that the referee generates.
 7. **No new authentication is invented.** People log in through OIDC, from Amazon Cognito or the owner's own provider. Machines use client-credential tokens from the same provider. Worker pods prove who they are with Kubernetes pod-bound service-account tokens. Control-plane components reach AWS through EKS Pod Identity, and data-plane pods hold no AWS credentials.
 8. **AWS first.** EKS, S3, SQS, DynamoDB, Bedrock, ECR, and EC2 P5, P5e, P5en, P6-B200, G6e, and Trn2 instances, deployed with Terraform and one Helm chart. One EC2 GPU instance runs the same referee without Kubernetes.
-9. **The repository is pruned.** `swiftarena.annotate`, the RL reward docs, and the Modal and Fargate sandboxes are deleted, and the commit before the prune is tagged. Specs, connector families, retries, `DockerSandbox`, serving gates, and `LiteLLMBackend` stay.
+9. **The repository is pruned.** `swiftarena.annotate`, the RL reward docs, and the Modal and Fargate sandboxes are deleted, and the commit before the prune is tagged. Specs, connector families, retries, `DockerSandbox`, and the serving gates stay. The model backends go too: the gates call the engine over HTTP, and [AIPerf](https://github.com/ai-dynamo/aiperf) runs the benchmarks and the accuracy evals.
 
 !!! note "What the fact check changed in the brief"
     - **MinIO.** The MinIO community repository is archived, says "THIS REPOSITORY IS NO LONGER MAINTAINED", and no longer ships binaries ([minio/minio](https://github.com/minio/minio)). The first releases use Amazon S3 and bundle no object store.
@@ -59,10 +59,10 @@ design reuses.
 
 | Build | Reuse | Don't build |
 |---|---|---|
-| The referee: a versioned protocol of stages, each with a written procedure and a report | GuideLLM for serving benchmarks, vLLM for the engine, Kueue for queues, JobSet for an engine and its evaluator, DynamoDB for state, Amazon Bedrock for the researchers' models | Agents of our own. Existing coding agents and evolutionary searches are the proposers. |
+| The referee: a versioned protocol of stages, each with a written procedure and a report | AIPerf for serving benchmarks and accuracy evals, vLLM for the engine, Kueue for queues, JobSet for an engine and its evaluator, DynamoDB for state, Amazon Bedrock for the researchers' models | Agents of our own. Existing coding agents and evolutionary searches are the proposers. |
 | The campaign model: goals registered before any candidate runs, budgets, lineage, the notebook, and the leaderboard | The anti-cheat checks of KernelBench, robust-kbench, and GPU MODE's evaluator, written down in the [gap study](research/rl-stack-gaps.md#evaluator-design-how-evaluators-get-gamed-and-the-defenses) | A formal verifier. Volta and Faial are called where they apply. |
 | A scheduler that turns campaigns into JobSets and Jobs, enforces budgets, and converges after crashes | The no-network sandbox rules, the deploy gates, fingerprinted specs, and contract suites from the [core](design.md#core) | A Kubernetes operator or custom resources, until the [conditions in Decisions](#decisions) hold |
-| Connector families for executors, hardware targets, researchers, engine builders, artifact stores, and state stores | FlashInfer-Bench's trace format for kernel workloads, and GuideLLM's replay formats for request traces | Volcano, KubeRay, or LeaderWorkerSet in the first release |
+| Connector families for executors, hardware targets, researchers, engine builders, artifact stores, and state stores | FlashInfer-Bench's trace format for kernel workloads, and AIPerf's trace formats, Mooncake first, for request traces | Volcano, KubeRay, or LeaderWorkerSet in the first release |
 | A Helm chart, Terraform for the AWS side, and a single-machine path | The NVIDIA GPU Operator and the Neuron device plugin, as prerequisites. The community terraform-aws-modules for the AWS side. | Engine rewrites as a candidate class, before the simpler classes work |
 | The SwiftArena harness plugin: skills and tools that researchers use to optimize | Strands Box for per-action policy inside researcher pods, behind a flag | Support for other clouds and on-premises clusters, in the first releases |
 
@@ -98,15 +98,15 @@ Everything else is listed here.
 | `BUILTINS` | Keep, edit | Drop the annotate and `jsonl` entries (`components.py:12-13`, `:18-19`, `:21`, `:24-25`, `:30`), and the `fargate_sandbox` and `modal_sandbox` entries (`:16`, `:22`). Add the harness names. |
 | Connector families: abstract bases, fixed templates, contract suites | Keep | The rules in [Connectors](design.md#connectors) apply unchanged to the five new families. |
 | `RetryPolicy`, `PerLoop` (`swiftarena/connectors.py`) | Keep unchanged | `RetryPolicy` paces task retries and API calls. `PerLoop` holds the Kubernetes, HTTP, S3, and SQS clients in the control plane, and the HTTP client in workers. |
-| Error tree (`swiftarena/errors.py`) | Keep | Backend and sandbox errors stay. Task errors join the tree in H.1. |
-| `swiftarena/types.py` | Adapt | Keep `Usage`, `Message`, `TextPart`, `Output`, and `JsonDict`. Delete `Item` and `Completion`, which only sources and annotate use. |
+| Error tree (`swiftarena/errors.py`) | Keep | Sandbox errors stay. The backend errors went with the backends. Task errors join the tree in H.1. |
+| `swiftarena/types.py` | Keep | Only `JsonDict` is left. `Usage`, `Message`, `TextPart`, and `Output` went with the backends, and `Item` and `Completion` with the sources and annotate. A `Session` records its own token counts (H.1). |
 | `swiftarena.sources` and `SourceContract` | Delete | No harness caller |
 | `Sandbox` family: the base, `SandboxContract`, `DockerSandbox`, `ScriptedSandbox` | Keep, with no first-release caller | Its rules move into the `Executor` template: images pinned by digest, no network for candidate code, results collected from outside the job, timeouts reported as results, and teardown on every path. Three things don't fit a GPU Job. `Limits` has no device field (`sandboxes/base.py:20-30`). `run` holds a job inside one coroutine and destroys the session when the coroutine ends, so a restarted control plane can't reattach to it (`sandboxes/base.py:149-181`). And "no network, always" can't serve researcher pods, which must reach the API. |
 | `ModalSandbox`, `FargateSandbox`, `infra/aws/`, the `aws` and `modal` extras, the `sandbox-modal` and `sandbox-fargate` live jobs | Delete | The owner chose to delete them in H.0. Nothing in this plan calls them, and Fargate has no GPU. Tagged as `v0.2-rl` |
-| `DeployTarget`, `ComposeTarget`, the gates (`swiftarena/serving/base.py`) | Keep, adapt | The anonymous-refusal and keyed-probe gates become public functions that the `integration` stage's evaluator calls against the engine pod. Today they are private (`serving/base.py:224`, `:257`). `deploy` isn't used by the referee, because the executor owns the engine's pod. `ComposeTarget` keeps serving models locally. |
-| `ModelEntry`, `infra/models.yaml` | Keep for Compose, not used by the referee | `Engine` allows only `vllm` and `ollama` (`serving/base.py:34`). `ModelEntry` names a GPU as a string, with no engine pin, no serving flags, and no Neuron device (`serving/base.py:49-62`). The referee uses `EngineSpec` and `Target` instead. The 80% bench floor compares against a recorded number, not a paired baseline (`serving/base.py:37`, `:273-296`). |
-| `bench`, the GuideLLM adapter (`swiftarena/serving/bench.py`) | Adapt | Keep the child process, the process-group stop, the key passed in the environment, and report parsing (`bench.py:42-79`). Replace the fixed 8-request synthetic workload (`bench.py:20-24`) with trace replay. Return per-request samples and percentiles, not only means and medians (`bench.py:28-35`). Its scenario format matches GuideLLM 0.9.0, the current release ([GuideLLM](https://github.com/vllm-project/guidellm)). |
-| `LiteLLMBackend` | Keep | The `integration` stage's keyed probe uses it. |
+| `DeployTarget`, `ComposeTarget`, the gates (`swiftarena/serving/base.py`) | Keep, adapt | `probe`, the keyed structured call, is already public (`serving/base.py:257`), and the `integration` stage's evaluator calls it against the engine pod. The anonymous-refusal check is still private (`serving/base.py:223`) and becomes public the same way. `deploy` isn't used by the referee, because the executor owns the engine's pod. `ComposeTarget` keeps serving models locally. |
+| `ModelEntry`, `infra/models.yaml` | Keep for Compose, not used by the referee | `Engine` allows only `vllm` and `ollama` (`serving/base.py:33`). `ModelEntry` names a GPU as a string, with no engine pin, no serving flags, and no Neuron device (`serving/base.py:50-63`). The referee uses `EngineSpec` and `Target` instead. The 80% bench floor compares against a recorded number, not a paired baseline (`serving/base.py:36`, `:322-353`). |
+| `bench`, the AIPerf adapter (`swiftarena/serving/bench.py`) | Adapt to AIPerf trace replay | Keep the child process, the process-group stop, the key passed in the environment, and export parsing (`bench.py:42-81`, `:173-187`). Replace the fixed 8-request synthetic workload (`bench.py:20-24`, `:99-135`) with a Mooncake trace on its recorded schedule. Return per-request samples from `profile_export.jsonl`, not only the summary's mean throughput and median latencies (`bench.py:28-35`). The config follows AIPerf 0.15.0, the current release ([PyPI](https://pypi.org/project/aiperf/)). |
+| `LiteLLMBackend`, LiteLLM, the provider contract suite | Delete | The contract gate's one structured call is now `probe`, a single HTTP request, and the `integration` stage calls the same function. Researchers reach models through the [gateway](#gateway), so nothing else calls a hosted model. |
 | `RecordStore`, `RunDirectory` (in `swiftarena.annotate`) | Delete the code, keep the ideas | Create-if-absent by temp file and hard link becomes `FileArtifactStore`. The fingerprint conflict check becomes the campaign fingerprint check. Skip-what-is-done resume becomes task ids derived from input fingerprints. DynamoDB's conditional writes replace the group commit. |
 | `swiftarena.annotate`, `tests/annotate/`, `scripts/bench_runner.py` | Delete | Tagged as `v0.2-rl` |
 | Docs: judges and datasets guides, the annotate and sources reference pages, the RL parts of design, roadmap, index, and README | Delete or rewrite | The two research pages stay as the record of the decision. |
@@ -161,8 +161,8 @@ every candidate on them. A campaign needs two kinds:
 
 | Kind | Feeds | Examples |
 |---|---|---|
-| Accuracy evals | the accuracy axis: does the engine still answer correctly? | GSM8K, MMLU-Pro, IFEval, or the owner's own labeled set |
-| Workloads | the performance axis: a request trace, with arrival times and lengths, that GuideLLM replays | the Mooncake conversation and tool-and-agent traces, or a trace captured from the owner's own traffic |
+| Accuracy evals | the accuracy axis: does the engine still answer correctly? | GSM8K, MMLU-Pro, MATH-500, or the owner's own labeled set |
+| Workloads | the performance axis: a request trace, with arrival times and lengths, that AIPerf replays, or synthetic traffic that AIPerf generates | the Mooncake conversation and tool-and-agent traces, or a trace captured from the owner's own traffic |
 
 A dataset comes from the built-in catalog, from Hugging Face at a pinned
 revision, or from an upload stored by digest. An upload is visible only to the
@@ -174,17 +174,33 @@ below. The campaign form preselects it, and the owner can drop or add any entry.
 
 | Axis | Default | Why it is in the set | Source and license |
 |---|---|---|---|
-| Accuracy | GSM8K with greedy generation, lm-eval task `gsm8k` | Multi-step arithmetic flips on small numeric errors. A kernel that "agreed with the reference to 99.8% bitwise still flipped nearly all GSM8K answers" ([AMMO](https://arxiv.org/html/2612.15505)). | `openai/gsm8k`, MIT |
-| Accuracy | MMLU-Pro, lm-eval task `mmlu_pro`, scored on logprobs | Logprob scoring shows drift before greedy text changes | `TIGER-Lab/MMLU-Pro`, MIT |
-| Accuracy | IFEval, lm-eval task `ifeval` | Long generations, so errors that grow with output length show | `google/IFEval`, Apache-2.0 |
-| Accuracy, added when a workload's inputs pass 16K tokens | RULER, lm-eval task `ruler` | Long-context retrieval, where attention and KV-cache changes break first | [NVIDIA/RULER](https://github.com/NVIDIA/RULER), Apache-2.0 |
+| Accuracy | GSM8K with greedy generation, AIPerf benchmark `gsm8k` | Multi-step arithmetic flips on small numeric errors. A kernel that "agreed with the reference to 99.8% bitwise still flipped nearly all GSM8K answers" ([AMMO](https://arxiv.org/html/2612.15505)). | [`openai/gsm8k`](https://huggingface.co/datasets/openai/gsm8k), MIT |
+| Accuracy | MMLU-Pro, AIPerf benchmark `mmlu_pro` | Questions across 14 subjects with up to 10 options, answered with chain of thought, so it reaches knowledge and reasoning beyond arithmetic ([AIPerf](https://github.com/ai-dynamo/aiperf/blob/main/docs/accuracy/accuracy-benchmarking.md#mmlu-pro)) | [`TIGER-Lab/MMLU-Pro`](https://huggingface.co/datasets/TIGER-Lab/MMLU-Pro), MIT |
+| Accuracy | MATH-500, AIPerf benchmark `math_500` | Competition math with long worked solutions, so errors that grow with output length show | [`HuggingFaceH4/MATH-500`](https://huggingface.co/datasets/HuggingFaceH4/MATH-500). Its card names no license. It is a subset of MATH from [openai/prm800k](https://github.com/openai/prm800k), which is MIT, as is [MATH](https://github.com/hendrycks/math). |
 | Performance | Mooncake conversation trace: 12,031 requests, averaging 12,035 input and 343 output tokens, with recorded arrival times | Chat with long multi-turn context | [kvcache-ai/Mooncake](https://github.com/kvcache-ai/Mooncake/tree/main/FAST25-release), Apache-2.0 |
 | Performance | Mooncake tool-and-agent trace: 23,608 requests, averaging 8,596 input and 182 output tokens | Agentic traffic with long shared prefixes, which stresses prefix caching | the same |
-| Performance | A short-chat trace that SwiftArena ships: short prompts and outputs at Poisson arrivals | Decode-bound traffic, where kernel and scheduler changes show the most | SwiftArena, Apache-2.0 |
+| Performance | Short chat that SwiftArena ships: AIPerf's synthetic prompts, short inputs and outputs, at Poisson arrivals from a fixed seed | Decode-bound traffic, where kernel and scheduler changes show the most | SwiftArena, Apache-2.0 |
 
+AIPerf replays a Mooncake trace with `--custom-dataset-type mooncake_trace`.
+A trace whose first record has a `timestamp` switches AIPerf to fixed-schedule
+mode, which sends each request at its recorded time
+([trace replay](https://github.com/ai-dynamo/aiperf/blob/main/docs/benchmark-modes/trace-replay.md#automatic-fixed-schedule-promotion)).
 Mooncake's traces record token counts and prefix-block hashes, not text, so
-GuideLLM fills in prompts of those lengths. Requests longer than the model's
-context are dropped before replay, and the report counts them.
+AIPerf fills in prompts of those lengths, and reuses one 512-token block of
+text wherever two requests share a hash
+([fixed schedule](https://github.com/ai-dynamo/aiperf/blob/main/docs/tutorials/fixed-schedule.md#fixed-schedule-file-format)).
+Requests longer than the model's context are dropped before replay, and the
+report counts them. Short chat uses AIPerf's synthetic prompts, sampled from a
+Shakespeare corpus to a mean length
+([synthetic data](https://github.com/ai-dynamo/aiperf/blob/main/docs/tutorials/synthetic-dataset.md)).
+Its seed goes to `--random-seed`, which makes "synthetic prompts, sampling,
+delays, and other random operations reproducible across runs"
+([CLI](https://github.com/ai-dynamo/aiperf/blob/main/docs/cli-options.md)), so
+both sides of a comparison get the same traffic.
+
+There is no default long-context accuracy eval. AIPerf has no long-context
+benchmark and no IFEval, so RULER and IFEval left the set when AIPerf replaced
+lm-evaluation-harness ([open questions](#open-questions)).
 
 **Dev and held-out splits.** At campaign start the referee splits each accuracy
 eval with a secret seed. Researchers can read and run the dev split in the
@@ -228,8 +244,8 @@ class ModelRef(BaseModel):
     revision: str                             # a commit hash, never a branch
     dtype: Literal["bfloat16", "float16"]
 
-MetricName = Literal["output_tokens_per_s", "requests_per_s", "ttft_p50_ms", "ttft_p99_ms",
-                     "itl_p50_ms", "itl_p99_ms"]   # direction follows from the name
+MetricName = Literal["output_tokens_per_s", "requests_per_s", "goodput_requests_per_s", "ttft_p50_ms",
+                     "ttft_p99_ms", "itl_p50_ms", "itl_p99_ms"]   # direction follows from the name
 
 class DatasetRef(BaseModel):                  # one pinned dataset
     name: str                                 # "gsm8k", "mooncake-conversation", or the owner's name
@@ -243,9 +259,9 @@ class Split(BaseModel):                       # fixed at campaign start
     dev: ArtifactRef                          # audience "campaign"
     held_out: ArtifactRef                     # audience "referee"; verdicts use only this
 
-class AccuracyEval(BaseModel):                # one eval, run through lm-evaluation-harness
+class AccuracyEval(BaseModel):                # one eval, run through AIPerf's accuracy mode
     dataset: DatasetRef
-    task: str                                 # the lm-eval task, such as "gsm8k" or "mmlu_pro"
+    benchmark: str                            # the AIPerf benchmark, such as "gsm8k", "mmlu_pro", or "math_500"
     mode: Literal["lossless", "bounded"] = "lossless"
     max_drop: float = 0.0                     # bounded only: the non-inferiority margin, in absolute accuracy
     split: Split | None = None                # set when the campaign starts
@@ -255,13 +271,21 @@ class Goal(BaseModel):                        # registered before any candidate 
     metric: MetricName
     min_effect: float                         # smallest relative gain that counts, such as 0.03
     guardrails: dict[MetricName, float]       # largest relative regression allowed, on every workload
+    slos: dict[str, float] = {}               # AIPerf --goodput SLOs, by metric tag in ms, such as {"time_to_first_token": 500}
     accuracy: list[AccuracyEval]              # the defaults when empty; see Datasets
     max_blocks: int = 8                       # stopping rule for paired runs; see the e2e stage
 
-class Workload(BaseModel):                    # a request trace that GuideLLM replays
-    name: str                                 # "chat", "agentic"
-    dataset: DatasetRef                       # the trace, from the catalog or an upload
-    trace_format: Literal["mooncake", "trace_synthetic", "otel", "weka"]   # GuideLLM's replay kinds
+class SyntheticTraffic(BaseModel):            # AIPerf's synthetic prompts at Poisson arrivals
+    input_tokens: int                         # mean prompt length, --isl
+    output_tokens: int                        # mean output length, --osl
+    request_rate: float                       # mean requests per second, --request-rate
+    seed: int                                 # --random-seed, the same for both sides
+
+class Workload(BaseModel):                    # a request trace that AIPerf replays, or synthetic traffic
+    name: str                                 # "chat", "agentic", "short-chat"
+    dataset: DatasetRef | None = None         # the trace, from the catalog or an upload
+    trace_format: Literal["mooncake_trace", "bailian_trace", "burst_gpt_trace"] | None = None   # AIPerf's --custom-dataset-type
+    synthetic: SyntheticTraffic | None = None # set instead of dataset and trace_format
     time_scale: float = 1.0
     warmup_s: float                           # excluded from every measurement
     duration_s: float
@@ -352,7 +376,8 @@ class Session(BaseModel):                     # one researcher run in the playgr
     researcher: ResearcherId
     target: TargetName                        # the device type it iterates on
     task: TaskId
-    usage: Usage                              # Bedrock's token counts, summed by the gateway
+    input_tokens: int                         # Bedrock's token counts, summed by the gateway
+    output_tokens: int
     device_seconds: float
     transcript: ArtifactRef | None
     plugins: list[PluginLoad]                 # the campaign's plugins, then the researcher's own
@@ -521,7 +546,7 @@ asks the scheduler for pods, and turns their reports into verdicts, because
 |---|---|---|
 | Op | `correctness`: values against a float64 reference on hidden inputs | `micro`: interleaved timing at the trace's shapes |
 | Engine | `integration`: greedy tokens and top-k logprobs against the baseline engine on held-out prompts, alone and in mixed batches, and a quick screen of each eval | none |
-| Serving | `e2e`: every accuracy eval on its held-out split, and fidelity probes inside the replay | `e2e`: GuideLLM replays every workload, for the goal metric and the guardrails |
+| Serving | `e2e`: every accuracy eval on its held-out split, and fidelity probes inside the replay | `e2e`: AIPerf replays every workload, for the goal metric and the guardrails |
 | Repeat | `confirm`: the evals again, on a second device | `confirm`: the replay again, on a second device |
 
 Each accuracy eval has a mode:
@@ -535,14 +560,35 @@ The accuracy statistics mirror the performance ones:
 - **Noise from A/A runs.** The baseline against itself sets each eval's noise bar, as it does for performance.
 - **Enough items.** A `bounded` eval needs a held-out split large enough that the interval's half-width is below half of `max_drop`. A campaign won't start with an eval too small to detect its own margin.
 - **One engine for both axes.** In each `e2e` turn the same engine process serves the evals and then the replay, so a candidate can't be fast for one and correct for the other.
-- **Fidelity probes.** During the replay, the evaluator sends held-out prompts with greedy decoding at about 1% of the request rate, and compares the answers with the baseline's turn. The engine can't tell evaluation traffic from benchmark traffic. This is our proposal.
+- **Fidelity probes.** During each trace replay, held-out prompts with greedy decoding make up about 1% of the requests, and their answers are compared with the baseline's turn. The evaluator writes them into the trace as Mooncake entries that carry their own `messages` ([trace replay](https://github.com/ai-dynamo/aiperf/blob/main/docs/benchmark-modes/trace-replay.md#using-pre-formatted-messages)), so one AIPerf run sends both, and the whole replay runs at temperature 0, so a probe's sampling settings match the traffic around it. The engine can't tell evaluation traffic from benchmark traffic. This is our proposal.
 
-The evals run through [lm-evaluation-harness](https://github.com/EleutherAI/lm-evaluation-harness)
-(MIT), with its `local-completions` model pointed at the engine's
-OpenAI-compatible endpoint. Logprob tasks such as MMLU-Pro need the completions
-endpoint, because "loglikelihood and MCQ based tasks (such as MMLU) are only
-supported for completion endpoints"
-([API guide](https://github.com/EleutherAI/lm-evaluation-harness/blob/main/docs/API_guide.md)).
+The evals run through AIPerf's accuracy mode. `aiperf profile
+--accuracy-benchmark <name>` sends the benchmark's prompts to the engine's chat
+endpoint and grades every answer, alongside the performance profiling of the
+same requests
+([accuracy benchmarking](https://github.com/ai-dynamo/aiperf/blob/main/docs/accuracy/accuracy-benchmarking.md)).
+Its choices include `gsm8k`, `mmlu_pro`, `math_500`, `gpqa_diamond`, `aime24`,
+`mmlu`, `hellaswag`, `bigbench`, and `lcb_codegeneration`. Each graded answer
+is one line of `accuracy_export.jsonl`, with the problem's stable
+`conversation_id`, `passed`, `unparsed`, and the expected and extracted
+answers, and `accuracy_results.csv` sums them per task. The referee joins the
+two sides' lines on `conversation_id`, so the paired bootstrap and McNemar's
+test run per item, not on summary rates. Greedy decoding is set with
+`--extra-inputs '{"temperature": 0}'`, because "most LLM servers default to
+`temperature=1.0` when not specified". The eval runs also record each
+request's latency, but the performance axis comes only from the workload
+replays, because eval prompts aren't the campaign's traffic.
+
+AIPerf's built-in benchmarks fetch their dataset from Hugging Face, and a
+benchmark loader takes no revision and no list of items: its interface is
+`load_problems(tasks, n_shots, enable_cot)`
+([accuracy internals](https://github.com/ai-dynamo/aiperf/blob/main/docs/accuracy/accuracy_stubs.md)).
+AIPerf's plugin system has `accuracy_benchmark` and `accuracy_grader`
+categories ([plugins](https://github.com/ai-dynamo/aiperf/blob/main/docs/plugins/plugin-system.md)),
+so the referee registers each eval as a benchmark plugin of its own that loads
+the pinned revision's split and grades with the built-in benchmark's grader. An
+owner's private eval is a plugin of the same kind. Whether a plugin can reuse
+a built-in benchmark's prompts exactly is checked in H.4.
 
 ### The ladder
 
@@ -631,8 +677,8 @@ port. The evaluator:
 
 1. waits until the engine lists the model;
 2. requires 401 or 403 for unkeyed requests, using the existing anonymous-refusal gate, so a patch that turns off the engine's key check fails;
-3. makes a keyed structured call through `LiteLLMBackend`, using the existing probe gate;
-4. sends hidden prompts with greedy decoding and compares the tokens and logprobs with the baseline's references;
+3. makes one keyed structured call with `probe`, the deploy gate's HTTP request;
+4. sends hidden prompts with greedy decoding through AIPerf, as a `single_turn` input file with `--export-level raw`, which writes each response's text to `outputs.json` and the full request and response records to `profile_export_raw.jsonl` ([profile exports](https://github.com/ai-dynamo/aiperf/blob/main/docs/tutorials/working-with-profile-exports.md)), and compares the outputs and their top-k logprobs, requested through `--extra-inputs`, with the baseline's references. AIPerf's docs don't mention logprobs, so whether the raw records keep them is unverified and checked in H.4;
 5. sends the same prompts alone and inside mixed batches, and requires the same output;
 6. screens each accuracy eval on 200 held-out items against the baseline's score. The screen can only reject, so a drop far past the margin ends the experiment before it uses a benchmark hour. The full evals run in `e2e`.
 
@@ -640,11 +686,17 @@ port. The evaluator:
 
 `e2e` measures both axes on one engine pod, on one device. Each turn runs the
 campaign's accuracy evals on their held-out splits, then replays the workloads
-with GuideLLM, against the candidate engine and the baseline engine in turn. GuideLLM replays
-timed traces with `--profile kind=replay` and data kinds `trace_synthetic`,
-`mooncake`, `weka`, and `otel`
-([trace replay](https://github.com/vllm-project/guidellm/blob/main/docs/en/guides/trace_replay.md)).
-`vllm bench serve` stays available as a cross-check
+with AIPerf, against the candidate engine and the baseline engine in turn.
+AIPerf replays a Mooncake trace on its recorded schedule, as
+[Datasets](#datasets) describes, and writes one line per request to
+`profile_export.jsonl`, with its time to first token, inter-token latency,
+latency, and token counts
+([profile exports](https://github.com/ai-dynamo/aiperf/blob/main/docs/tutorials/working-with-profile-exports.md#per-request-records-jsonl)).
+The statistics below start from those lines, after the warmup's are dropped.
+With `slos` set, `--goodput` counts the requests per second that meet every
+SLO ([goodput](https://github.com/ai-dynamo/aiperf/blob/main/docs/tutorials/goodput.md)).
+`vllm bench serve` stays available as a cross-check on the first runs, so a
+measurement bug in one client shows as a disagreement with the other
 ([docs](https://docs.vllm.ai/en/latest/cli/bench/serve/)).
 
 The protocol:
@@ -657,7 +709,7 @@ The protocol:
 - **Stopping rule.** Run at least 3 blocks, which is 6 runs per side. Add blocks until the interval's half-width is below half the minimum effect, or until `goal.max_blocks`. With 5 runs or fewer per side, a result is "directional" ([AMMO](https://arxiv.org/html/2612.15505)) and can't advance.
 - **Decision.** The gain clears the bar when the interval's lower bound exceeds both the minimum effect and the device's noise bar. The noise bar comes from A/A runs, baseline against baseline, with the same block count on the same device. Every guardrail metric's interval must stay inside its allowed regression, on every workload.
 - **Recorded with every run:** device UUID, clocks before and after, temperature, power, driver, image digests, and the engine's own metrics, such as batch size, KV-cache use, and preemptions.
-- **Secondary, not gating:** one concurrency sweep per side with GuideLLM's `sweep` profile, and a cold-start run.
+- **Secondary, not gating:** one concurrency sweep per side, from a comma-separated `--concurrency` list in AIPerf, and a cold-start run.
 
 ### Attribution {#attribution}
 
@@ -814,7 +866,7 @@ arriving in blob storage mark the experiment's progress. For one engine stage:
 
 1. A researcher, or an outside proposer, submits a candidate through the API. The API hashes the files, stores them under `artifacts/`, and records the experiment in DynamoDB.
 2. The scheduler creates the stage's task and renders it as one JobSet with two replicated jobs: `engine`, the model deployment, and `evaluator` ([one JobSet per engine stage](#jobset)). Kueue admits the JobSet as one workload.
-3. The engine pod starts the supervisor on the device. The evaluator pod starts on the same node and runs the stage against the engine: ABBA turns, accuracy evals, GuideLLM replays, fidelity probes, and the security gates.
+3. The engine pod starts the supervisor on the device. The evaluator pod starts on the same node and runs the stage against the engine: ABBA turns, accuracy evals, AIPerf replays, fidelity probes, and the security gates.
 4. The evaluator asks the API for a presigned PUT URL for the stage's report key, with its pod-bound token and its lease epoch. It uploads `report.json`, and any large evidence under `evidence/`, with `If-None-Match: *`.
 5. S3 sends an `ObjectCreated` event to an SQS queue. The scheduler receives it, records the report once, marks the task `done`, and deletes the JobSet.
 6. The referee service reads the report, turns it into the stage's verdict, and asks for the next stage or finishes the experiment.
@@ -865,7 +917,7 @@ exists.
 | Pod | Class | Task kinds | Where it runs | What runs in it |
 |---|---|---|---|---|
 | engine | `candidate` | `integration`, `e2e`, `confirm`, `aa` | the dev pool for `integration`, the benchmark pool otherwise, on whole GPUs | the supervisor as PID 1, which alternates baseline and candidate engine processes |
-| evaluator | `trusted` | the same | its engine's node, by pod affinity, on CPU cores the engine doesn't use | lm-evaluation-harness, GuideLLM, the fidelity probes, the security gates, and the statistics |
+| evaluator | `trusted` | the same | its engine's node, by pod affinity, on CPU cores the engine doesn't use | AIPerf for the evals and the replays, the fidelity probes, the security gates, and the statistics |
 | kernel | `candidate` | `kernel`: `correctness`, then `micro` | the benchmark pool, whole GPUs | the trusted runner and the candidate's child process |
 | static | `trusted` | `static` | the compile pool, CPU | `git apply --check` and the source scans |
 | baseline, staging | `trusted` | `baseline`, `stage-data` | the benchmark pool for `baseline`; the data volume's nodes for `stage-data` | the pinned engine and its profiler; the weight and trace copy |
@@ -1278,7 +1330,7 @@ sequenceDiagram
     V->>S: start side A or B, over the control port
     S->>S: end other processes, empty scratch, check the device is idle
     S->>E: start the baseline tree or the candidate copy
-    V->>E: wait for readiness, then replay the trace with GuideLLM
+    V->>E: wait for readiness, then replay the trace with AIPerf
     E-->>V: responses, timed and counted by the evaluator
     V->>S: stop
   end
@@ -1466,7 +1518,7 @@ can run a command:
 
 | Command | Does |
 |---|---|
-| `swiftarena lab bench` | runs GuideLLM against the researcher's own engine on its own device. The result is a playground result and never counts. |
+| `swiftarena lab bench` | runs AIPerf against the researcher's own engine on its own device. The result is a playground result and never counts. |
 | `swiftarena lab profile` | profiles the researcher's own engine on a workload |
 | `swiftarena lab eval` | runs an accuracy eval's dev split against the researcher's own engine. Held-out items never reach the pod. |
 | `swiftarena lab submit` | submits a candidate with a proposal and its parent experiments |
@@ -1794,7 +1846,7 @@ NetworkPolicy that allows egress to the API and the gateway only.
 - There are no model provider keys. The gateway reaches Bedrock with its own role. The few secrets left, such as the OIDC client secret, live in AWS Secrets Manager and reach only their pod, mounted by the Secrets Store CSI Driver's AWS provider with that pod's role ([ASCP](https://docs.aws.amazon.com/secretsmanager/latest/userguide/ascp-pod-identity-integration.html)).
 - Engine keys are generated per task and live in the task's Secret, which only its engine pod and its evaluator mount. They never leave the task.
 - Specs hold variable names, never keys, as they already do. A plugin's MCP servers name variables too, and the campaign maps each name to a Secret.
-- Logs and reports redact anything that matches a mounted secret's value or a session key, as `LiteLLMBackend` redacts an echoed key.
+- Logs and reports redact anything that matches a mounted secret's value or a session key.
 
 ### Open source
 
@@ -1967,12 +2019,12 @@ goal:
   guardrails: {ttft_p99_ms: 0.05, itl_p50_ms: 0.05}
   accuracy:                       # empty would select the defaults
     - {dataset: {name: gsm8k, source: catalog, uri: openai/gsm8k, revision: <commit>, license: MIT},
-       task: gsm8k, mode: lossless}
+       benchmark: gsm8k, mode: lossless}
     - {dataset: {name: mmlu-pro, source: catalog, uri: TIGER-Lab/MMLU-Pro, revision: <commit>, license: MIT},
-       task: mmlu_pro, mode: lossless}
+       benchmark: mmlu_pro, mode: lossless}
 workloads:
   - {name: chat, dataset: {name: mooncake-conversation, source: catalog, uri: kvcache-ai/Mooncake,
-     revision: <commit>, license: Apache-2.0}, trace_format: mooncake, warmup_s: 60, duration_s: 300}
+     revision: <commit>, license: Apache-2.0}, trace_format: mooncake_trace, warmup_s: 60, duration_s: 300}
 targets:
   - type: nvidia_target
     params: {name: h100-vllm, device: NVIDIA-H100-80GB-HBM3, devices: 1,
@@ -2121,17 +2173,17 @@ before the platform layers.
 
 ### H.3 The e2e stage and `gate run`
 - [ ] Files: `swiftarena/harness/targets/{base,nvidia}.py`, `swiftarena/harness/builders/{base,vllm}.py`, `swiftarena/harness/referee/{e2e,stats,supervisor}.py`, `swiftarena/serving/bench.py`, `swiftarena/harness/cli.py`, tests.
-- [ ] Change: `NvidiaTarget`, `VllmBuilder` for configuration candidates, the supervisor and its control port, ABBA turns driven by the evaluator, GuideLLM trace replay with per-request samples, the statistics and stopping rule, A/A noise bars, and `swiftarena gate run <candidate> --target <spec> --workload <trace>`.
+- [ ] Change: `NvidiaTarget`, `VllmBuilder` for configuration candidates, the supervisor and its control port, ABBA turns driven by the evaluator, AIPerf trace replay with per-request samples from `profile_export.jsonl`, the short-chat synthetic workload, goodput under the campaign's SLOs, the statistics and stopping rule, A/A noise bars, and `swiftarena gate run <candidate> --target <spec> --workload <trace>`.
 - [ ] Result: one command judges a configuration candidate against the pinned baseline on one H100 and writes a fingerprinted report.
-- [ ] Unit: the statistics on recorded runs, including the directional rule at 5 runs or fewer. A scripted candidate that leaves a background process is caught before the next baseline turn. A candidate process can't bind the control port, and the supervisor refuses a connection from loopback. The bench adapter reads a recorded GuideLLM replay report.
+- [ ] Unit: the statistics on recorded runs, including the directional rule at 5 runs or fewer. A scripted candidate that leaves a background process is caught before the next baseline turn. A candidate process can't bind the control port, and the supervisor refuses a connection from loopback. The bench adapter reads a recorded AIPerf replay's `profile_export.jsonl` and drops the warmup's requests.
 - [ ] Live (GPU): A/A on the dense 8B model with the chat and agentic traces. A flag change with a known effect, such as halving `max-num-seqs`, shows the right sign. Perf: the A/A spread over 10 comparisons, which sets the default block count, and the wall time of one stage.
 
 ### H.4 Datasets, accuracy, and integration
 - [ ] Files: `swiftarena/harness/referee/integration.py`, `swiftarena/serving/base.py` (public gates), `swiftarena/harness/referee/accuracy.py`, tests.
-- [ ] Change: the dataset catalog with the defaults, Hugging Face and upload sources, seeded dev and held-out splits, lm-evaluation-harness evals in both modes with paired statistics, the integration pod with served-output comparison on held-out prompts, the batch-invariance probe and the eval screen, accuracy evals and fidelity probes inside `e2e`, and the anonymous and keyed gates called from the evaluator.
+- [ ] Change: the dataset catalog with the defaults, Hugging Face and upload sources, seeded dev and held-out splits, AIPerf accuracy evals in both modes with paired statistics from `accuracy_export.jsonl`, the benchmark plugins that load pinned splits, the integration pod with served-output comparison on held-out prompts from AIPerf's raw export, the batch-invariance probe and the eval screen, accuracy evals and fidelity probes inside `e2e`, and the anonymous gate and `probe` called from the evaluator.
 - [ ] Result: a configuration that changes outputs is rejected before any benchmark hour.
-- [ ] Unit: scripted engines that change one token, that depend on batch composition, that answer unkeyed requests, and that answer probes differently from eval traffic each fail with their own rule. A `bounded` eval whose split is too small to detect its margin stops the campaign from starting.
-- [ ] Live (GPU): `--kv-cache-dtype fp8` and a known-safe flag on the 8B model. Record both verdicts. Perf: the stage's wall time.
+- [ ] Unit: scripted engines that change one token, that depend on batch composition, that answer unkeyed requests, and that answer probes differently from eval traffic each fail with their own rule. A `bounded` eval whose split is too small to detect its margin stops the campaign from starting. The paired bootstrap and McNemar's test on a recorded pair of `accuracy_export.jsonl` files match a hand computation.
+- [ ] Live (GPU): first check that a split plugin sends the same prompts as AIPerf's built-in `gsm8k`, `mmlu_pro`, and `math_500`, and that `profile_export_raw.jsonl` keeps vLLM's logprobs. Then `--kv-cache-dtype fp8` and a known-safe flag on the 8B model. Record both verdicts. Perf: the stage's wall time.
 
 ### H.5 Kernel stages and attribution
 - [ ] Files: `swiftarena/harness/referee/{static,correctness,micro,attribution,profile}.py`, protocol fixtures of known-good and known-bad kernels, tests.
@@ -2248,7 +2300,7 @@ clusters, MultiKueue across clusters, and engine rewrites as a candidate class.
 | Pod-bound service-account tokens for workers, OIDC for people, client credentials for machines, and EKS Pod Identity for control-plane components | Each is a maintained mechanism native to its context. A token scheme of our own would be authentication we invented and would have to secure. Data-plane pods hold no AWS credential, so a candidate or an agent that escapes its process still can't call AWS. |
 | The referee measures two axes, accuracy and performance, and verifies only when both pass | A faster engine that answers worse is not an optimization. Measuring both against the same engine pod, on the same engine process, keeps a candidate from being fast for one and correct for the other. |
 | Campaigns select their datasets, with defaults for generic optimizations | Accuracy and performance depend on the model's traffic, so the owner chooses. Most early candidates, such as kernels and flags, should help any chat model, so a default set lets a first campaign start without dataset work. |
-| Accuracy evals through lm-evaluation-harness, with `lossless` and `bounded` modes | lm-eval is maintained, MIT-licensed, and already speaks to OpenAI-compatible servers. Lossless changes and deliberate accuracy trades need different tests: agreement with the baseline, or non-inferiority within a margin. |
+| Accuracy evals through AIPerf's accuracy mode, with `lossless` and `bounded` modes | AIPerf is maintained by NVIDIA, Apache-2.0, and already our benchmark, so one tool and one client measure both axes against the same engine. It grades GSM8K and MATH-500 with graders aligned to lighteval's, and MMLU-Pro at parity with its authors' evaluation script, and it writes one record per item, which the paired statistics need. It has no IFEval and no long-context benchmark, which lm-evaluation-harness has, so those are gaps we accept for now ([open questions](#open-questions)). Lossless changes and deliberate accuracy trades need different tests: agreement with the baseline, or non-inferiority within a margin. |
 | Researchers are existing coding agents, and their tools are one command | Agents are oversupplied, so we build the referee, not an agent. Every coding agent can run a command, so one CLI serves Claude Agent SDK, Codex, and the agents that come later. |
 | Users bring plugins in the Claude Code plugin layout, and the platform orchestrates the rest | The skills and tools that make an agent good at kernels or serving flags are the user's know-how, and they change faster than the platform. The layout loads natively in Claude Code, and its skills and local MCP servers map onto Codex. Pinning by digest keeps every experiment reproducible. |
 | A first-party SwiftArena harness plugin, separate from `swiftarena-lab`, opt-in, and on by default with the default datasets | `swiftarena-lab` holds what every session needs. Optimization know-how is an optional layer, so a campaign can measure its effect like any other plugin, and a first campaign on the defaults gets a useful start. The owner decides its contents. |
@@ -2257,8 +2309,8 @@ clusters, MultiKueue across clusters, and engine rewrites as a candidate class.
 | Researcher pods stay on GPU dev nodes | An agent validates a change fastest with a GPU in its own pod: `swiftarena lab bench`, `profile`, and `eval` run against its own engine with no hop. A split, with agents on Graviton or CPU nodes and their GPU work in separate pods, was considered and rejected: every check would become a remote call, and we would own a protocol between the two pods. The cost is that Box's tutorial uses ARM64 workers, so Box must first pass on x86-64 GPU nodes. |
 | `KubernetesExecutor`, `DockerExecutor`, and `ScriptedExecutor` as one family | One machine without Kubernetes is the first user's setup. A scripted executor lets the scheduler's crash tests run offline. Each base ships with two real implementations, as before. |
 | `DockerSandbox` stays with no first-release caller, and the Modal and Fargate sandboxes are deleted | The owner chose this in H.0. Nothing in this plan calls the Modal or Fargate sandboxes, Fargate has no GPU, and tag `v0.2-rl` keeps both. The family's rules shaped the `Executor` template. Its shape, one coroutine per job, can't survive a restart of the control plane. |
-| GuideLLM trace replay for `e2e`, with `vllm bench serve` as a cross-check | GuideLLM is already our benchmark, replays timed traces, and is the vLLM project's tool |
-| FlashInfer-Trace for kernel workloads, and GuideLLM's replay formats for request traces | Both formats exist and are maintained. A format of our own would be one more to convert. |
+| AIPerf trace replay for `e2e`, with `vllm bench serve` as a cross-check | AIPerf replays Mooncake traces natively on their recorded schedule, generates seeded synthetic traffic, reports goodput under SLOs, and writes per-request records. It also runs the accuracy evals and the deploy gate's bench, so the harness depends on one benchmark tool. A second client on the first runs catches a measurement bug in either. |
+| FlashInfer-Trace for kernel workloads, and AIPerf's trace formats, Mooncake first, for request traces | Both formats exist and are maintained, and Mooncake's FAST'25 traces are the default workloads. A format of our own would be one more to convert. |
 | Patches limited to Python and Triton in the first release | Compiled patches need image builds with no network. Most early classes, tuned configurations, flags, and Triton kernels, need no build. |
 | Formal verification reused, starting with Faial | Volta, Revolta, Faial, and GPUVerify exist. ProofWright, KCert, and Gimlet publish no code. A formal check is evidence for a class where it applies, never a promise for all. |
 | Optimization classes in order: tuned kernel configurations, serving flags, kernel swaps, correctness fixes, engine rewrites | The order follows how easy each class is to verify and to upstream. vLLM ships 408 tuned fused-MoE files, and Hyperloom's largest merged gain replaced an untuned Triton default ([gap study](research/rl-stack-gaps.md#first-optimization-classes-and-targets)). |
@@ -2284,9 +2336,10 @@ clusters, MultiKueue across clusters, and engine rewrites as a candidate class.
 13. **OpenHands.** Drop it from the plan, given that its CLI is no longer actively maintained?
 14. **Codex on Bedrock.** Codex reaches the gateway through Bedrock's OpenAI-compatible Responses API, which serves OpenAI's open-weight models. Is that enough for `CodexResearcher`, or should Codex wait until a model it runs well is on Bedrock?
 15. **Remote MCP servers.** Should a campaign be able to open egress from researcher pods to named MCP servers, and who approves it: the campaign's owner or the cluster's operator?
-15. **Regions and capacity.** Which region comes first, and do benchmark pools use reserved capacity? Capacity Blocks for trn2.48xlarge are offered only in us-east-2 and ap-south-2, and can be reserved up to 8 weeks ahead ([Capacity Blocks](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-capacity-blocks.html)).
-16. **Harness plugin contents.** What goes into the SwiftArena harness plugin first? The owner will decide, and H.16 starts from that list.
-17. **Box's pod settings.** Is an `Unconfined` seccomp profile, an unmasked `/proc`, and a user namespace acceptable for researcher pods on dev-pool nodes, in a namespace at the `privileged` level that an admission policy guards?
+16. **Regions and capacity.** Which region comes first, and do benchmark pools use reserved capacity? Capacity Blocks for trn2.48xlarge are offered only in us-east-2 and ap-south-2, and can be reserved up to 8 weeks ahead ([Capacity Blocks](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-capacity-blocks.html)).
+17. **Harness plugin contents.** What goes into the SwiftArena harness plugin first? The owner will decide, and H.16 starts from that list.
+18. **Box's pod settings.** Is an `Unconfined` seccomp profile, an unmasked `/proc`, and a user namespace acceptable for researcher pods on dev-pool nodes, in a namespace at the `privileged` level that an admission policy guards?
+19. **Long-context accuracy.** AIPerf has no long-context eval, so the default set has none since RULER left it. Attention and KV-cache changes break first at long context, and the Mooncake traces average 8,596 to 12,035 input tokens. What covers it: a RULER-style AIPerf benchmark plugin of our own, fidelity probes at the traces' lengths, or the owner's own long-context eval?
 
 ## Risks {#risks}
 
@@ -2303,6 +2356,8 @@ clusters, MultiKueue across clusters, and engine rewrites as a candidate class.
 | The gateway falls behind the agents' API features | an agent feature fails through the gateway | The gateway passes Bedrock's format through unchanged and reads usage without rewriting. `ResearcherContract` runs live on each Claude Code and Codex upgrade. |
 | Bedrock quotas throttle a busy campaign | `ThrottlingException` from Bedrock | The gateway returns Bedrock's 429 to the agent, which retries. Quotas are per account and Region, so a large campaign asks for an increase before it starts. |
 | Kueue's API changes between releases | a deprecated field | Pin the Kueue chart version, and render Kueue objects from one module |
+| AIPerf changes its flags, exports, or graders between 0.x releases | a bench, replay, or accuracy test fails after a bump, or a score moves when only AIPerf changed | Pin one minor release, record its version in every report, compare runs only within one version, and parse exports against files recorded from real runs |
+| AIPerf can't run the referee's splits or keep logprobs | H.4's live checks fail | Score only held-out items from a full benchmark run, joined on `conversation_id`, and read logprobs with a small client of our own for the `integration` comparison |
 | An S3 event is lost or arrives late | a task whose report object exists while it stays `running` | The scheduler lists its open prefixes at start and every 5 minutes, and a task whose pods ended reads its own key. A repeated event changes nothing. |
 | A kernel pod's runner line is lost | kubelet log rotation, or a scheduler down for more than a day | Reports stay well under the rotation size, kernel Jobs keep 24 hours after they finish, and a lost report reruns the stage |
 | GPU and Trainium capacity is scarce | NodeClaims that stay pending, or Capacity Blocks sold out in the region | Reserve Capacity Blocks for benchmark pools, keep dev pools small, and let Kueue queue the rest |

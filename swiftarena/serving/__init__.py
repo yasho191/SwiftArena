@@ -8,7 +8,9 @@ from swiftarena.serving.base import (
     Gate,
     GateError,
     ModelEntry,
+    ProbeReply,
     load_models,
+    probe,
 )
 from swiftarena.serving.bench import BenchError, BenchResult, bench, key_headers
 from swiftarena.serving.compose import ComposeTarget
@@ -26,7 +28,9 @@ __all__ = [
     "Gate",
     "GateError",
     "ModelEntry",
+    "ProbeReply",
     "bench",
     "key_headers",
     "load_models",
+    "probe",
 ]

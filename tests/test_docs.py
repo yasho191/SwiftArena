@@ -75,7 +75,6 @@ def test_sketches_are_skipped_and_errors_name_the_page_line(tmp_path: Path) -> N
 
 
 CONNECTOR_GUIDE = run_page(DOCS / "connectors.md")
-TestGuideBackend = CONNECTOR_GUIDE.TestGenerateBackend
 TestGuideSandbox = CONNECTOR_GUIDE.TestJobsApiSandbox
 TestGuideTarget = CONNECTOR_GUIDE.TestHostedTarget
 

@@ -9,9 +9,12 @@ def test_installed_version_matches_package() -> None:
     assert version("swiftarena") == swiftarena.__version__
 
 
-def test_importing_swiftarena_leaves_litellm_for_the_first_model_call() -> None:
-    imports = "import sys, swiftarena, swiftarena.serving; print('litellm' in sys.modules)"
+def test_importing_swiftarena_leaves_the_serving_extra_for_the_calls_that_need_it() -> None:
+    imports = (
+        "import sys, swiftarena, swiftarena.serving; "
+        "print(sorted({'aiperf', 'yaml'} & sys.modules.keys()))"
+    )
 
     loaded = subprocess.run([sys.executable, "-c", imports], capture_output=True, text=True)
 
-    assert loaded.stdout.strip() == "False", loaded.stderr
+    assert loaded.stdout.strip() == "[]", loaded.stderr

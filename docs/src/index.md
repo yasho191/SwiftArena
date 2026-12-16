@@ -22,7 +22,7 @@ verifies each one end to end, and moves verified wins toward production.
 <div class="ticker">
   <div><strong>2</strong><span>Verification axes: accuracy and performance</span></div>
   <div><strong>7</strong><span>Referee stages, static to confirm</span></div>
-  <div><strong>4</strong><span>Default accuracy evals</span></div>
+  <div><strong>3</strong><span>Default accuracy evals</span></div>
   <div><strong>3</strong><span>Default performance traces</span></div>
   <div><strong>5</strong><span>Accelerators: H100, H200, B200, L40S, Trainium 2</span></div>
 </div>
@@ -68,15 +68,15 @@ verifies each one end to end, and moves verified wins toward production.
 
     [:octicons-arrow-right-24: Hardware targets](architecture.md#hardware-targets)
 
--   :material-api:{ .lg .middle } **Any model provider**
+-   :material-speedometer:{ .lg .middle } **Measured with AIPerf**
 
     ---
 
-    The core reaches hosted or self-hosted models through LiteLLM, with each
-    model string's contract run in CI. Ships today. Researchers in the harness
-    use Amazon Bedrock.
+    NVIDIA's AIPerf runs the benchmarks and the accuracy evals: trace replay
+    on the recorded schedule, goodput, and a grade for every item. The deploy
+    gate's benchmark uses it today. Being built for the referee.
 
-    [:octicons-arrow-right-24: Model providers](guides/providers.md)
+    [:octicons-arrow-right-24: Two axes](harness.md#two-axes)
 
 -   :material-server:{ .lg .middle } **Sandboxes and serving**
 

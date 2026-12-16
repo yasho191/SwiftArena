@@ -1,6 +1,5 @@
 import asyncio
 import contextlib
-import json
 import os
 import signal
 import sys
@@ -8,11 +7,12 @@ import tempfile
 from asyncio.subprocess import STDOUT
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ValidationError
 
 from swiftarena.errors import SwiftArenaError
+from swiftarena.types import JsonDict
 
 if TYPE_CHECKING:
     from swiftarena.serving.base import Endpoint, ModelEntry
@@ -22,12 +22,12 @@ CONCURRENCY = 4
 PROMPT_TOKENS = 64
 OUTPUT_TOKENS = 128
 MAX_SECONDS = 600
-_KEY_VARIABLE = "GUIDELLM__SPEC__BACKEND__API_KEY"
+_KEY_VARIABLE = "SWIFTARENA_BENCH_API_KEY"
 
 
 @dataclass(frozen=True)
 class BenchResult:
-    """What GuideLLM measured: requests served, output tokens/s, and median TTFT and ITL in ms."""
+    """What AIPerf measured: requests served, output tokens/s, and median TTFT and ITL in ms."""
 
     requests: int
     output_tokens_per_s: float
@@ -36,28 +36,30 @@ class BenchResult:
 
 
 class BenchError(SwiftArenaError):
-    """GuideLLM could not serve bench's workload from the endpoint; the bench gate fails."""
+    """AIPerf could not serve bench's workload from the endpoint; the bench gate fails."""
 
 
 async def bench(endpoint: "Endpoint", model: "ModelEntry") -> BenchResult:
-    """Run GuideLLM's fixed workload on `endpoint` serving `model`; needs the `serving` extra."""
+    """Run AIPerf's fixed workload on `endpoint` serving `model`; needs the `serving` extra."""
+    import yaml
+
     environment = {**os.environ}
     key = _key(endpoint)
     if key is not None:
         environment[_KEY_VARIABLE] = key
     with tempfile.TemporaryDirectory(prefix="swiftarena-bench-") as directory:
-        scenario, report = Path(directory, "scenario.json"), Path(directory, "report.json")
-        scenario.write_text(json.dumps(_scenario(endpoint, model, report)), encoding="utf-8")
-        log = Path(directory, "guidellm.log")
-        with log.open("wb") as output:
+        config, artifacts = Path(directory, "config.yaml"), Path(directory, "artifacts")
+        document = _config(endpoint, model, artifacts, keyed=key is not None)
+        config.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+        console = Path(directory, "console.log")
+        with console.open("wb") as output:
             process = await asyncio.create_subprocess_exec(
                 sys.executable,
                 "-m",
-                "guidellm",
-                "run",
-                "--scenario",
-                str(scenario),
-                "--disable-console",
+                "aiperf",
+                "profile",
+                "--config",
+                str(config),
                 cwd=directory,
                 env=environment,
                 stdout=output,
@@ -67,16 +69,16 @@ async def bench(endpoint: "Endpoint", model: "ModelEntry") -> BenchResult:
         try:
             await process.wait()
         finally:
-            # GuideLLM's worker processes outlive it when it is stopped, and keep sending requests.
+            # AIPerf stops its services on SIGINT, as on Ctrl-C; they ignore SIGTERM and outlive it.
             with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGTERM)
+                os.killpg(process.pid, signal.SIGINT)
             await process.wait()
         if process.returncode != 0:
-            lines = log.read_text(errors="replace").strip().splitlines() or ["no output"]
+            failure = _first_error(artifacts / "logs" / "aiperf.log", console)
             raise BenchError(
-                f"guidellm exited {process.returncode} against {endpoint.api_base}: {lines[-1]}"
+                f"aiperf exited {process.returncode} against {endpoint.api_base}: {failure}"
             )
-        return _read_report(report.read_text(encoding="utf-8"))
+        return _read_export((artifacts / "profile_export_aiperf.json").read_text(encoding="utf-8"))
 
 
 def key_headers(endpoint: "Endpoint") -> dict[str, str]:
@@ -94,82 +96,92 @@ def _key(endpoint: "Endpoint") -> str | None:
     return key
 
 
-def _scenario(endpoint: "Endpoint", model: "ModelEntry", report: Path) -> dict[str, object]:
+def _config(endpoint: "Endpoint", model: "ModelEntry", artifacts: Path, *, keyed: bool) -> JsonDict:
+    chat: JsonDict = {
+        "url": endpoint.api_base,
+        # AIPerf appends `path` to `url` as is; its default chat path would add a /v1.
+        "path": "/chat/completions",
+        "type": "chat",
+        "streaming": True,
+        # Ollama reads max_tokens, not max_completion_tokens, and has no ignore_eos.
+        "useLegacyMaxTokens": True,
+        "extra": {"temperature": 0.0},
+    }
+    if keyed:
+        # AIPerf substitutes the key from its environment, so it lands in no file or argument.
+        chat["apiKey"] = f"${{{_KEY_VARIABLE}}}"
     return {
-        "spec": {
-            "backend": {
-                "kind": "openai_http",
-                "target": endpoint.api_base,
-                "model": model.model,
-                "verify": True,
-                # Ollama serves no /health, and every engine we deploy lists its models.
-                "api_routes": {"/health": "v1/models"},
-                # Ollama reads max_tokens, not max_completion_tokens, and has no ignore_eos.
-                "extras": {"body": {"max_tokens": OUTPUT_TOKENS, "temperature": 0.0}},
+        "schemaVersion": "2.0",
+        "benchmark": {
+            "model": endpoint.model,
+            "endpoint": chat,
+            "tokenizer": {"name": model.tokenizer or model.model},
+            "dataset": {
+                "type": "synthetic",
+                "prompts": {"isl": PROMPT_TOKENS, "osl": OUTPUT_TOKENS},
             },
-            "tokenizer": {"kind": "huggingface_auto", "model": model.tokenizer or model.model},
-            "data": [
-                {
-                    "kind": "synthetic_text",
-                    "prompt_tokens": PROMPT_TOKENS,
-                    "output_tokens": OUTPUT_TOKENS,
-                }
-            ],
-            "profile": {"kind": "concurrent", "streams": CONCURRENCY},
-            "constraints": [
-                {"kind": "max_requests", "count": REQUESTS},
-                {"kind": "max_duration", "seconds": MAX_SECONDS},
-            ],
-            "outputs": [{"kind": "json", "path": str(report)}],
-        }
+            "profiling": {
+                "type": "concurrency",
+                "concurrency": CONCURRENCY,
+                "requests": REQUESTS,
+                "duration": MAX_SECONDS,
+            },
+            "artifacts": {"dir": str(artifacts)},
+            "runtime": {"ui": "none"},
+            # The bench measures the endpoint alone, not the GPU or the engine's own metrics.
+            "gpuTelemetry": {"enabled": False},
+            "serverMetrics": {"enabled": False},
+        },
     }
 
 
-class _Stat(BaseModel):
-    mean: float
-    median: float
+def _first_error(log: Path, console: Path) -> str:
+    """The first error AIPerf logged, or the last line it printed if it stopped before logging."""
+    if log.exists():
+        for line in log.read_text(errors="replace").splitlines():
+            _, level, message = line.partition(" - ERROR - ")
+            if level:
+                return message
+    lines = console.read_text(errors="replace").strip().splitlines()
+    return lines[-1] if lines else "no output"
 
 
-class _OfSuccessful(BaseModel):
-    successful: _Stat
+class _Requests(BaseModel):
+    unit: Literal["requests"]
+    avg: int
 
 
-class _Totals(BaseModel):
-    successful: int
-    errored: int
-    incomplete: int
+class _Throughput(BaseModel):
+    unit: Literal["tokens/sec"]
+    avg: float
 
 
-class _Metrics(BaseModel):
-    request_totals: _Totals
-    output_tokens_per_second: _OfSuccessful
-    time_to_first_token_ms: _OfSuccessful
-    inter_token_latency_ms: _OfSuccessful
+class _Latency(BaseModel):
+    unit: Literal["ms"]
+    p50: float
 
 
-class _Benchmark(BaseModel):
-    metrics: _Metrics
+class _Export(BaseModel):
+    request_count: _Requests
+    # AIPerf leaves the error count out when no request failed.
+    error_request_count: _Requests = _Requests(unit="requests", avg=0)
+    output_token_throughput: _Throughput
+    time_to_first_token: _Latency
+    inter_token_latency: _Latency
 
 
-class _Report(BaseModel):
-    benchmarks: list[_Benchmark] = Field(min_length=1, max_length=1)
-
-
-def _read_report(text: str) -> BenchResult:
+def _read_export(text: str) -> BenchResult:
     try:
-        (benchmark,) = _Report.model_validate_json(text).benchmarks
+        export = _Export.model_validate_json(text)
     except ValidationError as error:
-        raise BenchError(f"unexpected GuideLLM report: {error}") from error
-    metrics = benchmark.metrics
-    totals = metrics.request_totals
-    if totals.successful < REQUESTS:
-        raise BenchError(
-            f"{totals.successful} of {REQUESTS} requests succeeded: "
-            f"{totals.errored} errored, {totals.incomplete} incomplete"
-        )
+        raise BenchError(f"unexpected AIPerf export: {error}") from error
+    succeeded = export.request_count.avg
+    if succeeded < REQUESTS:
+        failed = export.error_request_count.avg
+        raise BenchError(f"{succeeded} of {REQUESTS} requests succeeded, {failed} failed")
     return BenchResult(
-        requests=totals.successful,
-        output_tokens_per_s=metrics.output_tokens_per_second.successful.mean,
-        ttft_ms=metrics.time_to_first_token_ms.successful.median,
-        itl_ms=metrics.inter_token_latency_ms.successful.median,
+        requests=succeeded,
+        output_tokens_per_s=export.output_token_throughput.avg,
+        ttft_ms=export.time_to_first_token.p50,
+        itl_ms=export.inter_token_latency.p50,
     )

@@ -28,21 +28,15 @@ python scripts/check_docs.py
 ```
 
 The default `pytest` run never touches the network or a GPU. Tests that need a
-real service carry the `live` marker and run in the Live and Contract
-workflows:
+real service carry the `live` marker and run in the Live workflow:
 
 ```bash
 pytest -m live tests/sandboxes
 ```
 
-!!! warning "Hosted-provider tests run in CI"
-
-    The hosted-provider tests run only in GitHub Actions, with the repository's
-    own secrets. Don't point them at an account you use for anything else.
-
 ## Add a connector
 
-A backend, sandbox, or deploy target is one class that fills in its family's
+A sandbox or deploy target is one class that fills in its family's
 hooks, plus a test module that subclasses the family's contract suite.
 [Writing a connector](connectors.md) has a runnable skeleton for each family.
 

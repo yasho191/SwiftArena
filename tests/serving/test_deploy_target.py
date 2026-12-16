@@ -1,11 +1,11 @@
 import asyncio
+import json
 import logging
 from collections.abc import Mapping
 
 import httpx2
 import pytest
 
-from swiftarena.backends.litellm import CompletionFn
 from swiftarena.serving import (
     BenchError,
     BenchResult,
@@ -13,6 +13,8 @@ from swiftarena.serving import (
     Endpoint,
     GateError,
     ModelEntry,
+    ProbeReply,
+    probe,
 )
 from swiftarena.testing.contracts import DeployTargetContract
 from swiftarena.testing.contracts.target import MakeTarget
@@ -39,17 +41,13 @@ class TestScriptedTarget(DeployTargetContract):
     def model(self) -> ModelEntry:
         return TINY
 
-    @pytest.fixture
-    def acompletion(self, target: ScriptedTarget) -> CompletionFn | None:
-        return target.acompletion
-
 
 async def test_a_deploy_returns_the_endpoint_that_passed_the_gates() -> None:
     target = ScriptedTarget()
 
     endpoint = await target.deploy(TINY)
 
-    assert endpoint == Endpoint("openai/tiny:1b", "http://127.0.0.1:8000/v1", "SCRIPTED_API_KEY")
+    assert endpoint == Endpoint("tiny:1b", "http://127.0.0.1:8000/v1", "SCRIPTED_API_KEY")
     assert target.engine.served == {"tiny:1b"}
 
 
@@ -123,6 +121,87 @@ async def test_an_endpoint_that_breaks_structured_output_fails_the_contract_gate
     assert target.engine.served == set()
 
 
+class ProviderPrefixed(ScriptedTarget):
+    async def _endpoint(self, model: ModelEntry) -> Endpoint:
+        return Endpoint(f"openai/{model.model}", self.base_url, self.engine.api_key_env)
+
+
+async def test_an_endpoint_naming_a_model_its_engine_lacks_fails_the_contract_gate() -> None:
+    target = ProviderPrefixed()
+
+    with pytest.raises(GateError) as raised:
+        await target.deploy(TINY)
+
+    assert raised.value.gate == "contract"
+    assert target.engine.served == set()
+
+
+SERVED = Endpoint("tiny:1b", "http://127.0.0.1:8000/v1", "SCRIPTED_API_KEY")
+
+
+def failing_first(*statuses: int) -> tuple[httpx2.AsyncClient, list[httpx2.Request]]:
+    """A client on an engine serving `tiny:1b` whose first calls get `statuses`, and its calls."""
+    engine = ScriptedEngine()
+    engine.served.add(TINY.model)
+    sent: list[httpx2.Request] = []
+
+    async def answer(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request)
+        if len(sent) <= len(statuses):
+            return httpx2.Response(statuses[len(sent) - 1])
+        return await engine.answer(request)
+
+    return httpx2.AsyncClient(transport=httpx2.MockTransport(answer)), sent
+
+
+async def test_the_probe_asks_the_served_model_for_a_reply_under_a_strict_schema() -> None:
+    http, sent = failing_first()
+
+    reply = await probe(http, SERVED)
+
+    (request,) = sent
+    body = json.loads(request.content)
+    assert reply == ProbeReply(answer=4)
+    assert request.headers["authorization"] == "Bearer scripted-secret"
+    assert body["model"] == "tiny:1b"
+    assert body["response_format"] == {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "probe_reply",
+            "schema": ProbeReply.model_json_schema(),
+            "strict": True,
+        },
+    }
+
+
+@pytest.mark.parametrize("status", [429, 503])
+async def test_the_probe_retries_a_busy_endpoint(status: int) -> None:
+    http, sent = failing_first(status, status)
+
+    assert await probe(http, SERVED) == ProbeReply(answer=4)
+    assert len(sent) == 3
+
+
+async def test_a_probe_that_runs_out_of_retries_fails_the_contract_gate() -> None:
+    http, sent = failing_first(503, 503, 503)
+
+    with pytest.raises(GateError, match="503") as raised:
+        await probe(http, SERVED)
+
+    assert raised.value.gate == "contract"
+    assert len(sent) == 3
+
+
+async def test_the_probe_fails_a_refused_request_without_retrying_it() -> None:
+    http, sent = failing_first(400)
+
+    with pytest.raises(GateError, match="400") as raised:
+        await probe(http, SERVED)
+
+    assert raised.value.gate == "contract"
+    assert len(sent) == 1
+
+
 @pytest.mark.parametrize(("baseline", "passes"), [(100.0, True), (125.0, True), (126.0, False)])
 async def test_the_bench_gate_fails_below_80_percent_of_the_baseline(
     baseline: float, passes: bool
@@ -153,7 +232,7 @@ async def test_a_failed_bench_fails_the_bench_gate_and_is_torn_down() -> None:
     target = ScriptedTarget()
 
     async def fails(endpoint: Endpoint, model: ModelEntry) -> BenchResult:
-        raise BenchError("guidellm exited 1")
+        raise BenchError("aiperf exited 1")
 
     target.bench = fails
 
@@ -190,7 +269,7 @@ async def test_an_endpoint_that_never_lists_the_model_fails_after_the_ready_time
 
 class StaleKey(ScriptedTarget):
     async def _endpoint(self, model: ModelEntry) -> Endpoint:
-        return Endpoint(f"openai/{model.model}", self.base_url, "STALE_API_KEY")
+        return Endpoint(model.model, self.base_url, "STALE_API_KEY")
 
 
 async def test_an_endpoint_that_refuses_the_key_fails_without_waiting_and_is_torn_down(

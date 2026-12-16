@@ -1,9 +1,9 @@
 # Connectors
 
-A connector talks to a system outside the process: a model provider, a
-sandbox, or a deploy target. Each kind is a family with one abstract base. The
-base owns retries, validation, and security gates. A new integration subclasses the base and writes only
-its hooks.
+A connector talks to a system outside the process: a sandbox or a deploy
+target. Each kind is a family with one abstract base. The base owns retries,
+validation, and security gates. A new integration subclasses the base and
+writes only its hooks.
 
 Follow the five steps in [Adding an integration](design.md#adding-an-integration)
 to add one. This page gives you the code to start from: a skeleton for each
@@ -14,168 +14,6 @@ so the skeletons can't drift from the bases.
 each family's template and hooks. The
 [connector diagram](architecture.md#every-connector-fills-in-the-same-template)
 shows them side by side.
-
-## Backend
-
-`LiteLLMBackend` reaches every provider that LiteLLM supports, so write a
-backend only for an API that LiteLLM doesn't reach. A backend makes one model
-call. Write `_complete` and `spec()`:
-
-- `_complete` sends the messages and returns the reply text, which the base
-  parses as `output_type`, and the tokens the call spent. It makes one attempt.
-  The base retries it.
-- Map each provider error into the shared tree. Raise `TransientBackendError`
-  when a repeat can succeed, such as a 429, a 5xx, or a dropped connection.
-  Raise `BackendError` otherwise.
-- Open the HTTP client through `PerLoop`, so each event loop gets its own.
-  When the caller passes a client, the caller closes it.
-- Put arguments that can change a result in the spec's params, and timeouts and
-  retries in its runtime. Store the name of the key's environment variable,
-  never the key.
-
-This skeleton reaches a made-up API that answers `POST /generate` with the reply
-text and its token counts:
-
-```python
-import os
-from collections.abc import Sequence
-
-import httpx2
-from pydantic import BaseModel
-
-from swiftarena import (
-    Backend,
-    BackendError,
-    ComponentSpec,
-    Message,
-    Output,
-    PerLoop,
-    RetryPolicy,
-    TransientBackendError,
-    Usage,
-)
-from swiftarena.components import spec_of
-
-TRANSIENT_STATUS = {408, 409, 429}
-
-
-class GenerateBackend(Backend):
-    """Backend for an API that answers `POST /generate` with reply text and token counts."""
-
-    def __init__(
-        self,
-        model: str,
-        *,
-        base_url: str,
-        api_key_env: str = "GENERATE_API_KEY",
-        timeout: float = 60.0,
-        http_client: httpx2.AsyncClient | None = None,
-        retry: RetryPolicy = RetryPolicy(),
-    ) -> None:
-        super().__init__(retry=retry)
-        if not os.environ.get(api_key_env):
-            raise ValueError(f"set {api_key_env}")
-        self.model = model
-        self.base_url = base_url
-        self.api_key_env = api_key_env
-        self.timeout = timeout
-        self._client = PerLoop(
-            lambda: http_client or httpx2.AsyncClient(),
-            close=None if http_client else httpx2.AsyncClient.aclose,
-        )
-
-    async def _complete(
-        self, messages: Sequence[Message], output_type: type[BaseModel]
-    ) -> Output[str]:
-        body = {
-            "model": self.model,
-            "messages": [message.model_dump(mode="json") for message in messages],
-            "json_schema": output_type.model_json_schema(),
-        }
-        headers = {"Authorization": f"Bearer {os.environ[self.api_key_env]}"}
-        try:
-            client = await self._client.get()
-            response = await client.post(
-                f"{self.base_url}/generate", json=body, headers=headers, timeout=self.timeout
-            )
-            response.raise_for_status()
-        except httpx2.HTTPStatusError as error:
-            status = error.response.status_code
-            transient = status in TRANSIENT_STATUS or status >= 500
-            raise (TransientBackendError if transient else BackendError)(str(error)) from error
-        except httpx2.TransportError as error:
-            raise TransientBackendError(str(error)) from error
-        reply = response.json()
-        usage = Usage(input_tokens=reply["input_tokens"], output_tokens=reply["output_tokens"])
-        return Output(reply["text"], usage)
-
-    def spec(self) -> ComponentSpec:
-        return spec_of(
-            self,
-            model=self.model,
-            base_url=self.base_url,
-            api_key_env=self.api_key_env,
-            runtime={"timeout": self.timeout, "retry": self.retry},
-        )
-```
-
-Its test module subclasses `BackendContract`, the provider contract suite. The
-`connector` fixture returns a function that makes a backend with retries off.
-Given a fault, the function makes one that sends `REJECTED_KEY` instead of the
-key, or one whose endpoint refuses connections. The suite checks that a reply
-follows the output schema and reports its tokens, that the rejected key raises
-an error that isn't retried, that the refused connection raises one that is,
-and that the spec rebuilds the backend without the key. Here the API runs in
-memory behind a mock transport, so the suite runs offline. Point the same
-fixture at the real API, mark the class `live`, and it runs there too:
-
-```python
-import os
-from collections.abc import AsyncIterator
-
-import httpx2
-import pytest
-
-from swiftarena import RetryPolicy
-from swiftarena.testing.contracts import BackendContract
-from swiftarena.testing.contracts.backend import REJECTED_KEY, Fault, Grade, MakeBackend, Review
-
-REVIEW = Review(verdict="correct", grade=Grade(score=1.0, reason="2 + 2 is 4"), confident=True)
-
-
-def generate_api(request: httpx2.Request) -> httpx2.Response:
-    """The API in memory: on generate.test, it answers the right key with a review."""
-    if request.url.host != "generate.test":
-        raise httpx2.ConnectError("connection refused", request=request)
-    if request.headers["authorization"] != f"Bearer {os.environ['GENERATE_API_KEY']}":
-        return httpx2.Response(401)
-    reply = {"text": REVIEW.model_dump_json(), "input_tokens": 9, "output_tokens": 4}
-    return httpx2.Response(200, json=reply)
-
-
-class TestGenerateBackend(BackendContract):
-    @pytest.fixture
-    async def connector(self, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[MakeBackend]:
-        monkeypatch.setenv("GENERATE_API_KEY", "secret-key")
-        monkeypatch.setenv("REJECTED_GENERATE_KEY", REJECTED_KEY)
-        async with httpx2.AsyncClient(transport=httpx2.MockTransport(generate_api)) as client:
-
-            def make(fault: Fault | None) -> GenerateBackend:
-                host = "unreachable.test" if fault == "unreachable" else "generate.test"
-                key_env = "REJECTED_GENERATE_KEY" if fault == "rejected_key" else "GENERATE_API_KEY"
-                return GenerateBackend(
-                    "small-model",
-                    base_url=f"https://{host}",
-                    api_key_env=key_env,
-                    http_client=client,
-                    retry=RetryPolicy(max_attempts=1),
-                )
-
-            yield make
-```
-
-A real provider can't be made to answer a 429 or a 503 on demand, so test that
-mapping as a unit test against the same mock transport.
 
 ## Sandbox
 
@@ -205,8 +43,11 @@ A sandbox runs untrusted commands with no network. Write `_create`, `_write`,
   `_destroy`.
 - Never decide from the job's output that the infrastructure failed. The job
   controls what it prints.
+- Open the HTTP client through `PerLoop`, so each event loop gets its own.
+  When the caller passes a client, the caller closes it.
 - Put where jobs run, such as a URL or a host, in the spec's runtime. A pinned
-  image gives the same result anywhere.
+  image gives the same result anywhere. Store the name of the key's
+  environment variable, never the key.
 
 This skeleton reaches a made-up service that runs containers with no network
 behind a small REST API. The service answers when the command ends, so `_exec`
@@ -481,22 +322,20 @@ creates. Write `_render`, `_apply`, `_endpoint`, `_destroy`, and `spec()`:
 - `_apply` creates or updates what serves the entry, under a name derived from
   the entry. Applying twice converges on one deploy.
 - `_endpoint` reads where the entry is served from what is running, and returns
-  it as an `Endpoint`: the LiteLLM model string, the base URL, and the name of
-  the key's environment variable, which are `LiteLLMBackend`'s arguments. For an
-  OpenAI-compatible engine, that is `openai/` and the model's served id at a base
-  URL ending in `/v1`, the routes that the gates and the bench call.
+  it as an `Endpoint`: the model id the engine lists, the base URL of its
+  OpenAI-compatible routes, ending in `/v1`, and the name of the key's
+  environment variable. The gates and the bench call those routes.
 - `_destroy` removes what `_apply` created, found by that name, and nothing
   else. A name with nothing behind it is not an error.
 - Raise `DeployError` when the infrastructure refuses a step.
 
 The base runs the gates: the anonymous request is refused, a keyed structured
-call works, and GuideLLM's bench meets the entry's baseline. It tears the
-deploy down after any failure, so a hook never cleans up after itself. Pass
-`http_client`, `acompletion`, and `bench` through to the base, so tests can
-replace them: `http_client` carries the gates' HTTP requests, `acompletion`
-takes the place of LiteLLM's `acompletion` in the structured call, and `bench`
-replaces GuideLLM, which runs in its own process and reaches only a real
-endpoint.
+call works, and AIPerf's bench meets the entry's baseline. It tears the deploy
+down after any failure, so a hook never cleans up after itself. Pass
+`http_client` and `bench` through to the base, so tests can replace them:
+`http_client` carries every gate's HTTP requests, the structured call
+included, and `bench` replaces AIPerf, which runs in its own process and
+reaches only a real endpoint.
 
 This skeleton deploys to a made-up hosting API. `PUT /apps/{name}` runs an app
 from a JSON spec, `DELETE /apps/{name}` removes it, and each app serves its
@@ -511,7 +350,6 @@ from collections.abc import Mapping
 import httpx2
 
 from swiftarena import ComponentSpec, DeployError, DeployTarget, Endpoint, ModelEntry
-from swiftarena.backends import CompletionFn
 from swiftarena.components import spec_of
 from swiftarena.serving import Bench, bench
 from swiftarena.serving.compose import VLLM_IMAGE
@@ -527,12 +365,9 @@ class HostedTarget(DeployTarget):
         token_env: str = "HOSTING_TOKEN",
         ready_timeout: float = 1800.0,
         http_client: httpx2.AsyncClient | None = None,
-        acompletion: CompletionFn | None = None,
         bench: Bench = bench,
     ) -> None:
-        super().__init__(
-            ready_timeout=ready_timeout, http_client=http_client, acompletion=acompletion, bench=bench
-        )
+        super().__init__(ready_timeout=ready_timeout, http_client=http_client, bench=bench)
         self.api_url = api_url
         self.token_env = token_env
 
@@ -560,7 +395,7 @@ class HostedTarget(DeployTarget):
 
     async def _endpoint(self, model: ModelEntry) -> Endpoint:
         base_url = f"{self.api_url}/apps/{model.name}/v1"
-        return Endpoint(f"openai/{model.model}", base_url, "VLLM_API_KEY")
+        return Endpoint(model.model, base_url, "VLLM_API_KEY")
 
     async def _destroy(self, model: ModelEntry) -> None:
         response = await self._call("DELETE", model)
@@ -582,23 +417,19 @@ class HostedTarget(DeployTarget):
 Its test module subclasses `DeployTargetContract`. The `connector` fixture
 returns a function that opens a new handle onto one hosting account. Here the
 account is in memory: the target's `http_client` wraps a mock transport, and
-the suite's `acompletion` fixture, which the target also gets, routes each
-LiteLLM call by its base URL. Behind both, a `ScriptedEngine` from
-`swiftarena.testing.serving` answers for each app the way an
-OpenAI-compatible engine does, and it refuses a request without the key. A
-`ScriptedBench` stands in for GuideLLM and reports a fixed rate:
+the suite calls each endpoint through that same client. Behind it, a
+`ScriptedEngine` from `swiftarena.testing.serving` answers for each app the
+way an OpenAI-compatible engine does, and it refuses a request without the
+key. A `ScriptedBench` stands in for AIPerf and reports a fixed rate:
 
 ```python
 import json
 import os
-from typing import Any
 
 import httpx2
 import pytest
-from litellm import ModelResponse
 
 from swiftarena import ModelEntry
-from swiftarena.backends import CompletionFn
 from swiftarena.testing.contracts import DeployTargetContract
 from swiftarena.testing.contracts.target import MakeTarget
 from swiftarena.testing.serving import ScriptedBench, ScriptedEngine
@@ -609,10 +440,6 @@ class Hosting:
 
     def __init__(self) -> None:
         self.apps: dict[str, ScriptedEngine] = {}
-
-    async def complete(self, **request: Any) -> ModelResponse:
-        name = request["api_base"].removeprefix("https://hosting.test/apps/").partition("/")[0]
-        return await self.apps.get(name, ScriptedEngine()).complete(**request)
 
     async def answer(self, request: httpx2.Request) -> httpx2.Response:
         _, _, name, *engine_path = request.url.path.split("/")
@@ -638,17 +465,10 @@ class TestHostedTarget(DeployTargetContract):
         return Hosting()
 
     @pytest.fixture
-    def acompletion(self, hosting: Hosting) -> CompletionFn:
-        return hosting.complete
-
-    @pytest.fixture
-    def connector(self, hosting: Hosting, acompletion: CompletionFn) -> MakeTarget:
+    def connector(self, hosting: Hosting) -> MakeTarget:
         http_client = httpx2.AsyncClient(transport=httpx2.MockTransport(hosting.answer))
         return lambda: HostedTarget(
-            "https://hosting.test",
-            http_client=http_client,
-            acompletion=acompletion,
-            bench=ScriptedBench(),
+            "https://hosting.test", http_client=http_client, bench=ScriptedBench()
         )
 
     @pytest.fixture

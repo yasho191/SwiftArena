@@ -171,8 +171,8 @@ can record the failed job and go on:
 
 - `TransientSandboxError` may succeed on a retry: the provider is out of
   capacity, or the session was lost. `run` reruns the job under the sandbox's
-  `retry` policy, a `RetryPolicy` as for
-  [backends](providers.md#retry-failed-calls).
+  `retry` policy, a `RetryPolicy`, with exponential backoff and full jitter
+  ([Errors](../design.md#errors)).
 - `SandboxError` won't: an unpinned image, an image that can't be pulled, a job
   the provider rejects, or a file path outside `/workspace`.
 

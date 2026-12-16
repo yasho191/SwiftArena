@@ -11,24 +11,6 @@ class ItemError(SwiftArenaError):
     """One unit of work failed; the caller records it and goes on."""
 
 
-class BackendError(ItemError):
-    """A model call failed and retrying will not help (auth, bad request)."""
-
-    retryable: ClassVar[bool] = False
-
-
-class TransientBackendError(BackendError):
-    """A model call failed in a way that may succeed on retry (408, 409, 429, 5xx, network)."""
-
-    retryable = True
-
-
-class OutputParseError(BackendError):
-    """The model's output failed schema validation."""
-
-    retryable = True
-
-
 class SandboxError(ItemError):
     """A sandbox could not run a job and retrying will not help (bad image, rejected job)."""
 

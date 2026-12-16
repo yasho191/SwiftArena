@@ -1,16 +1,7 @@
 from swiftarena._version import __version__
-from swiftarena.backends import Backend, LiteLLMBackend, StructuredOutput
 from swiftarena.components import ComponentSpec, build
 from swiftarena.connectors import PerLoop, RetryPolicy
-from swiftarena.errors import (
-    BackendError,
-    ItemError,
-    OutputParseError,
-    SandboxError,
-    SwiftArenaError,
-    TransientBackendError,
-    TransientSandboxError,
-)
+from swiftarena.errors import ItemError, SandboxError, SwiftArenaError, TransientSandboxError
 from swiftarena.sandboxes import (
     DockerSandbox,
     Job,
@@ -29,11 +20,9 @@ from swiftarena.serving import (
     ModelEntry,
     load_models,
 )
-from swiftarena.types import JsonDict, Message, Output, TextPart, Usage
+from swiftarena.types import JsonDict
 
 __all__ = [
-    "Backend",
-    "BackendError",
     "ComponentSpec",
     "ComposeTarget",
     "DeployError",
@@ -46,23 +35,15 @@ __all__ = [
     "JobResult",
     "JsonDict",
     "Limits",
-    "LiteLLMBackend",
-    "Message",
     "ModelEntry",
-    "Output",
     "OutputCapture",
-    "OutputParseError",
     "PerLoop",
     "RetryPolicy",
     "Sandbox",
     "SandboxError",
     "Session",
-    "StructuredOutput",
     "SwiftArenaError",
-    "TextPart",
-    "TransientBackendError",
     "TransientSandboxError",
-    "Usage",
     "__version__",
     "build",
     "load_models",

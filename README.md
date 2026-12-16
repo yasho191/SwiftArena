@@ -35,16 +35,14 @@ target design, and the [harness design](https://yasho191.github.io/SwiftArena/ha
 holds its interfaces and roadmap. What works today is the core the harness
 builds on:
 
-- Model calls through `LiteLLMBackend`, to hosted or self-hosted models such as
-  OpenAI, Anthropic, Gemini, vLLM, SGLang, or Ollama. The provider table below
-  shows a contract run only where CI recorded one that passed.
 - Untrusted code in `DockerSandbox`, with no network, a read-only root, and
   CPU, memory, and time limits, on a local Docker host or one you reach over
   SSH.
 - Open models served with `ComposeTarget` on your own machine, published on
   `127.0.0.1` only. A deploy passes three gates before anything calls it: an
-  anonymous request is refused, a keyed structured call works, and a GuideLLM
-  benchmark meets the entry's recorded baseline.
+  anonymous request is refused, a keyed structured call works, and an
+  [AIPerf](https://github.com/ai-dynamo/aiperf) benchmark meets the entry's
+  recorded baseline.
 <!-- --8<-- [end:intro] -->
 
 ## Install
@@ -53,6 +51,13 @@ SwiftArena needs Python 3.11 or later. Install it from the repository:
 
 ```bash
 pip install "swiftarena @ git+https://github.com/yasho191/SwiftArena"
+```
+
+Serving needs the `serving` extra. It adds PyYAML, which reads
+`infra/models.yaml`, and AIPerf, which runs the bench gate:
+
+```bash
+pip install "swiftarena[serving] @ git+https://github.com/yasho191/SwiftArena"
 ```
 
 ## Quickstart
@@ -107,36 +112,31 @@ pulls the image, which is pinned by digest, so every later run uses the same
 image.
 <!-- --8<-- [end:quickstart] -->
 
-## Providers
+## Serving
 
-`LiteLLMBackend` reaches every provider that
-[LiteLLM](https://docs.litellm.ai/docs/providers) does. Name the model with a
-LiteLLM model string, such as `anthropic/claude-haiku-5-5`, pass `api_key_env`
-the environment variable that holds the key, and pass `api_base` for a server
-at another address. This table lists the model strings that the provider
-contract suite runs on, and shows a run only when CI recorded one that passed,
-with the LiteLLM version it passed on. `scripts/render_providers.py` writes it
-from those runs:
+`ComposeTarget` serves an entry of `infra/models.yaml` with Docker Compose, and
+`deploy` returns its `Endpoint` only after three gates pass in order:
 
-<!-- --8<-- [start:providers] -->
-| Model | API base | Key variable | Strategy | Params | Contract run |
-|---|---|---|---|---|---|
-| `openai/qwen2.5:0.5b` | `http://127.0.0.1:11434/v1` | none | `json_schema` | `{"temperature": 0}` | passed on LiteLLM 1.113.5 on 2026-12-16 ([run](https://github.com/yasho191/SwiftArena/actions/runs/49691904004)) |
-| `ollama_chat/qwen2.5:0.5b` | `http://127.0.0.1:11434` | none | `json_schema` | `{"temperature": 0}` | passed on LiteLLM 1.113.5 on 2026-12-16 ([run](https://github.com/yasho191/SwiftArena/actions/runs/49691904004)) |
-| `openai/gpt-6-luna` | LiteLLM's default | `OPENAI_API_KEY` | `json_schema` | none | not yet run |
-| `anthropic/claude-haiku-5-5` | LiteLLM's default | `ANTHROPIC_API_KEY` | `json_schema` | none | not yet run |
-| `groq/openai/gpt-oss-20b` | LiteLLM's default | `GROQ_API_KEY` | `json_schema` | none | not yet run |
-| `together_ai/Qwen/Qwen3.5-9B` | LiteLLM's default | `TOGETHER_API_KEY` | `json_schema` | none | not yet run |
-| `openrouter/openai/gpt-oss-20b` | LiteLLM's default | `OPENROUTER_API_KEY` | `json_schema` | `{"provider": {"require_parameters": true}}` | not yet run |
-| `gemini/gemini-3.5-flash-lite` | LiteLLM's default | `GEMINI_API_KEY` | `json_schema` | none | not yet run |
-<!-- --8<-- [end:providers] -->
+1. **anonymous**: a keyed engine refuses `GET /models` and
+   `POST /chat/completions` without the key, and a keyless one must be on a
+   loopback address.
+2. **contract**: `probe` asks for a `ProbeReply` under a strict JSON schema, and
+   the reply must fit it and report its output tokens.
+3. **bench**: `bench` runs a fixed AIPerf workload, 8 streamed requests of 64
+   prompt tokens and 128 output tokens at a concurrency of 4. Every request
+   must succeed, and the output tokens per second must reach 80% of the entry's
+   `baseline_tokens_per_s`.
+
+A failed gate raises `GateError`, which names the gate, and tears the deploy
+down. AIPerf gets the endpoint's key through its environment, so the key is in
+no file and on no command line.
 
 ## Learn more
 
 - [Harness design](https://yasho191.github.io/SwiftArena/harness/): the referee and platform being built, and its roadmap.
 - [Architecture](https://yasho191.github.io/SwiftArena/architecture/): the core in diagrams.
 - [Design](https://yasho191.github.io/SwiftArena/design/): the core's interfaces, types, and decisions.
-- [Connectors](https://yasho191.github.io/SwiftArena/connectors/): add a backend, sandbox, or deploy target.
+- [Connectors](https://yasho191.github.io/SwiftArena/connectors/): add a sandbox or deploy target.
 - [API reference](https://yasho191.github.io/SwiftArena/reference/): generated from the code.
 
 ## License

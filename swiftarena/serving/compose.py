@@ -8,7 +8,6 @@ from types import MappingProxyType
 
 import httpx2
 
-from swiftarena.backends.litellm import CompletionFn
 from swiftarena.components import ComponentSpec, spec_of
 from swiftarena.serving.base import Bench, DeployError, DeployTarget, Endpoint, Engine, ModelEntry
 from swiftarena.serving.bench import bench
@@ -88,15 +87,9 @@ class ComposeTarget(DeployTarget):
         port: int | None = None,
         ready_timeout: float = 1800.0,
         http_client: httpx2.AsyncClient | None = None,
-        acompletion: CompletionFn | None = None,
         bench: Bench = bench,
     ) -> None:
-        super().__init__(
-            ready_timeout=ready_timeout,
-            http_client=http_client,
-            acompletion=acompletion,
-            bench=bench,
-        )
+        super().__init__(ready_timeout=ready_timeout, http_client=http_client, bench=bench)
         self.port = port
 
     def spec(self) -> ComponentSpec:
@@ -140,7 +133,7 @@ class ComposeTarget(DeployTarget):
         addresses = published.split()
         if not addresses:
             raise DeployError(f"{_project(model)} publishes no port for {model.engine}")
-        return Endpoint(f"openai/{model.model}", f"http://{addresses[0]}/v1", engine.api_key_env)
+        return Endpoint(model.model, f"http://{addresses[0]}/v1", engine.api_key_env)
 
     async def _destroy(self, model: ModelEntry) -> None:
         key_env = ENGINES[model.engine].api_key_env

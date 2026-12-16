@@ -133,7 +133,6 @@ nav:
       - Installation: getting-started/installation.md
       - Quickstart: getting-started/quickstart.md
   - Guides:
-      - Model providers: guides/providers.md
       - Sandboxes: guides/sandboxes.md
       - Serving open models: guides/serving.md
   - Concepts:
@@ -149,7 +148,6 @@ nav:
   - API reference:
       - reference/index.md
       - Types, errors, and specs: reference/types.md
-      - Backends: reference/backends.md
       - Sandboxes: reference/sandboxes.md
       - Serving: reference/serving.md
       - Testing: reference/testing.md

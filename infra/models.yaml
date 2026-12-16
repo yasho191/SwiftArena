@@ -3,19 +3,19 @@
 # dashes, because a key names the target's resources, such as the compose project.
 #
 # baseline_tokens_per_s is the output tokens per second that swiftarena.serving.bench, a
-# fixed GuideLLM workload, measured on the entry's GPU, or on the GitHub ubuntu-latest runner
+# fixed AIPerf workload, measured on the entry's GPU, or on the GitHub ubuntu-latest runner
 # for a CPU entry. A deploy fails below 80% of it. A new entry has none: its first deploy logs
 # the measured number, and you record it here.
 #
-# tokenizer is the Hugging Face repo whose tokenizer GuideLLM sizes the bench prompts with. It
-# defaults to model, so only an Ollama entry, whose model is a tag, sets it.
+# tokenizer is the Hugging Face repo whose tokenizer AIPerf sizes the bench prompts and counts
+# output tokens with. It defaults to model, so only an Ollama entry, whose model is a tag, sets it.
 
 qwen-05b:
   model: qwen2.5:0.5b
   engine: ollama
   context: 4096
   tokenizer: Qwen/Qwen2.5-0.5B-Instruct
-  baseline_tokens_per_s: 31.7  # lowest of four runs on ubuntu-latest, 2026-12-14 (31.7 to 41.9)
+  baseline_tokens_per_s: 31.7  # lowest of four GuideLLM runs on ubuntu-latest, 2026-12-14 (31.7 to 41.9)
 
 qwen-7b:
   model: Qwen/Qwen2.5-7B-Instruct

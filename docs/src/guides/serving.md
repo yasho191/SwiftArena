@@ -1,15 +1,15 @@
 # Serving open models
 
 `ComposeTarget` serves an open model with vLLM or Ollama in Docker Compose on
-your own machine. A deploy passes three gates before it returns an `Endpoint`
-that `LiteLLMBackend` calls. This page covers describing the model, setting its
-key, deploying, the gates, calling the model, and teardown.
+your own machine. A deploy passes three gates before it returns an `Endpoint`,
+which any OpenAI-compatible client can call. This page covers describing the
+model, setting its key, deploying, the gates, calling the model, and teardown.
 
 ## Before you start
 
-- Install the `serving` extra. It adds GuideLLM, which runs the bench gate, and
-  PyYAML. GuideLLM brings torch and transformers with it, so the
-  install is large.
+- Install the `serving` extra. It adds [AIPerf](https://github.com/ai-dynamo/aiperf),
+  which runs the bench gate, and PyYAML. AIPerf brings transformers, datasets,
+  and pandas with it, so the install is large.
 
     ```bash
     pip install "swiftarena[serving] @ git+https://github.com/yasho191/SwiftArena"
@@ -115,8 +115,8 @@ needs no key. `infra/.env.example` names the keys, with no values:
 
 In a checkout, copy it to `.env`, which git ignores, and set `VLLM_API_KEY` to
 a long random value, such as the output of `openssl rand -hex 32`. Compose reads
-`.env` from the directory you deploy from, but the gates and `LiteLLMBackend`
-read the key from the environment only, so export it too:
+`.env` from the directory you deploy from, but the gates, the bench, and your
+client read the key from the environment only, so export it too:
 
 ```bash
 cp infra/.env.example .env
@@ -131,8 +131,8 @@ set -a; . ./.env; set +a
 ## Deploy
 
 `deploy` serves the entry, passes the gates, and returns an `Endpoint`: the
-LiteLLM model string, the base URL, and the name of the key's environment
-variable, which are the arguments `LiteLLMBackend` takes:
+model id the engine serves, its base URL, and the name of the key's environment
+variable:
 
 ```pyi
 import asyncio
@@ -145,7 +145,7 @@ print(endpoint)
 ```
 
 ```text
-Endpoint(model='openai/qwen2.5:0.5b', api_base='http://127.0.0.1:11434/v1', api_key_env=None)
+Endpoint(model='qwen2.5:0.5b', api_base='http://127.0.0.1:11434/v1', api_key_env=None)
 ```
 
 `deploy` runs `docker compose up --detach --wait`, which waits for the engine's
@@ -156,11 +156,10 @@ The first deploy downloads the image and the weights, so it can take a while.
 Deploying an entry that is already running converges on it and returns the same
 endpoint.
 
-The model string is `openai/` and the model's served id, at the engine's
-OpenAI-compatible `/v1` routes, because the gates and the bench call the same
-routes. The first `ollama` case of the provider contract suite is this
-endpoint. The `qwen-7b` deploy returns
-`Endpoint(model='openai/Qwen/Qwen2.5-7B-Instruct', api_base='http://127.0.0.1:8000/v1', api_key_env='VLLM_API_KEY')`.
+`model` is the id that the engine lists at its OpenAI-compatible `/v1`
+routes, the routes that the gates and the bench call. The `qwen-7b` deploy
+returns
+`Endpoint(model='Qwen/Qwen2.5-7B-Instruct', api_base='http://127.0.0.1:8000/v1', api_key_env='VLLM_API_KEY')`.
 
 `ScriptedTarget`, from `swiftarena.testing.serving`, runs the same `deploy`
 template and gates against an in-memory engine, with a scripted bench. The
@@ -178,7 +177,7 @@ print(endpoint)
 ```
 
 ```text
-Endpoint(model='openai/qwen2.5:0.5b', api_base='http://127.0.0.1:8000/v1', api_key_env=None)
+Endpoint(model='qwen2.5:0.5b', api_base='http://127.0.0.1:8000/v1', api_key_env=None)
 ```
 
 ## Pass the deploy gates
@@ -190,9 +189,10 @@ Once the endpoint lists the model, `deploy` runs three gates in order:
    get a 401 or a 403. An engine without key auth, such as Ollama, passes only
    when the endpoint's host is a loopback IP address. `localhost` fails,
    because a hosts file can point it anywhere.
-2. **A keyed structured call works.** One call through `LiteLLMBackend` must
-   return a reply that fits a small schema, and report its output tokens.
-3. **The benchmark meets the baseline.** GuideLLM runs a fixed workload against
+2. **A keyed structured call works.** One keyed `POST /chat/completions` asks
+   for a reply that fits a small JSON schema, and must get one that reports its
+   output tokens. A dropped connection, a 429, or a 5xx is retried.
+3. **The benchmark meets the baseline.** AIPerf runs a fixed workload against
    the endpoint. The gate fails below 80% of the entry's
    `baseline_tokens_per_s`, or when any request fails.
    [Inference infra](../design.md#inference-infra) describes the workload.
@@ -254,36 +254,36 @@ own baselines in your own file.
 
 ## Call the model
 
-Pass the endpoint's fields to `LiteLLMBackend`:
+The engine serves OpenAI's chat completions API at `endpoint.api_base`, so any
+OpenAI-compatible client can call it. Send `endpoint.model` as the model, and
+the key from `endpoint.api_key_env` as a bearer token. `key_headers`, from
+`swiftarena.serving`, builds that header, and returns no header for a keyless
+engine:
 
 ```python
-from pydantic import BaseModel
-
-from swiftarena import LiteLLMBackend, Message
+from swiftarena.serving import key_headers
 
 
-class Answer(BaseModel):
-    answer: int
+async def ask(question: str) -> str:
+    response = await scripted.http_client.post(
+        f"{endpoint.api_base}/chat/completions",
+        headers=key_headers(endpoint),
+        json={"model": endpoint.model, "messages": [{"role": "user", "content": question}]},
+    )
+    response.raise_for_status()
+    return response.json()["choices"][0]["message"]["content"]
 
 
-backend = LiteLLMBackend(
-    endpoint.model,
-    api_base=endpoint.api_base,
-    api_key_env=endpoint.api_key_env,
-    acompletion=scripted.acompletion,
-)
-output = asyncio.run(backend.complete([Message.user("What is 2 + 2?")], Answer))
-print(output.value)
+print(asyncio.run(ask("What is 2 + 2?")))
 ```
 
 ```text
-answer=4
+{"answer": 4}
 ```
 
-`acompletion` routes the call to the scripted engine. Against a real deploy,
-leave it out. On a vLLM deploy, the backend reads the key from `VLLM_API_KEY`
-on each call, and its spec records the base URL and the variable's name, never
-the key. [Model providers](providers.md) covers the backend's other settings.
+`scripted.http_client` routes the request to the scripted engine. Against a
+real deploy, use a client of your own, such as `httpx2.AsyncClient()`. On a
+vLLM deploy, `key_headers` reads the key from `VLLM_API_KEY` when you call it.
 
 ## Reach the model from another machine
 
@@ -336,8 +336,6 @@ deploy target as [Writing a connector](../connectors.md#deploy-target) shows.
 
 ## Next steps
 
-- [Model providers](providers.md): retries, strategies, and usage for the
-  backend that calls the deploy.
 - [Writing a connector](../connectors.md#deploy-target): add a deploy target.
 - [Inference infra](../design.md#inference-infra) in the design: the gates, the
   benchmark, and the Compose target in full.

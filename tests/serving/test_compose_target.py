@@ -132,7 +132,6 @@ def serving(model: ModelEntry, engine: ScriptedEngine) -> ComposeTarget:
     engine.served.add(model.model)
     return ComposeTarget(
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(engine.answer)),
-        acompletion=engine.complete,
         bench=ScriptedBench(),
     )
 
@@ -150,7 +149,7 @@ async def test_a_deploy_drives_compose_on_the_entry_project_and_returns_its_port
     endpoint = await target.deploy(model)
 
     calls = docker()
-    assert endpoint == Endpoint("openai/qwen2.5:0.5b", "http://127.0.0.1:11434/v1", None)
+    assert endpoint == Endpoint("qwen2.5:0.5b", "http://127.0.0.1:11434/v1", None)
     assert all(call["arguments"][:5] == project_arguments("qwen-05b") for call in calls)
     assert all(call["stdin"] == target.render(model)["compose.yaml"] for call in calls)
     assert ["ollama", "pull", "qwen2.5:0.5b"] in [call["arguments"][-3:] for call in calls]

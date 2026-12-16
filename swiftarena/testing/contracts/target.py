@@ -1,27 +1,14 @@
 import os
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import AsyncExitStack
 
+import httpx2
 import pytest
 
-from swiftarena.backends.litellm import CompletionFn, LiteLLMBackend
 from swiftarena.components import build
-from swiftarena.connectors import RetryPolicy
-from swiftarena.errors import BackendError
-from swiftarena.serving.base import PROBE, DeployTarget, Endpoint, ModelEntry, ProbeReply
+from swiftarena.serving.base import DeployTarget, GateError, ModelEntry, ProbeReply, probe
 
 MakeTarget = Callable[[], DeployTarget]
-
-
-async def probe(endpoint: Endpoint, acompletion: CompletionFn | None) -> ProbeReply:
-    """One keyed structured call to `endpoint`, the way a caller makes it."""
-    backend = LiteLLMBackend(
-        endpoint.model,
-        api_base=endpoint.api_base,
-        api_key_env=endpoint.api_key_env,
-        retry=RetryPolicy(max_attempts=1),
-        acompletion=acompletion,
-    )
-    return (await backend.complete(PROBE, ProbeReply)).value
 
 
 class DeployTargetContract:
@@ -38,16 +25,20 @@ class DeployTargetContract:
         raise NotImplementedError("override `model` in the integration's test class")
 
     @pytest.fixture
-    def acompletion(self) -> CompletionFn | None:
-        """How the suite calls an endpoint, LiteLLM by default; a target in memory overrides it."""
-        return None
+    async def http(self, connector: MakeTarget) -> AsyncIterator[httpx2.AsyncClient]:
+        """The client the suite calls endpoints with: the target's own, else a new one."""
+        async with AsyncExitStack() as stack:
+            client = connector().http_client
+            if client is None:
+                client = await stack.enter_async_context(httpx2.AsyncClient())
+            yield client
 
     async def test_a_deploy_serves_until_another_handle_tears_it_down(
-        self, connector: MakeTarget, model: ModelEntry, acompletion: CompletionFn | None
+        self, connector: MakeTarget, model: ModelEntry, http: httpx2.AsyncClient
     ) -> None:
         endpoint = await connector().deploy(model)
         try:
-            served = await probe(endpoint, acompletion)
+            served = await probe(http, endpoint)
             rendered = "".join(connector().render(model).values())
         finally:
             await connector().teardown(model)
@@ -55,11 +46,11 @@ class DeployTargetContract:
         assert isinstance(served, ProbeReply)
         if endpoint.api_key_env is not None:
             assert os.environ[endpoint.api_key_env] not in rendered
-        with pytest.raises(BackendError):
-            await probe(endpoint, acompletion)
+        with pytest.raises(GateError):
+            await probe(http, endpoint)
 
     async def test_deploying_twice_converges_on_one_endpoint(
-        self, connector: MakeTarget, model: ModelEntry, acompletion: CompletionFn | None
+        self, connector: MakeTarget, model: ModelEntry, http: httpx2.AsyncClient
     ) -> None:
         target = connector()
         first = await target.deploy(model)
@@ -69,8 +60,8 @@ class DeployTargetContract:
             await target.teardown(model)
 
         assert second == first
-        with pytest.raises(BackendError):
-            await probe(first, acompletion)
+        with pytest.raises(GateError):
+            await probe(http, first)
 
     async def test_tearing_down_what_was_never_deployed_does_nothing(
         self, connector: MakeTarget, model: ModelEntry

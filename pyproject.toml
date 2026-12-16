@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "swiftarena"
 dynamic = ["version"]
-description = "A self-hostable referee for AI-proposed inference optimizations, under construction: model backends, a no-network sandbox, and gated serving."
+description = "A self-hostable referee for AI-proposed inference optimizations, under construction: a no-network sandbox and gated serving."
 readme = "README.md"
 license = "Apache-2.0"
 authors = [
@@ -22,7 +22,6 @@ classifiers = [
 ]
 dependencies = [
     "httpx2>=2.18,<3",
-    "litellm>=1.113.5,<1.114",
     "pydantic>=2.7,<3",
 ]
 
@@ -41,7 +40,7 @@ docs = [
     "mkdocs-material>=9.5",
     "mkdocstrings[python]>=0.26",
 ]
-serving = ["guidellm>=0.9,<0.10", "pyyaml>=6"]
+serving = ["aiperf>=0.15,<0.16", "pyyaml>=6"]
 
 [project.urls]
 Homepage = "https://github.com/yasho191/SwiftArena"
@@ -70,10 +69,7 @@ files = ["swiftarena", "tests", "scripts"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-addopts = ["--strict-markers", "--strict-config", "-m", "not live"]
+# AIPerf, in the serving extra, pulls in Dash, whose pytest plugin fails to load under pytest 9.
+addopts = ["--strict-markers", "--strict-config", "-m", "not live", "-p", "no:dash"]
 markers = ["live: needs a real external service such as Docker; run with `pytest -m live`"]
-filterwarnings = [
-    "error",
-    # LiteLLM's own TypedDicts mark items `ReadOnly`, which pydantic warns about when it builds them.
-    "ignore:Items? .* (is|are) using the .ReadOnly. qualifier:UserWarning",
-]
+filterwarnings = ["error"]

@@ -11,4 +11,3 @@ You need SwiftArena [installed](installation.md).
 
 - [Sandboxes](../guides/sandboxes.md): limits, timeouts, warm sessions, and errors.
 - [Serving open models](../guides/serving.md): deploy vLLM or Ollama behind three gates.
-- [Model providers](../guides/providers.md): hosted APIs and custom endpoints.

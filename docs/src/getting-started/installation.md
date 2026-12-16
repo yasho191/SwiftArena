@@ -36,12 +36,12 @@ python -c "import swiftarena; print(swiftarena.__version__)"
 
 ## Optional extras
 
-The core install covers model calls through LiteLLM and the Docker sandbox.
-Extras add what the other connectors and the tooling need.
+The core install covers the Docker sandbox, component specs, and the deploy
+target template. Extras add what the other connectors and the tooling need.
 
 | Extra | Adds | Needed for |
 |---|---|---|
-| `serving` | GuideLLM, PyYAML | `ComposeTarget` deploys and their benchmark gate |
+| `serving` | [AIPerf](https://github.com/ai-dynamo/aiperf), PyYAML | `ComposeTarget` deploys and their benchmark gate |
 | `docs` | MkDocs Material, mkdocstrings | building this site |
 | `dev` | ruff, mypy, pytest, type stubs | running the test suite |
 
@@ -57,7 +57,6 @@ Some connectors drive a tool that pip doesn't install:
 
 | Tool | Used by |
 |---|---|
-| [Ollama](https://ollama.com) | `ollama_chat/` model strings and Ollama entries, for local models on a CPU or a Mac |
 | [Docker](https://docs.docker.com/engine/install/) with Compose | `DockerSandbox` and `ComposeTarget` |
 | A GPU host with the NVIDIA Container Toolkit | `ComposeTarget` with vLLM |
 
@@ -67,4 +66,4 @@ against scripted fakes.
 ## Next steps
 
 - [Quickstart](quickstart.md): run a check in a sandbox, offline and then on Docker.
-- [Model providers](../guides/providers.md): connect a hosted or self-hosted model.
+- [Serving open models](../guides/serving.md): deploy vLLM or Ollama behind three gates.

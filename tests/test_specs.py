@@ -1,26 +1,22 @@
 import pytest
 
-from swiftarena.backends import LiteLLMBackend
 from swiftarena.components import BUILTINS, Component, ComponentSpec, build, import_path, resolve
 from swiftarena.connectors import RetryPolicy
-from swiftarena.testing import ScriptedBackend
+from swiftarena.sandboxes import DockerSandbox
+from swiftarena.serving import ComposeTarget
+from swiftarena.testing import ScriptedResult, ScriptedSandbox
+from swiftarena.testing.serving import ScriptedTarget
 
-LOCAL = "http://127.0.0.1:8000/v1"
+PASSES = ScriptedResult(stdout="ok\n")
 
 BUILT_INS: list[Component] = [
     RetryPolicy(max_attempts=2, base_delay=0.5, max_delay=4),
-    LiteLLMBackend(
-        "hosted_vllm/qwen",
-        api_base=LOCAL,
-        strategy="json_object",
-        params={"temperature": 0.2},
-        timeout=30,
-        retry=RetryPolicy(max_attempts=2),
+    DockerSandbox(max_sessions=2, retry=RetryPolicy(max_attempts=1)),
+    ScriptedSandbox(
+        [PASSES, ScriptedResult(exit_code=1, seconds=0.5)], retry=RetryPolicy(max_attempts=2)
     ),
-    LiteLLMBackend("openai/qwen", api_base="http://127.0.0.1:9000/v1", api_key_env="VLLM_API_KEY"),
-    ScriptedBackend(
-        [{"value": 1}, "raw"], latency=0.1, input_tokens=3, retry=RetryPolicy(max_attempts=1)
-    ),
+    ComposeTarget(port=9000, ready_timeout=60),
+    ScriptedTarget(api_key_env=None, reply='{"answer": 5}', latency=0.1),
 ]
 
 
@@ -85,31 +81,20 @@ def test_fingerprint_leaves_out_runtime_at_every_level() -> None:
 @pytest.mark.parametrize(
     ("before", "after"),
     [
-        (
-            LiteLLMBackend("hosted_vllm/qwen", api_base=LOCAL),
-            LiteLLMBackend("hosted_vllm/qwen", api_base=LOCAL, timeout=5),
-        ),
-        (
-            LiteLLMBackend("hosted_vllm/qwen", api_base=LOCAL),
-            LiteLLMBackend("hosted_vllm/qwen", api_base=LOCAL, retry=RetryPolicy(max_attempts=1)),
-        ),
-        (ScriptedBackend([{"topic": "tides"}]), ScriptedBackend([{"topic": "tides"}], latency=2)),
-        (
-            ScriptedBackend([{"topic": "tides"}]),
-            ScriptedBackend([{"topic": "tides"}], retry=RetryPolicy(max_attempts=1)),
-        ),
+        (ComposeTarget(), ComposeTarget(ready_timeout=5)),
+        (ScriptedTarget(), ScriptedTarget(latency=2)),
+        (ScriptedSandbox([PASSES]), ScriptedSandbox([PASSES], max_sessions=8)),
+        (ScriptedSandbox([PASSES]), ScriptedSandbox([PASSES], retry=RetryPolicy(max_attempts=1))),
     ],
-    ids=["timeout", "litellm-retry", "latency", "scripted-retry"],
+    ids=["ready-timeout", "latency", "max-sessions", "retry"],
 )
-def test_runtime_settings_keep_the_fingerprint(
-    before: LiteLLMBackend | ScriptedBackend, after: LiteLLMBackend | ScriptedBackend
-) -> None:
+def test_runtime_settings_keep_the_fingerprint(before: Component, after: Component) -> None:
     assert after.spec() != before.spec()
     assert after.spec().fingerprint() == before.spec().fingerprint()
 
 
-def test_a_changed_model_changes_the_fingerprint() -> None:
-    qwen = LiteLLMBackend("hosted_vllm/qwen", api_base=LOCAL).spec()
-    llama = LiteLLMBackend("hosted_vllm/llama", api_base=LOCAL).spec()
+def test_a_changed_parameter_changes_the_fingerprint() -> None:
+    four = ScriptedTarget(reply='{"answer": 4}').spec()
+    five = ScriptedTarget(reply='{"answer": 5}').spec()
 
-    assert llama.fingerprint() != qwen.fingerprint()
+    assert five.fingerprint() != four.fingerprint()
