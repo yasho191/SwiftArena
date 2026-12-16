@@ -127,8 +127,8 @@ from those runs:
 <!-- --8<-- [start:providers] -->
 | Model | API base | Key variable | Strategy | Params | Contract run |
 |---|---|---|---|---|---|
-| `openai/qwen2.5:0.5b` | `http://127.0.0.1:11434/v1` | none | `json_schema` | `{"temperature": 0}` | not yet run |
-| `ollama_chat/qwen2.5:0.5b` | `http://127.0.0.1:11434` | none | `json_schema` | `{"temperature": 0}` | not yet run |
+| `openai/qwen2.5:0.5b` | `http://127.0.0.1:11434/v1` | none | `json_schema` | `{"temperature": 0}` | passed on LiteLLM 1.113.5 on 2026-12-16 ([run](https://github.com/yasho191/SwiftArena/actions/runs/49691904004)) |
+| `ollama_chat/qwen2.5:0.5b` | `http://127.0.0.1:11434` | none | `json_schema` | `{"temperature": 0}` | passed on LiteLLM 1.113.5 on 2026-12-16 ([run](https://github.com/yasho191/SwiftArena/actions/runs/49691904004)) |
 | `openai/gpt-6-luna` | LiteLLM's default | `OPENAI_API_KEY` | `json_schema` | none | not yet run |
 | `anthropic/claude-haiku-5-5` | LiteLLM's default | `ANTHROPIC_API_KEY` | `json_schema` | none | not yet run |
 | `groq/openai/gpt-oss-20b` | LiteLLM's default | `GROQ_API_KEY` | `json_schema` | none | not yet run |
