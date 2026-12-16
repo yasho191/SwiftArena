@@ -1,6 +1,7 @@
 import asyncio
 import ipaddress
 import logging
+import os
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AsyncExitStack
@@ -134,6 +135,8 @@ class DeployTarget(ABC):
         try:
             await self._apply(model, files)
             provider = await self._endpoint(model)
+            if provider.api_key_env is not None and not os.environ.get(provider.api_key_env):
+                raise DeployError(f"set {provider.api_key_env} to the key the engine serves with")
             async with AsyncExitStack() as stack:
                 http = self.http_client
                 if http is None:

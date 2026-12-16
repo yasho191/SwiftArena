@@ -233,3 +233,16 @@ def test_the_spec_names_the_key_variable_and_never_holds_the_key() -> None:
 
     assert spec.params["api_key_env"] == "SCRIPTED_API_KEY"
     assert "scripted-secret" not in spec.model_dump_json()
+
+
+async def test_an_unset_key_variable_fails_the_deploy_and_is_torn_down(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SCRIPTED_API_KEY")
+    target = ScriptedTarget()
+
+    with pytest.raises(DeployError, match="SCRIPTED_API_KEY") as raised:
+        await target.deploy(TINY)
+
+    assert type(raised.value) is DeployError
+    assert target.engine.served == set()
