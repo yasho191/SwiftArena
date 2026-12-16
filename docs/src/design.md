@@ -4,8 +4,9 @@ This page describes the core of SwiftArena, the `swiftarena` package. The core
 holds types, errors, component specs, connector families, model backends,
 sandboxes, and serving. It is built and tested.
 
-SwiftArena is becoming a self-hostable referee for inference optimizations that
-AI agents propose. That design lives in [Harness design](harness.md), and it is
+SwiftArena is becoming a self-hostable harness for inference optimization
+research, with a control plane and a data plane. The [architecture](architecture.md)
+shows it, and [Harness design](harness.md) specifies it. The harness is
 being built on this core, step by step, as its [roadmap](harness.md#roadmap)
 lists. H.0 removed the RL reward layer that the core first served. Tag `v0.2-rl`
 keeps it.

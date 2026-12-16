@@ -10,9 +10,9 @@ hide:
 
 ![SwiftArena](images/swiftarena-logo.png){ .hero-logo }
 
-**A self-hostable referee for AI-proposed inference optimizations, under
-construction.** Today it ships the core: model calls through LiteLLM, a Docker
-sandbox with no network, and gated serving of open models.
+**A self-hostable harness for inference optimization research.** AI
+researchers propose optimizations, the harness runs them on your hardware,
+verifies each one end to end, and moves verified wins toward production.
 
 [Get started](getting-started/installation.md){ .md-button .md-button--primary }
 [Quickstart](getting-started/quickstart.md){ .md-button }
@@ -22,49 +22,61 @@ sandbox with no network, and gated serving of open models.
 
 <div class="grid cards" markdown>
 
--   :material-scale-balance:{ .lg .middle } **The referee, being built**
+-   :material-flag-checkered:{ .lg .middle } **Campaigns and researchers**
 
     ---
 
-    Agents propose optimizations, and a referee measures each one against its
-    baseline on the same hardware. Read the design and its roadmap.
+    A campaign fixes the model, goal, workload, hardware, and budget. Coding
+    agents and evolutionary searches propose, and share a notebook and a
+    leaderboard. Being built.
 
-    [:octicons-arrow-right-24: Harness design](harness.md)
+    [:octicons-arrow-right-24: A campaign, end to end](architecture.md#a-campaign-end-to-end)
+
+-   :material-sitemap:{ .lg .middle } **Control plane and data plane**
+
+    ---
+
+    An API, UI, scheduler, referee, and model gateway decide what runs.
+    Kubernetes Jobs on GPU and Trainium nodes run it. Being built.
+
+    [:octicons-arrow-right-24: Architecture](architecture.md)
+
+-   :material-scale-balance:{ .lg .middle } **Verified end to end**
+
+    ---
+
+    Every experiment climbs a ladder from correctness to a serving benchmark on
+    the campaign's workload, and attribution explains predicted against
+    measured gain. Being built.
+
+    [:octicons-arrow-right-24: The referee](architecture.md#how-the-referee-verifies-an-optimization)
+
+-   :material-chip:{ .lg .middle } **Across hardware**
+
+    ---
+
+    NVIDIA with vLLM first, then Trainium 2, with TPUs and other NPUs behind
+    the same target interface.
+
+    [:octicons-arrow-right-24: Hardware targets](architecture.md#hardware-targets)
 
 -   :material-api:{ .lg .middle } **Any model provider**
 
     ---
 
-    Hosted or self-hosted, through LiteLLM, with each model string's contract
-    run in CI and the LiteLLM version it passed on.
+    Researchers and probes reach hosted or self-hosted models through LiteLLM,
+    with each model string's contract run in CI. Ships today.
 
     [:octicons-arrow-right-24: Model providers](guides/providers.md)
 
--   :material-shield-lock:{ .lg .middle } **Sandboxes**
+-   :material-server:{ .lg .middle } **Sandboxes and serving**
 
     ---
 
-    Run agent-written code with no network on Docker.
-
-    [:octicons-arrow-right-24: Sandboxes](guides/sandboxes.md)
-
--   :material-server:{ .lg .middle } **Serving open models**
-
-    ---
-
-    Serve open models on your own GPU, private by default, gated by an auth
-    check, a structured call, and a benchmark.
+    Agent-written code runs with no network in Docker, and open models are
+    served privately behind auth, probe, and benchmark gates. Ships today.
 
     [:octicons-arrow-right-24: Serving open models](guides/serving.md)
-
--   :material-puzzle:{ .lg .middle } **One template per connector**
-
-    ---
-
-    A new backend, sandbox, or deploy target fills in a few hooks and passes
-    its family's contract suite.
-
-    [:octicons-arrow-right-24: Writing a connector](connectors.md)
 
 </div>
 
@@ -76,4 +88,4 @@ sandbox with no network, and gated serving of open models.
 
 - New here: [Installation](getting-started/installation.md), then the [Quickstart](getting-started/quickstart.md).
 - Where it is going: the [Harness design](harness.md) and its [roadmap](harness.md#roadmap).
-- How the core fits together: [Architecture](architecture.md) in diagrams, [Design](design.md) for the interfaces and decisions.
+- How it fits together: the [Architecture](architecture.md) in diagrams, and [Design](design.md) for the core's interfaces and decisions.

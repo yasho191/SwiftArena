@@ -7,13 +7,17 @@
     checked against a source. Numbers in the [worked example](#worked-example)
     are illustrative, not measured.
 
-SwiftArena becomes a self-hostable platform where coding agents propose
-inference optimizations and a referee decides whether each one ships. It runs on
-Kubernetes as a control plane and a data plane. The control plane is an API,
-a scheduler, a store, and a UI. The data plane is Kubernetes Jobs on GPU and
-Trainium nodes. The referee is the product. The agents, the scheduler, and the
-UI exist so that many people and many agents can share one trustworthy
-referee.
+SwiftArena is a self-hostable harness for inference optimization research. AI
+researchers propose optimizations, the harness runs them as experiments on real
+hardware, and verified wins move toward production. It runs on Kubernetes as a
+control plane and a data plane. The control plane is the API and UI, the
+scheduler, the referee, the model gateway, and the store. The data plane is
+researcher sessions and stage Jobs on GPU and Trainium nodes. The
+[architecture](architecture.md) shows it in diagrams. The harness has four parts that work together: campaigns that
+fix what is being optimized, researchers that propose changes, a scheduler and
+workers that run experiments on real hardware, and a referee that decides what
+counts. The referee is built first, because every other part depends on
+trusting its verdicts.
 
 The [RL stack gap study](research/rl-stack-gaps.md) records why the owner chose
 this direction, and its
@@ -61,8 +65,9 @@ design reuses.
 | AlphaEvolve, OpenEvolve, ShinkaEvolve, GEPA | Evolutionary and reflective optimizers | Each one asks the user to bring the evaluator | They call our gate as their evaluator through the API |
 | KernelBench, robust-kbench, GPU MODE | Kernel benchmarks and competitions | Kernel level only | Their anti-cheat checks become our `correctness` and `micro` protocol |
 
-Our edge is a referee that is neutral across hardware vendors, self-hostable,
-shared by several teams on one cluster, and published as a versioned protocol.
+Our edge is a harness that is neutral across hardware vendors, self-hostable,
+and shared by several teams on one cluster, with a referee published as a
+versioned protocol.
 The code is not the moat, because AMD, AWS, or vLLM could write it. Neutrality,
 a protocol that reviewers learn to trust, and a record of public reports on real
 pull requests are the moat. The gap study scored this direction fifth of six,
@@ -1544,7 +1549,7 @@ clusters, and engine rewrites as a candidate class.
 | Decision | Why |
 |---|---|
 | One repository, pruned, with the RL layer tagged as `v0.2-rl` | The core's specs, connector families, sandboxes, and serving gates carry over. Deleting the rest first leaves a smaller base to build on, and the tag keeps it recoverable. |
-| The referee ships first, as `swiftarena gate run` | The gate is the product, and three public reports test demand in weeks. Platform layers that come first would rebuild Hyperloom before learning whether anyone wants a neutral gate. |
+| The referee ships first, as `swiftarena gate run` | Every other part of the harness depends on the gate's verdicts, and three public reports test demand in weeks. Platform layers that come first would rebuild Hyperloom before learning whether anyone wants a neutral gate. |
 | A stage the candidate can touch can reject but never accept | Kernels patch timers, hide work on other streams, and detect tests. Measuring from outside the engine's process makes those hacks useless for promotion, so in-process stages only need to be cheap filters. |
 | Candidate pods have no network, and their reports leave through a relay's log | This meets "evaluator pods have no network" literally. It is the pattern that `FargateSandbox` used until H.0 deleted it: a second container frames the output, so the job can't forge it. |
 | Baseline and candidate alternate in one pod, on one device | Same-model devices differ by up to 22%. A trusted supervisor resets processes, files, and the device between turns, so the candidate can't touch the baseline's turn. |

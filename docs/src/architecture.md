@@ -1,12 +1,281 @@
 # Architecture
 
-Three sections show the core in diagrams. Each one answers a single question.
-Read the "Notice" box under each diagram. It points out the design decision the
-picture shows. [Design](design.md) holds the interfaces and tables behind each
-picture. The harness that is being built on this core has its own
-[architecture](harness.md#architecture).
+SwiftArena is a harness for inference optimization research. AI researchers
+propose optimizations, the harness runs them as experiments on real hardware,
+a referee verifies each one, and verified wins move toward production. It runs
+on Kubernetes as a control plane and a data plane.
 
-## Reaching every inference provider
+The harness is being built. These diagrams show the target design, and the
+[harness design](harness.md) holds the interfaces, protocols, and roadmap behind
+each one. The last part shows the core that already ships. Read the "Notice"
+box under each diagram for the decision it shows.
+
+## The harness at a glance
+
+The control plane decides what runs. The data plane runs it.
+
+```mermaid
+flowchart LR
+  subgraph users["People and tools"]
+    ui["Browser"]
+    cli["CLI and outside proposers<br/>OpenEvolve, scripts"]
+  end
+  subgraph cp["Control plane"]
+    api["API and UI<br/>campaigns, experiments, leaderboard"]
+    sched["Scheduler<br/>tasks, budgets, retries"]
+    referee["Referee<br/>verification protocol and reports"]
+    gw["Model gateway<br/>LiteLLM proxy, metered"]
+    pg[("Postgres<br/>state")]
+    s3[("Object storage<br/>candidates, traces, reports")]
+  end
+  kueue["Kubernetes API<br/>and Kueue queues"]
+  subgraph dp["Data plane: Kubernetes Jobs"]
+    rs["Researcher sessions<br/>coding agents"]
+    stages["Stage Jobs<br/>correctness, micro, integration, e2e"]
+    bench["Benchmark pool<br/>whole devices, tainted nodes"]
+  end
+  subgraph hw["Hardware"]
+    nv["NVIDIA GPUs"]
+    trn["Trainium 2"]
+    later["TPUs, NPUs later"]
+  end
+  ui --> api
+  cli --> api
+  api --> pg
+  api --> s3
+  sched --> pg
+  referee --> pg
+  sched --> kueue
+  kueue --> rs
+  kueue --> stages
+  stages --> bench
+  bench --> nv
+  bench --> trn
+  bench -.-> later
+  rs -- "pull tasks, submit experiments" --> api
+  rs -- "model calls" --> gw
+  stages -- "reports, through relay logs" --> referee
+  classDef plane fill:#eef3fc,stroke:#3b6fd8,color:#1f2328
+  class api,sched,referee,gw plane
+```
+
+!!! note "Notice"
+
+    - The control plane owns every decision: what runs, on which hardware,
+      within which budget, and whether a result counts. The data plane holds no
+      state worth keeping.
+    - Nothing connects into a running pod. Pods pull their task and push
+      results, and pods that run candidate code have no network at all.
+    - One campaign can target several kinds of hardware. Each target is a
+      connector, so Trainium 2 and later TPUs and NPUs plug in the same way.
+
+See [Architecture](harness.md#architecture) in the harness design for every
+channel and how it authenticates.
+
+## A campaign, end to end
+
+A campaign fixes the model, the goal, the workload, the hardware, and the
+budget before any experiment runs.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor Owner
+  participant API as Control plane
+  participant R as Researchers
+  participant D as Data plane
+  participant Ref as Referee
+  Owner->>API: create campaign: model, goal, workload trace, targets, budget
+  API->>D: measure the pinned baseline on each target
+  D-->>API: baseline report
+  API->>R: start researcher sessions with the brief
+  loop until the budget is spent
+    R->>API: read notebook and leaderboard
+    R->>D: try ideas in the playground
+    R->>API: submit an experiment: candidate and hypothesis
+    API->>D: dispatch stage Jobs, cheapest first
+    D-->>Ref: stage reports
+    Ref->>API: verdict per target
+    API-->>R: verdict, leaderboard update
+  end
+  Owner->>API: review verified wins
+  API->>D: confirm on a second device, then promote
+```
+
+!!! note "Notice"
+
+    - The goal and its minimum effect are registered before the first
+      experiment, so a campaign can't move its own goalposts.
+    - Researchers iterate freely in the playground. Only a submitted experiment
+      counts, and the harness reruns it from scratch.
+
+## How researchers collaborate
+
+Researchers are existing coding agents. They share findings, never the referee.
+
+```mermaid
+flowchart TB
+  subgraph team["Researchers in one campaign"]
+    a["Claude Agent SDK"]
+    b["Codex"]
+    c["Evolutionary search<br/>OpenEvolve"]
+  end
+  nb[("Notebook<br/>shared findings")]
+  lb["Leaderboard<br/>verified results only"]
+  exp[("Experiments<br/>with parent links")]
+  hidden["Referee internals<br/>hidden tests, seeds, references"]:::secret
+  a & b & c -- "read and write" --> nb
+  a & b & c -- "submit, naming parents" --> exp
+  exp --> lb
+  lb -- "read" --> a & b & c
+  hidden -. "never visible" .- team
+  classDef secret fill:#fdecea,stroke:#c62828,color:#1f2328
+```
+
+!!! note "Notice"
+
+    - An experiment names the experiments it builds on, across researchers, so
+      the lineage of every win is on record.
+    - A researcher sees verdicts and reports, never the hidden tests or seeds
+      that produced them.
+
+## How the referee verifies an optimization
+
+Each experiment climbs a ladder of stages and stops at the first one it fails,
+so most candidates die cheaply.
+
+```mermaid
+flowchart LR
+  sub["Submitted"] --> st["static<br/>what does it touch?"]
+  st --> co["correctness<br/>numerics, edge shapes, anti-cheat"]
+  co --> mi["micro<br/>interleaved A/B, noise bar"]
+  mi --> ig["integration<br/>built into the pinned engine"]
+  ig --> e2e["e2e<br/>serving benchmark on the trace"]
+  e2e --> at["attribution<br/>predicted vs measured gain"]
+  at --> cf["confirm<br/>second device"]
+  cf --> ok["Verified"]:::good
+  ok -.-> pr["Promotion<br/>shadow or canary, later"]
+  st & co & mi & ig & e2e --> rj["Rejected or no gain"]:::bad
+  at --> rj
+  classDef good fill:#e6f4ea,stroke:#2e7d32,color:#1f2328
+  classDef bad fill:#fdecea,stroke:#c62828,color:#1f2328
+```
+
+!!! note "Notice"
+
+    - A kernel that is 3 times faster alone can move end-to-end throughput by a
+      few percent. Attribution compares the gain the op's share of step time
+      predicts with the gain the serving benchmark measures, and explains the
+      gap.
+    - A stage that the candidate's own code could tamper with can reject a
+      candidate but never accept one.
+
+See [The referee](harness.md#referee) for each stage's protocol.
+
+## Scheduler and workers
+
+The scheduler turns campaigns into Kubernetes Jobs. Every Job runs one task and
+reports back.
+
+```mermaid
+flowchart LR
+  subgraph cp["Control plane"]
+    tasks[("Tasks in Postgres<br/>id from input fingerprint")]
+    sched["Scheduler<br/>reconcile loop"]
+  end
+  subgraph kq["Kueue"]
+    lq["LocalQueue per campaign"]
+    cq["ClusterQueue per team and work class"]
+    fl["Flavors per pool<br/>nvidia-h100, trn2, cpu"]
+  end
+  subgraph pools["Node pools"]
+    dev["Dev pool<br/>researchers, integration"]
+    benchp["Benchmark pool<br/>one bench slot per node"]
+    cpu["Compile pool<br/>CPU"]
+  end
+  tasks --> sched
+  sched -- "create Job" --> lq
+  lq --> cq --> fl
+  fl --> dev & benchp & cpu
+  dev & benchp & cpu -- "heartbeat, report" --> sched
+```
+
+!!! note "Notice"
+
+    - A task's id comes from its inputs, so a crashed scheduler adopts the Jobs
+      it already created instead of running them twice.
+    - Benchmarks get whole devices on tainted nodes, and the baseline runs
+      interleaved with the candidate on the same device. Same-model devices
+      differ by several percent, so nothing compares runs across nodes.
+    - Kueue enforces each team's quota and shares idle capacity fairly.
+
+See [Scheduler and workers](harness.md#scheduler) for leases, retries, budgets,
+and preemption.
+
+## Hardware targets
+
+A target describes one kind of hardware: how to request it, which engine and
+kernel languages it runs, and how to lock it down for a benchmark.
+
+```mermaid
+flowchart TB
+  t["Target connector"]
+  t --> nv["NVIDIA<br/>nvidia.com/gpu, vLLM<br/>Triton, CUDA"]
+  t --> trn["Trainium 2<br/>aws.amazon.com/neuron<br/>vllm-neuron, NKI"]
+  t -.-> tpu["TPU, later<br/>XLA, Pallas"]
+  t -.-> npu["Other NPUs, later"]
+```
+
+!!! note "Notice"
+
+    - NVIDIA with vLLM ships first. Trainium 2 is designed in from the start
+      and ships second.
+    - One experiment can be verified on several targets, so a change tuned for
+      one chip is checked on the others before it counts.
+
+## Deployment on Kubernetes
+
+One Helm chart installs the control plane. The cluster provides the devices.
+
+```mermaid
+flowchart TB
+  subgraph cluster["Kubernetes cluster"]
+    subgraph sys["swiftarena-system"]
+      cpd["API, UI, scheduler, gateway"]
+      db[("Postgres, or external")]
+      obj[("SeaweedFS, or any S3")]
+    end
+    subgraph team["One namespace per team"]
+      jobs["Researcher and stage Jobs"]
+    end
+    kueue["Kueue"]
+    ops["NVIDIA GPU Operator<br/>Neuron device plugin"]
+    ds["Node DaemonSets<br/>clock lock, telemetry"]
+  end
+  idp["Your OIDC provider"]
+  cpd -- "login" --> idp
+  cpd --> kueue --> jobs
+  ops --> jobs
+  ds --> jobs
+```
+
+!!! note "Notice"
+
+    - Private by default. Services are cluster-internal, and the UI and API are
+      reached through an Ingress that requires login, or a port-forward.
+      Postgres and object storage are never exposed outside the cluster.
+    - People log in through your OIDC provider. Worker pods prove who they are
+      with pod-bound tokens. The server won't start without auth configured.
+    - A single GPU machine without Kubernetes runs the same harness through the
+      Docker executor, for development and first campaigns.
+
+See [Deployment](harness.md#deployment) and [Security](harness.md#security).
+
+## The core the harness builds on
+
+These parts ship today. The harness reuses them.
+
+### Reaching every inference provider
 
 One backend class. A provider is a LiteLLM model string, not a new class.
 See [Provider compatibility](design.md#provider-compatibility) in the design.
@@ -33,7 +302,7 @@ flowchart LR
     - The table shows a run only for a model string that passed the contract
       suite, so the compatibility list is never a guess.
 
-## Every connector fills in the same template
+### Every connector fills in the same template
 
 Three families of connectors. Each family has one abstract base. The base owns
 the parts that must never be skipped, and an integration writes only the hooks.
@@ -86,7 +355,7 @@ flowchart TB
       isolation with an egress probe in its contract suite. If the probe can
       connect, that implementation doesn't ship.
 
-## Our open-source inference infra
+### Our open-source inference infra
 
 One YAML file describes every model we serve. A deploy target renders its own
 files from it and passes three gates.

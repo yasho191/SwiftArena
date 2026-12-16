@@ -3,15 +3,31 @@
 ![SwiftArena](https://github.com/yasho191/SwiftArena/blob/main/assets/swiftarena-logo.png?raw=true)
 
 <!-- --8<-- [start:intro] -->
-SwiftArena is a self-hostable referee and platform for inference optimizations
-that AI agents propose. A coding agent proposes a change, such as a tuned
-kernel configuration or a serving flag, and the referee measures it against
-the unchanged baseline on the same hardware before it decides whether the
-change ships. SwiftArena is under construction. The
-[harness design](https://yasho191.github.io/SwiftArena/harness/) is the
-proposal, and its roadmap builds the referee one step at a time.
+SwiftArena is a self-hostable harness for inference optimization research. AI
+researchers, such as coding agents and evolutionary searches, propose
+optimizations: tuned kernel configurations, serving flags, new kernels, and
+engine patches. The harness runs each one as an experiment on your hardware,
+verifies it end to end against the unchanged baseline, and moves verified wins
+toward production.
 
-What works today is the core that the referee builds on:
+It runs on Kubernetes as two planes:
+
+- **The control plane** holds campaigns, experiments, and the leaderboard. It
+  has an API and a UI, a scheduler that dispatches work within each campaign's
+  budget, a referee that decides whether a result counts, and a metered model
+  gateway for the researchers.
+- **The data plane** runs researcher sessions and benchmark Jobs on NVIDIA GPUs
+  first, then Trainium 2, with TPUs and other NPUs behind the same interface.
+
+A campaign fixes the model, the goal, the workload, the hardware, and the
+budget. Researchers collaborate through a shared notebook, experiment lineage,
+and a leaderboard of verified results.
+
+SwiftArena is under construction. The
+[architecture](https://yasho191.github.io/SwiftArena/architecture/) shows the
+target design, and the [harness design](https://yasho191.github.io/SwiftArena/harness/)
+holds its interfaces and roadmap. What works today is the core the harness
+builds on:
 
 - Model calls through `LiteLLMBackend`, to hosted or self-hosted models such as
   OpenAI, Anthropic, Gemini, vLLM, SGLang, or Ollama. The provider table below
@@ -23,8 +39,6 @@ What works today is the core that the referee builds on:
   `127.0.0.1` only. A deploy passes three gates before anything calls it: an
   anonymous request is refused, a keyed structured call works, and a GuideLLM
   benchmark meets the entry's recorded baseline.
-
-The referee's stages, campaigns, the scheduler, and the UI are not built yet.
 <!-- --8<-- [end:intro] -->
 
 ## Install
