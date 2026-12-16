@@ -140,6 +140,7 @@ nav:
       - Sandboxes: guides/sandboxes.md
       - Serving open models: guides/serving.md
   - Concepts:
+      - Harness design (proposal): harness.md
       - Architecture: architecture.md
       - Design: design.md
       - Research:
