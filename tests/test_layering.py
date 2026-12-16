@@ -7,7 +7,7 @@ import swiftarena
 
 PACKAGE = Path(swiftarena.__file__).parent
 CORE_FILES = sorted(
-    path for path in PACKAGE.rglob("*.py") if PACKAGE / "annotate" not in path.parents
+    path for path in PACKAGE.rglob("*.py") if PACKAGE / "harness" not in path.parents
 )
 CORE_MODULES = [
     ".".join(path.relative_to(PACKAGE.parent).with_suffix("").parts).removesuffix(".__init__")
@@ -27,25 +27,25 @@ def imports_of(path: Path) -> set[str]:
     return imported
 
 
-def is_annotate(module: str) -> bool:
-    return module == "swiftarena.annotate" or module.startswith("swiftarena.annotate.")
+def is_harness(module: str) -> bool:
+    return module == "swiftarena.harness" or module.startswith("swiftarena.harness.")
 
 
-def test_no_core_file_imports_annotate() -> None:
+def test_no_core_file_imports_the_harness() -> None:
     offenders = {
-        str(path.relative_to(PACKAGE.parent)): sorted(filter(is_annotate, imports_of(path)))
+        str(path.relative_to(PACKAGE.parent)): sorted(filter(is_harness, imports_of(path)))
         for path in CORE_FILES
     }
 
     assert {path: modules for path, modules in offenders.items() if modules} == {}
 
 
-def test_importing_every_core_module_loads_no_annotate_module() -> None:
+def test_importing_every_core_module_loads_no_harness_module() -> None:
     script = (
         "import importlib, sys\n"
         f"for module in {CORE_MODULES!r}:\n"
         "    importlib.import_module(module)\n"
-        "print(sorted(m for m in sys.modules if m.split('.')[:2] == ['swiftarena', 'annotate']))"
+        "print(sorted(m for m in sys.modules if m.split('.')[:2] == ['swiftarena', 'harness']))"
     )
 
     loaded = subprocess.run(

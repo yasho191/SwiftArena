@@ -8,7 +8,3 @@ passes. [Writing a connector](../connectors.md) shows them in use.
 ::: swiftarena.testing.serving
 
 ::: swiftarena.testing.contracts
-
-::: swiftarena.annotate.testing
-
-::: swiftarena.annotate.testing.contracts

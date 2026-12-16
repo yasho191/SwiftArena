@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "swiftarena"
 dynamic = ["version"]
-description = "An open-source, self-hostable RL gym framework for LLM agents: models, sandboxes, inference infra, and rewards from code and LLM judges."
+description = "A self-hostable referee for AI-proposed inference optimizations, under construction: model backends, a no-network sandbox, and gated serving."
 readme = "README.md"
 license = "Apache-2.0"
 authors = [
@@ -24,7 +24,6 @@ dependencies = [
     "httpx2>=2.18,<3",
     "litellm>=1.113.5,<1.114",
     "pydantic>=2.7,<3",
-    "tqdm>=4.66",
 ]
 
 [project.optional-dependencies]
@@ -36,7 +35,6 @@ dev = [
     "pyyaml>=6",
     "ruff>=0.17,<0.18",
     "types-PyYAML",
-    "types-tqdm",
 ]
 docs = [
     "mkdocs>=1.6,<2",

@@ -625,11 +625,11 @@ deploy with `DeployError`, which tears it down like any other failure. Then
    that would be authentication we invented and would have to maintain.
 2. **A keyed structured call works.** One call through `LiteLLMBackend`, with
    the target's `acompletion`, must return a `ProbeReply` and report output
-   tokens. Any reply that fits the
-   schema passes, because the gate tests the deploy, not the model's judgment.
-   An earlier probe asked for a `Score`, and `qwen2.5:0.5b` answered 4, outside
-   the 0 to 1 range. The provider contract suite (I.2) checks the same kind of
-   endpoint more fully, and the contract workflow runs it on an Ollama deploy.
+   tokens. Any reply that fits the schema passes, because the gate tests the
+   deploy, not the model's judgment. An earlier probe asked for a score from 0
+   to 1, and `qwen2.5:0.5b` answered 4. The provider contract suite (I.2) checks
+   the same kind of endpoint more fully, and the contract workflow runs it on an
+   Ollama deploy.
    This gate stays, because every deploy runs it.
 3. **`bench` meets the baseline.** `bench` runs GuideLLM against the endpoint
    with a fixed workload: 8 chat completions of 64-token synthetic prompts, 4

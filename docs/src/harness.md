@@ -1,8 +1,8 @@
-# Harness design (proposal)
+# Harness design
 
-!!! warning "Status: proposal"
-    This page proposes SwiftArena's new direction. Nothing in it is built. The
-    owner approves it before any code changes. Outside facts link to pages
+!!! warning "Status: approved, being built"
+    This page is SwiftArena's new direction, and the owner approved it. H.0 is
+    done. Nothing after H.0 is built yet. Outside facts link to pages
     opened on 2026-12-15 and 2026-12-16. A claim marked "unverified" was not
     checked against a source. Numbers in the [worked example](#worked-example)
     are illustrative, not measured.
@@ -19,7 +19,7 @@ The [RL stack gap study](research/rl-stack-gaps.md) records why the owner chose
 this direction, and its
 [build plan](research/rl-stack-gaps.md#build-the-gate-first-and-keep-the-control-plane-thin)
 shapes this page. The existing [design](design.md) describes the core that this
-proposal reuses.
+design reuses.
 
 ## Summary
 
@@ -1427,10 +1427,11 @@ or maintainer says they would use the gate. Otherwise narrow the scope or stop
 before the platform layers.
 
 ### H.0 Prune and tag
-- [ ] Files: delete `swiftarena/annotate/`, `tests/annotate/`, `swiftarena/sources/`, `swiftarena/testing/contracts/source.py`, `scripts/bench_runner.py`, `docs/src/guides/{judges,datasets}.md`, `docs/src/reference/{annotate,sources}.md`. Delete `swiftarena/sandboxes/{modal,fargate,fargate_stack}.py`, their tests, and `infra/aws/`. Edit `swiftarena/{__init__,components,types}.py`, `scripts/check_docs.py`, `tests/test_layering.py`, `docs/src/{design,roadmap,index,architecture}.md`, `docs/mkdocs.yml`, `README.md`, `pyproject.toml`.
-- [ ] Change: tag `v0.2-rl` on the commit before. Remove the annotate and `jsonl` entries from `BUILTINS`, and `Item` and `Completion` from the core. The design and roadmap keep the core sections and point to this page.
-- [ ] Result: the core installs and passes CI with no RL code. The research pages still build.
-- [ ] Unit: the remaining suite passes. The layering test checks that no core module imports `swiftarena.harness`. `scripts/check_docs.py` passes. Live: the existing sandbox and serving live jobs pass unchanged. Perf: n/a.
+- [x] Files: delete `swiftarena/annotate/`, `tests/annotate/`, `swiftarena/sources/`, `swiftarena/testing/contracts/source.py`, `scripts/bench_runner.py`, `docs/src/guides/{judges,datasets}.md`, `docs/src/reference/{annotate,sources}.md`. Delete `swiftarena/sandboxes/{modal,fargate,fargate_stack}.py`, their tests, and `infra/aws/`. Edit `swiftarena/{__init__,components,types}.py`, `scripts/check_docs.py`, `tests/test_layering.py`, `docs/src/{design,roadmap,index,architecture}.md`, `docs/mkdocs.yml`, `README.md`, `pyproject.toml`.
+- [x] Change: tag `v0.2-rl` on the commit before. Remove the annotate and `jsonl` entries from `BUILTINS`, and `Item` and `Completion` from the core. The design and roadmap keep the core sections and point to this page.
+- [x] Result: the core installs and passes CI with no RL code. The research pages still build.
+- [x] Unit: the remaining suite passes. The layering test checks that no core module imports `swiftarena.harness`. `scripts/check_docs.py` passes.
+- [ ] Live: the existing sandbox and serving live jobs pass unchanged. Perf: n/a.
 
 ### H.1 Domain records
 - [ ] Files: `swiftarena/harness/{__init__,model,campaign}.py`, `swiftarena/components.py`, tests.

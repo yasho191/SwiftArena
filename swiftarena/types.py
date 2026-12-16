@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Generic, Literal, Self, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, JsonValue
 
 T = TypeVar("T")
 
@@ -19,14 +19,6 @@ class Usage(BaseModel):
             input_tokens=self.input_tokens + other.input_tokens,
             output_tokens=self.output_tokens + other.output_tokens,
         )
-
-
-class Item(BaseModel):
-    """A unit of data to label; `id` is unique and stable across runs."""
-
-    model_config = ConfigDict(frozen=True)
-
-    id: str = Field(min_length=1)
 
 
 class TextPart(BaseModel):
@@ -59,12 +51,6 @@ class Message(BaseModel):
     @classmethod
     def assistant(cls, text: str) -> Self:
         return cls(role="assistant", content=text)
-
-
-class Completion(Item):
-    prompt: list[Message]
-    completion: str
-    reference: str | None = None
 
 
 @dataclass(frozen=True)

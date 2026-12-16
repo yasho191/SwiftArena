@@ -1,7 +1,4 @@
-import pytest
-from pydantic import ValidationError
-
-from swiftarena.types import Completion, Item, Message, TextPart, Usage
+from swiftarena.types import Message, TextPart, Usage
 
 
 def test_usage_adds_fieldwise() -> None:
@@ -13,18 +10,3 @@ def test_usage_adds_fieldwise() -> None:
 def test_user_message_keeps_a_single_string_plain() -> None:
     assert Message.user("hi").content == "hi"
     assert Message.user("a", TextPart(text="b")).content == [TextPart(text="a"), TextPart(text="b")]
-
-
-def test_prompt_response_round_trips_through_json() -> None:
-    item = Completion(
-        id="1", prompt=[Message.system("Be brief."), Message.user("2+2?")], completion="4"
-    )
-
-    assert Completion.model_validate_json(item.model_dump_json()) == item
-
-
-def test_items_are_frozen_and_need_an_id() -> None:
-    with pytest.raises(ValidationError):
-        Item(id="")
-    with pytest.raises(ValidationError):
-        Item(id="1").id = "2"

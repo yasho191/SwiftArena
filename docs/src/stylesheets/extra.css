@@ -17,57 +17,6 @@
     --md-hue: 200; 
 }
 
-.judge-matrix {
-    display: grid;
-    grid-template-columns: 170px 1fr 1fr;
-    gap: 10px;
-    margin: 8px 0 18px;
-}
-
-.judge-head {
-    font-weight: 600;
-    padding: 10px 14px;
-    border-radius: 8px;
-}
-
-.judge-role {
-    font-weight: 600;
-    padding: 12px 4px;
-}
-
-.judge-role small {
-    display: block;
-    font-weight: 400;
-    color: var(--md-default-fg-color--light);
-}
-
-.judge-cell {
-    padding: 12px 14px;
-    border-radius: 8px;
-    font-size: 0.7rem;
-}
-
-.md-typeset .judge-cell ul {
-    margin: 0;
-    padding-left: 18px;
-}
-
-.md-typeset .judge-cell li {
-    margin-left: 0;
-}
-
-.judge-code {
-    background: #e0f2f1;
-    border: 1px solid #00796b;
-    color: #12312e;
-}
-
-.judge-model {
-    background: #ede7f6;
-    border: 1px solid #5e35b1;
-    color: #241a3a;
-}
-
 .md-typeset .diagram {
     margin: 1em 0;
     padding: 12px;

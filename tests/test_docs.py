@@ -11,7 +11,6 @@ from typing import NamedTuple
 import pytest
 
 import swiftarena
-import swiftarena.annotate
 
 ROOT = Path(__file__).parent.parent
 DOCS = ROOT / "docs" / "src"
@@ -77,8 +76,6 @@ def test_sketches_are_skipped_and_errors_name_the_page_line(tmp_path: Path) -> N
 
 CONNECTOR_GUIDE = run_page(DOCS / "connectors.md")
 TestGuideBackend = CONNECTOR_GUIDE.TestGenerateBackend
-TestGuideSource = CONNECTOR_GUIDE.TestJsonDirectorySource
-TestGuideStore = CONNECTOR_GUIDE.TestSqliteStore
 TestGuideSandbox = CONNECTOR_GUIDE.TestJobsApiSandbox
 TestGuideTarget = CONNECTOR_GUIDE.TestHostedTarget
 
@@ -93,6 +90,6 @@ def documented_names() -> set[str]:
 
 
 def test_every_public_name_is_on_a_reference_page() -> None:
-    public = {*swiftarena.__all__, *swiftarena.annotate.__all__} - {"__version__"}
+    public = set(swiftarena.__all__) - {"__version__"}
 
     assert sorted(public - documented_names()) == []

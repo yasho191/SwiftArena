@@ -220,7 +220,7 @@ class SandboxContract:
         with pytest.raises(KeyError):
             async with connector().session(self.image) as session:
                 await session.exec(["python", "-c", "print(1)"])
-                raise KeyError("a bug in the judge")
+                raise KeyError("a bug in the caller")
 
         assert await open_sessions() - before == set()
 

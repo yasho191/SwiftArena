@@ -9,23 +9,15 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 
 BUILTINS: Mapping[str, str] = MappingProxyType(
     {
-        "classification_validator": "swiftarena.annotate.tasks.text:ClassificationValidator",
-        "code_judge": "swiftarena.annotate.judges:load_code_judge",
         "compose": "swiftarena.serving.compose:ComposeTarget",
         "docker_sandbox": "swiftarena.sandboxes.docker:DockerSandbox",
         "import": "swiftarena.components:resolve",
-        "jsonl": "swiftarena.sources.jsonl:JsonlSource",
-        "labeler": "swiftarena.annotate.labeler:Labeler",
         "litellm_backend": "swiftarena.backends.litellm:LiteLLMBackend",
-        "memory_store": "swiftarena.annotate.testing:MemoryStore",
         "retry_policy": "swiftarena.connectors:RetryPolicy",
-        "rubric_judge": "swiftarena.annotate.tasks.text:RubricJudge",
-        "run_directory": "swiftarena.annotate.stores.run_directory:RunDirectory",
         "scripted": "swiftarena.testing:ScriptedBackend",
         "scripted_result": "swiftarena.testing:ScriptedResult",
         "scripted_sandbox": "swiftarena.testing:ScriptedSandbox",
         "scripted_target": "swiftarena.testing.serving:ScriptedTarget",
-        "text_classifier": "swiftarena.annotate.tasks.text:TextClassifier",
     }
 )
 _BUILTIN_NAMES = {path: name for name, path in BUILTINS.items()}
@@ -42,7 +34,7 @@ class ComponentSpec(BaseModel):
     runtime: dict[str, JsonValue] = {}
 
     def fingerprint(self) -> str:
-        """Stable hash of the spec minus `runtime` (here and nested), which can't change a label."""
+        """Stable hash of the spec minus `runtime` (here and nested), which can't change results."""
         identity = _without_runtime(self.model_dump(mode="json"))
         canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode()).hexdigest()

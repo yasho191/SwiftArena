@@ -1,9 +1,8 @@
 # Connectors
 
-A connector talks to a system outside the process: a model provider, a dataset
-location, a record store, a sandbox, or a deploy target. Each kind is a family
-with one abstract base. The base owns retries, validation, the fingerprint
-check, and security gates. A new integration subclasses the base and writes only
+A connector talks to a system outside the process: a model provider, a
+sandbox, or a deploy target. Each kind is a family with one abstract base. The
+base owns retries, validation, and security gates. A new integration subclasses the base and writes only
 its hooks.
 
 Follow the five steps in [Adding an integration](design.md#adding-an-integration)
@@ -30,7 +29,7 @@ call. Write `_complete` and `spec()`:
   Raise `BackendError` otherwise.
 - Open the HTTP client through `PerLoop`, so each event loop gets its own.
   When the caller passes a client, the caller closes it.
-- Put arguments that can change a label in the spec's params, and timeouts and
+- Put arguments that can change a result in the spec's params, and timeouts and
   retries in its runtime. Store the name of the key's environment variable,
   never the key.
 
@@ -177,161 +176,6 @@ class TestGenerateBackend(BackendContract):
 
 A real provider can't be made to answer a 429 or a 503 on demand, so test that
 mapping as a unit test against the same mock transport.
-
-## Item source
-
-An item source reads rows from where a dataset lives. Write `_rows` and
-`spec()`:
-
-- `_rows` yields every row in order, once per pass, as a `Row`. A row holds one
-  item as JSON text, bytes, or a decoded object, and its location.
-- The base validates each row as `item_type`. A row that doesn't validate raises
-  `ValueError` with the row's location, so `_rows` never validates.
-
-This skeleton reads one item per `.json` file in a directory:
-
-```python
-from collections.abc import AsyncIterator
-from pathlib import Path
-from typing import TypeVar
-
-from swiftarena import ComponentSpec, Item, ItemSource, Row
-from swiftarena.components import spec_of
-
-ItemT = TypeVar("ItemT", bound=Item)
-
-
-class JsonDirectorySource(ItemSource[ItemT]):
-    """Items stored one per `.json` file in a directory, read in file-name order."""
-
-    def __init__(self, directory: str | Path, item_type: type[ItemT]) -> None:
-        self.directory = Path(directory)
-        self.item_type = item_type
-
-    async def _rows(self) -> AsyncIterator[Row]:
-        for path in sorted(self.directory.glob("*.json")):
-            yield Row(str(path), path.read_bytes())
-
-    def spec(self) -> ComponentSpec:
-        return spec_of(self, directory=str(self.directory), item_type=self.item_type)
-```
-
-Its test module subclasses `SourceContract`. The `connector` fixture returns a
-function that stores rows where the source reads and returns a source over them:
-
-```python
-import json
-from collections.abc import Sequence
-
-import pytest
-
-from swiftarena import JsonDict, Completion
-from swiftarena.testing.contracts import SourceContract
-from swiftarena.testing.contracts.source import MakeSource
-
-
-class TestJsonDirectorySource(SourceContract):
-    @pytest.fixture
-    def connector(self, tmp_path: Path) -> MakeSource:
-        def make(rows: Sequence[JsonDict]) -> JsonDirectorySource[Completion]:
-            for number, row in enumerate(rows):
-                (tmp_path / f"{number:04}.json").write_text(json.dumps(row))
-            return JsonDirectorySource(tmp_path, Completion)
-
-        return make
-```
-
-## Record store
-
-A record store keeps one labeler configuration's records. Its base lives in
-SwiftAnnotate, `swiftarena.annotate`, because a store holds label records. Write
-`_claim`, `_records`, `_append`, and `spec()`, plus `_open` and `_close` if the
-store holds a connection:
-
-- `_claim` stores the header only if the store has none, in one atomic step, and
-  returns the stored header. Two processes that claim at once must agree on one
-  owner. `_claim` holds nothing open when it returns.
-- The base compares the stored fingerprint with the labeler's and raises
-  `ResumeConflictError` on a mismatch, before `_open` runs. A conflicting open
-  changes nothing.
-- `_records` yields every record in append order without `_open`, and changes
-  nothing, because `latest()` and `read_records` read a store that no run has
-  opened. A store whose `_open` holds a connection opens its own for reading.
-- `_append` returns only when the record is durable. Appends from items in
-  flight can share one commit, as `RunDirectory`'s do.
-
-This skeleton keeps the header and the records in SQLite. `INSERT OR IGNORE`
-into a one-row table makes the claim atomic:
-
-```python
-import sqlite3
-from collections.abc import AsyncIterator
-from contextlib import closing
-from pathlib import Path
-
-from swiftarena import ComponentSpec
-from swiftarena.annotate import LabelRecord, RecordStore, StoreHeader
-from swiftarena.annotate.labeler import LABEL_RECORD
-from swiftarena.components import spec_of
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS header (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS records (json TEXT NOT NULL);
-"""
-
-
-class SqliteStore(RecordStore):
-    """Records in a SQLite file, with the store header in a one-row table."""
-
-    _db: sqlite3.Connection
-
-    def __init__(self, path: str | Path) -> None:
-        self.path = Path(path)
-
-    def spec(self) -> ComponentSpec:
-        return spec_of(self, path=str(self.path))
-
-    async def _claim(self, header: StoreHeader) -> StoreHeader:
-        with closing(sqlite3.connect(self.path)) as db, db:
-            db.executescript(SCHEMA)
-            db.execute("INSERT OR IGNORE INTO header VALUES (1, ?)", (header.model_dump_json(),))
-            (stored,) = db.execute("SELECT json FROM header").fetchone()
-        return StoreHeader.model_validate_json(stored)
-
-    async def _open(self) -> None:
-        self._db = sqlite3.connect(self.path)
-
-    async def _records(self) -> AsyncIterator[LabelRecord]:
-        read_only = f"{self.path.absolute().as_uri()}?mode=ro"
-        with closing(sqlite3.connect(read_only, uri=True)) as db:
-            for (line,) in db.execute("SELECT json FROM records ORDER BY rowid"):
-                yield LABEL_RECORD.validate_json(line)
-
-    async def _append(self, record: LabelRecord) -> None:
-        with self._db:
-            self._db.execute("INSERT INTO records VALUES (?)", (LABEL_RECORD.dump_json(record),))
-
-    async def _close(self) -> None:
-        self._db.close()
-```
-
-Its test module subclasses `StoreContract`. The `connector` fixture returns a
-function that opens a new handle onto one store, which starts empty:
-
-```python
-from pathlib import Path
-
-import pytest
-
-from swiftarena.annotate.testing.contracts import StoreContract
-from swiftarena.annotate.testing.contracts.store import OpenStore
-
-
-class TestSqliteStore(StoreContract):
-    @pytest.fixture
-    def connector(self, tmp_path: Path) -> OpenStore:
-        return lambda: SqliteStore(tmp_path / "records.db")
-```
 
 ## Sandbox
 

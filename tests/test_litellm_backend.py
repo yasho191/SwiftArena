@@ -6,23 +6,17 @@ import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from typing import Any
 
 import litellm
 import pytest
 from pydantic import BaseModel, Field
 
-from swiftarena.annotate.errors import ResumeConflictError
-from swiftarena.annotate.labeler import Labeler
-from swiftarena.annotate.runner import RunSummary, label_dataset
-from swiftarena.annotate.stores import RunDirectory
-from swiftarena.annotate.tasks import Classification, TextClassifier
 from swiftarena.backends import LiteLLMBackend, StructuredOutput
-from swiftarena.components import ComponentSpec, build
+from swiftarena.components import build
 from swiftarena.connectors import RetryPolicy
 from swiftarena.errors import BackendError, OutputParseError, TransientBackendError
-from swiftarena.types import Completion, Message, Output, Usage
+from swiftarena.types import Message, Output, Usage
 
 PROMPT = [Message.system("You grade answers."), Message.user("Grade: 2 + 2 = 4")]
 NO_DELAY = RetryPolicy(max_attempts=3, base_delay=0.0)
@@ -369,52 +363,6 @@ def test_spec_round_trips_and_names_the_key_variable(monkeypatch: pytest.MonkeyP
     assert spec.type == "litellm_backend"
     assert spec.params["api_key_env"] == "OPENAI_API_KEY"
     assert build(spec).spec() == spec
-
-
-PAIRS = [
-    Completion(id=f"p{n}", prompt=[Message.user("Is 2 + 2 = 4?")], completion="Yes.")
-    for n in range(3)
-]
-
-
-def classifier(
-    server: ScriptedServer, model: str = "openai/judge-model", **runtime: Any
-) -> Labeler[Completion, Classification]:
-    judge = LiteLLMBackend(model, api_base=server.base_url, **runtime)
-    return Labeler(TextClassifier(judge, ["right", "wrong"]))
-
-
-@pytest.mark.parametrize("change", [{"timeout": 5.0}, {"retry": RetryPolicy(max_attempts=1)}])
-async def test_a_run_resumes_after_a_runtime_change(
-    server: ScriptedServer, tmp_path: Path, change: dict[str, Any]
-) -> None:
-    server.replies = [completion('{"label": "right"}')]
-    first = classifier(server)
-    await label_dataset(first, PAIRS, RunDirectory(tmp_path), progress=False)
-
-    resumed = await label_dataset(
-        classifier(server, **change), PAIRS, RunDirectory(tmp_path), progress=False
-    )
-
-    assert resumed == RunSummary(skipped=len(PAIRS))
-    assert len(server.received) == len(PAIRS)
-    written = json.loads((tmp_path / "labeler.json").read_text())
-    assert ComponentSpec.model_validate(written["spec"]) == first.spec()
-
-
-async def test_a_model_change_conflicts_with_the_run(
-    server: ScriptedServer, tmp_path: Path
-) -> None:
-    server.replies = [completion('{"label": "right"}')]
-    await label_dataset(classifier(server), PAIRS, RunDirectory(tmp_path), progress=False)
-
-    with pytest.raises(ResumeConflictError):
-        await label_dataset(
-            classifier(server, model="openai/other-model"),
-            PAIRS,
-            RunDirectory(tmp_path),
-            progress=False,
-        )
 
 
 def test_one_backend_serves_successive_event_loops(server: ScriptedServer) -> None:

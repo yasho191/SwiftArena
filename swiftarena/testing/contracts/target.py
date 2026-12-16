@@ -13,7 +13,7 @@ MakeTarget = Callable[[], DeployTarget]
 
 
 async def probe(endpoint: Endpoint, acompletion: CompletionFn | None) -> ProbeReply:
-    """One keyed structured call to `endpoint`, the way a labeler makes it."""
+    """One keyed structured call to `endpoint`, the way a caller makes it."""
     backend = LiteLLMBackend(
         endpoint.model,
         api_base=endpoint.api_base,

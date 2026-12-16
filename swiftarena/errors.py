@@ -1,4 +1,4 @@
-"""The error tree. A run catches `ItemError` per item; anything else is a bug and stops the run."""
+"""The error tree. Code that runs many jobs catches `ItemError` per job; anything else is a bug."""
 
 from typing import ClassVar
 
@@ -8,7 +8,7 @@ class SwiftArenaError(Exception):
 
 
 class ItemError(SwiftArenaError):
-    """This item cannot be processed; the run records it as failed and continues."""
+    """One unit of work failed; the caller records it and goes on."""
 
 
 class BackendError(ItemError):

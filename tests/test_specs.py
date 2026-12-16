@@ -1,48 +1,9 @@
 import pytest
-from pydantic import BaseModel
 
-from swiftarena.annotate.annotators import LLMAnnotator, LLMValidator, Score
-from swiftarena.annotate.judges import code_judge
-from swiftarena.annotate.labeler import Labeler
-from swiftarena.annotate.tasks import (
-    ClassificationValidator,
-    RubricJudge,
-    TextClassifier,
-    completions,
-    exact_match,
-    follows_constraints,
-    regex_answer,
-)
 from swiftarena.backends import LiteLLMBackend
 from swiftarena.components import BUILTINS, Component, ComponentSpec, build, import_path, resolve
 from swiftarena.connectors import RetryPolicy
 from swiftarena.testing import ScriptedBackend
-from swiftarena.types import Completion, Message
-
-
-class Topic(BaseModel):
-    topic: str
-
-
-class Tagger(LLMAnnotator[Completion, Topic]):
-    label_type = Topic
-    default_instructions = "Name the topic."
-
-    def build_prompt(self, item: Completion) -> list[Message]:
-        return [Message.user(item.completion)]
-
-
-class TopicCheck(LLMValidator[Completion, Topic]):
-    default_instructions = "Is the topic right?"
-
-    def build_prompt(self, item: Completion, label: Topic) -> list[Message]:
-        return [Message.user(label.topic)]
-
-
-@code_judge(version="3")
-def nonempty(item: Completion, *, minimum: int = 1) -> Score:
-    return Score(value=float(len(item.completion) >= minimum), reason="length")
-
 
 LOCAL = "http://127.0.0.1:8000/v1"
 
@@ -57,28 +18,6 @@ BUILT_INS: list[Component] = [
         retry=RetryPolicy(max_attempts=2),
     ),
     LiteLLMBackend("openai/qwen", api_base="http://127.0.0.1:9000/v1", api_key_env="VLLM_API_KEY"),
-    nonempty.with_options(minimum=10),
-    Tagger(ScriptedBackend([{"topic": "tides"}]), instructions="Name the topic in one word."),
-    Labeler(
-        Tagger(LiteLLMBackend("hosted_vllm/qwen", api_base=LOCAL)),
-        TopicCheck(ScriptedBackend([{"value": 1, "reason": "ok"}])),
-        threshold=0.7,
-        max_attempts=2,
-    ),
-    Labeler(nonempty),
-    TextClassifier(LiteLLMBackend("hosted_vllm/qwen", api_base=LOCAL), ["yes", "no"]),
-    ClassificationValidator(
-        LiteLLMBackend("hosted_vllm/qwen", api_base=LOCAL), instructions="Be strict."
-    ),
-    RubricJudge(
-        LiteLLMBackend("hosted_vllm/qwen", api_base=LOCAL),
-        {"accuracy": "Correct.", "tone": "Polite."},
-        weights={"accuracy": 2},
-    ),
-    exact_match,
-    regex_answer.with_options(pattern=r"####\s*(\d+)"),
-    follows_constraints.with_options(max_words=100, include=["sources"]),
-    completions("data/pairs.jsonl"),
     ScriptedBackend(
         [{"value": 1}, "raw"], latency=0.1, input_tokens=3, retry=RetryPolicy(max_attempts=1)
     ),
@@ -99,6 +38,8 @@ def test_every_registry_path_is_where_its_target_is_defined(name: str) -> None:
 
 
 class Thing:
+    version = "1"
+
     def __init__(self, size: int) -> None:
         self.size = size
 
@@ -111,8 +52,8 @@ def test_build_resolves_import_paths() -> None:
 
 
 def test_build_refuses_a_spec_from_another_version(monkeypatch: pytest.MonkeyPatch) -> None:
-    spec = TextClassifier(ScriptedBackend([{"label": "yes"}]), ["yes", "no"]).spec()
-    monkeypatch.setattr(TextClassifier, "version", "2")
+    spec = ComponentSpec(type=f"{__name__}:Thing", version="1", params={"size": 3})
+    monkeypatch.setattr(Thing, "version", "2")
 
     with pytest.raises(ValueError, match="version"):
         build(spec)
@@ -141,10 +82,6 @@ def test_fingerprint_leaves_out_runtime_at_every_level() -> None:
     assert spec(1) != spec(2)
 
 
-def tagged(backend: LiteLLMBackend | ScriptedBackend) -> Labeler[Completion, Topic]:
-    return Labeler(Tagger(backend))
-
-
 @pytest.mark.parametrize(
     ("before", "after"),
     [
@@ -169,12 +106,10 @@ def test_runtime_settings_keep_the_fingerprint(
 ) -> None:
     assert after.spec() != before.spec()
     assert after.spec().fingerprint() == before.spec().fingerprint()
-    assert tagged(after).fingerprint == tagged(before).fingerprint
 
 
 def test_a_changed_model_changes_the_fingerprint() -> None:
-    qwen = tagged(LiteLLMBackend("hosted_vllm/qwen", api_base=LOCAL))
+    qwen = LiteLLMBackend("hosted_vllm/qwen", api_base=LOCAL).spec()
+    llama = LiteLLMBackend("hosted_vllm/llama", api_base=LOCAL).spec()
 
-    assert (
-        tagged(LiteLLMBackend("hosted_vllm/llama", api_base=LOCAL)).fingerprint != qwen.fingerprint
-    )
+    assert llama.fingerprint() != qwen.fingerprint()
