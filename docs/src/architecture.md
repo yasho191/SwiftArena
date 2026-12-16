@@ -2,8 +2,10 @@
 
 SwiftArena is a harness for inference optimization research. AI researchers
 propose optimizations, the harness runs them as experiments on real hardware,
-a referee verifies each one, and verified wins move toward production. It runs
-on Kubernetes as a control plane and a data plane.
+a referee verifies each one on accuracy and performance, and verified wins move
+toward production. It runs on AWS as a control plane and a data plane: Amazon
+EKS for both, Amazon S3 for results and artifacts, and RDS for PostgreSQL for
+state.
 
 You bring the agents and what makes them good at the job: Claude Code or Codex,
 your models, and your own skills, subagents, hooks, and MCP servers as plugins.
@@ -19,22 +21,73 @@ for hardware, and blue for what you bring.
 
 The control plane decides what runs. The data plane runs it.
 
-![SwiftArena architecture. People and tools reach the control plane's API. The control plane holds the scheduler, referee, leaderboard, model gateway, Postgres, and object storage. The scheduler creates Kubernetes Jobs through Kueue on three pools: benchmark, compile, and dev, where researcher sessions run your agents and plugins. The pools run on NVIDIA GPUs and Trainium 2, with TPUs and other NPUs later.](images/architecture.svg){ .arch-hero }
+![SwiftArena architecture on AWS. People and tools reach the control plane's API through an internal ALB. The control plane holds the referee, scheduler, leaderboard, and model gateway, with Amazon S3 and RDS for PostgreSQL. The scheduler creates JobSets through Kueue on Amazon EKS. The benchmark pool runs a model deployment and an evaluator per engine stage, and evaluators upload reports to S3. The dev pool runs researcher sessions with your agents and plugins. The pools run on EC2 P5, P6, and G6e instances with NVIDIA GPUs and on Trn2 instances, with Inferentia 2 later.](images/architecture.svg){ .arch-hero }
 
 !!! note "Notice"
 
     - The control plane owns every decision: what runs, on which hardware,
       within which budget, and whether a result counts. The data plane holds no
       state worth keeping.
-    - Nothing connects into a running pod. Pods pull their task and push
-      results, and pods that run candidate code have no network at all.
+    - Nothing connects into a running pod from outside. A model deployment
+      takes requests only from its own evaluator, and has no egress.
+    - A task is done when its report is in S3. Evaluators upload through a
+      presigned URL for one key, so no data-plane pod holds AWS credentials.
     - Researcher pods reach models only through the gateway, so provider keys
       never enter a pod that runs agent code, and every token is metered.
     - One campaign can target several kinds of hardware. Each target is a
-      connector, so Trainium 2 and later TPUs and NPUs plug in the same way.
+      connector, so Trainium 2, and later Inferentia 2, plug in the same way.
 
 See [Architecture](harness.md#architecture) in the harness design for every
 channel and how it authenticates.
+
+## Life of an experiment
+
+A researcher proposes an experiment. The scheduler deploys the model with the
+candidate in it, an evaluator benchmarks it on both axes, and the report lands
+in S3. The report's arrival is what completes the task.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant R as Researcher
+  participant API as API
+  participant S as Scheduler
+  participant K as EKS and Kueue
+  participant M as Model deployment
+  participant E as Evaluator
+  participant B as Amazon S3
+  participant Q as Amazon SQS
+  participant Ref as Referee
+  R->>API: submit an experiment: candidate, hypothesis, parents
+  API->>S: one task per stage and target
+  S->>K: create a JobSet: model deployment and evaluator
+  K->>M: admit, start on a benchmark node, whole GPU
+  K->>E: start on the same node
+  loop ABBA turns, baseline and candidate
+    E->>M: accuracy evals, then the trace replay
+    M-->>E: responses, timed outside the engine
+  end
+  E->>API: ask for an upload URL, with its pod token and lease epoch
+  API-->>E: a presigned URL for exactly its report key
+  E->>B: upload report.json, written once
+  B-->>Q: object-created event
+  Q-->>S: the task is done
+  S->>Ref: the report is ready
+  Ref->>API: verdict on accuracy and performance
+  API-->>R: verdict and summary
+```
+
+!!! note "Notice"
+
+    - The model deployment runs the candidate's code, so it gets no egress and
+      takes requests only from its evaluator. The evaluator is trusted code, on
+      cores the engine doesn't use.
+    - S3 events arrive at least once, so the scheduler treats each report key
+      once, and it lists open tasks' prefixes after a restart to catch any it
+      missed.
+    - Kernel stages run the candidate in a pod with no network at all. Their
+      report leaves through the pod's log, and the scheduler writes it to S3 at
+      the same key, so every task completes the same way.
 
 ## A campaign, end to end
 
@@ -87,6 +140,13 @@ platform starts it on the right device, meters it, and judges what it submits.
       records what it skipped.
     - Plugins run inside the researcher pod with its rights: the API and the
       gateway, nothing else. They can't extend a budget or read the referee.
+    - Researcher pods run on GPU instances, so an agent can test its own
+      change on a real device before it submits.
+    - The agent runs inside [Strands Box](https://github.com/strands-agents/box),
+      behind a flag while Box is in preview. Box checks each command, network
+      request, and MCP tool call against a policy, and puts the gateway key into
+      requests as they leave, so the agent never sees it. The flag stays off
+      until Box is verified on x86-64 GPU nodes.
     - Every experiment records the plugin digests behind it, so the leaderboard
       can compare one set of skills against another.
     - The [plugin design](harness.md#plugins) holds the loading table and the rules.
@@ -126,17 +186,18 @@ See [The referee](harness.md#referee) for each stage's protocol.
 
 ## Scheduler and workers
 
-The scheduler turns campaigns into Kubernetes Jobs. Every Job runs one task and
-reports back.
+The scheduler turns campaigns into tasks, and each task into a Kubernetes Job or
+a JobSet. Each one runs one task, and its report in S3 completes it.
 
-![Scheduler and workers. The scheduler reads tasks from Postgres, whose ids come from their inputs, and creates a Job in the campaign's Kueue LocalQueue. Kueue admits it through the team's ClusterQueue onto one pool's ResourceFlavor: dev, benchmark, or compile. Workers send heartbeats, reports, and lease renewals back to the scheduler.](images/scheduler.svg){ .arch-hero }
+![Scheduler and workers. The scheduler reads tasks from Postgres, whose ids come from their inputs, and creates a JobSet in the campaign's Kueue LocalQueue. Kueue admits it through the team's ClusterQueue onto one pool's ResourceFlavor: dev, benchmark, or compile. Workers send heartbeats and lease renewals to the scheduler, and reports arrive as S3 events through SQS.](images/scheduler.svg){ .arch-hero }
 
 !!! note "Notice"
 
     - A task's id comes from its inputs, so a crashed scheduler adopts the Jobs
       it already created instead of running them twice.
-    - Benchmarks get whole devices on tainted nodes, and the baseline runs
-      interleaved with the candidate on the same device. Same-model devices
+    - An engine stage is one JobSet: a model deployment and its evaluator,
+      admitted together. Benchmarks get whole devices on tainted nodes, and the
+      baseline runs interleaved with the candidate on the same device. Same-model devices
       differ by several percent, so nothing compares runs across nodes.
     - Kueue enforces each team's quota and shares idle capacity fairly.
 
@@ -151,10 +212,10 @@ kernel languages it runs, and how to lock it down for a benchmark.
 ```mermaid
 flowchart TB
   t["Target connector<br/>request, engine, kernels,<br/>benchmark lock-down"]:::cp
-  t --> nv["NVIDIA<br/>nvidia.com/gpu<br/>vLLM · Triton, CUDA"]:::hw
-  t --> trn["Trainium 2<br/>aws.amazon.com/neuron<br/>vllm-neuron · NKI"]:::hw
-  t -.-> tpu["TPU, later<br/>XLA, Pallas"]:::later
-  t -.-> npu["Other NPUs, later"]:::later
+  t --> nv["NVIDIA on EC2 P5, P6, G6e<br/>nvidia.com/gpu<br/>vLLM · Triton, CUDA"]:::hw
+  t --> trn["Trainium 2 on EC2 Trn2<br/>aws.amazon.com/neuron<br/>vllm-neuron · NKI"]:::hw
+  t -.-> inf["Inferentia 2 on EC2 Inf2<br/>later"]:::later
+  t -.-> other["Other clouds and on-premises<br/>later"]:::later
   classDef cp fill:#f3e8fd,stroke:#5b089b,color:#1f2328
   classDef hw fill:#fff8ec,stroke:#b26a00,color:#1f2328
   classDef later fill:#ffffff,stroke:#b26a00,color:#8c6d3f,stroke-dasharray:5 4
@@ -169,19 +230,22 @@ flowchart TB
 
 ## Deployment on Kubernetes
 
-One Helm chart installs the control plane. The cluster provides the devices.
+Terraform creates the AWS side, and one Helm chart installs the control plane
+on EKS.
 
-![SwiftArena on Kubernetes. People reach the API through an Ingress that requires login. The swiftarena-system namespace holds the API and UI, scheduler, referee, model gateway, Postgres, and SeaweedFS. Kueue admits Jobs into one namespace per team. Every GPU and Trainium node runs the device plugins and the clock-lock and telemetry DaemonSets.](images/deployment.svg){ .arch-hero }
+![SwiftArena on AWS. People reach the API through an internal ALB. In one VPC with private subnets, Amazon EKS runs the swiftarena-system namespace with the API and UI, scheduler, referee, and model gateway; Kueue and JobSet; and one namespace per team, on EC2 node pools that Karpenter manages. Amazon S3, RDS for PostgreSQL, Amazon SQS, ECR, Secrets Manager, and KMS stay private to the VPC. People and machines log in through Amazon Cognito or your own OIDC provider.](images/deployment.svg){ .arch-hero }
 
 !!! note "Notice"
 
-    - Private by default. Services are cluster-internal, and the UI and API are
-      reached through an Ingress that requires login, or a port-forward.
-      Postgres and object storage are never exposed outside the cluster.
-    - People log in through your OIDC provider. Worker pods prove who they are
-      with pod-bound tokens. The server won't start without auth configured.
-    - A single GPU machine without Kubernetes runs the same harness through the
-      Docker executor, for development and first campaigns.
+    - Private by default. The ALB is internal, and it must list the CIDRs it
+      admits. S3 blocks all public access and is reached through a VPC
+      endpoint. RDS sits in private subnets with deletion protection on.
+    - People log in through Amazon Cognito or your own OIDC provider. Worker
+      pods prove who they are with pod-bound tokens. Control-plane components
+      reach AWS through EKS Pod Identity, one least-privilege role each, and
+      data-plane pods get no AWS role at all.
+    - A single EC2 GPU instance without Kubernetes runs the same harness through
+      the Docker executor, for development and first campaigns.
 
 See [Deployment](harness.md#deployment) and [Security](harness.md#security).
 

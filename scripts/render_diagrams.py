@@ -190,12 +190,12 @@ def architecture() -> Canvas:
     c = Canvas(
         1200,
         884,
-        "SwiftArena architecture",
-        "People and tools reach the control plane's API. The control plane holds the scheduler, "
-        "referee, leaderboard, model gateway, Postgres, and object storage. The scheduler creates "
-        "Kubernetes Jobs through Kueue on three pools: benchmark, compile, and dev, where "
-        "researcher sessions run your agents and plugins. The pools run on NVIDIA GPUs and "
-        "Trainium 2, with TPUs and other NPUs later.",
+        "SwiftArena architecture on AWS",
+        "People and tools reach the control plane's API. The control plane holds the referee, "
+        "scheduler, leaderboard, and model gateway, with Amazon S3 and RDS for PostgreSQL. The "
+        "scheduler creates JobSets through Kueue on Amazon EKS: a model deployment and an "
+        "evaluator per engine stage. Evaluators upload reports to S3. The pools run on EC2 "
+        "instances with NVIDIA GPUs and on Trn2 instances, with Inferentia 2 later.",
     )
     three = columns(36, 1164, 3)
     four = columns(36, 1164, 4)
@@ -212,7 +212,7 @@ def architecture() -> Canvas:
     ):
         c.card(x, 52, w, 54, title, [line])
         c.arrow((x + w - 60, 106), (x + w - 60, 180))
-    c.text(730, 146, "HTTPS, OIDC login")
+    c.text(730, 146, "HTTPS through an internal ALB, OIDC login")
 
     c.band(20, 150, 1160, 270, "Control plane  ·  decides what runs", "cp")
     c.rect(36, 182, 1128, 44, fill="#5b089b", stroke="#5b089b")
@@ -229,27 +229,25 @@ def architecture() -> Canvas:
     for (x, w), (title, line) in zip(
         four,
         [
+            ("Referee", "two axes: accuracy and performance"),
             ("Scheduler", "tasks, budgets, leases, retries"),
-            ("Referee", "stage ladder, verdicts, reports"),
             ("Leaderboard", "notebook, lineage, verified wins only"),
-            ("Model gateway", "LiteLLM proxy, holds provider keys"),
+            ("Model gateway", "LiteLLM proxy, Bedrock or keys"),
         ],
         strict=True,
     ):
         c.card(x, 244, w, 70, title, [line], tone="cp")
-    c.store(four[1][0], 332, four[1][1], 72, "Postgres", "campaigns, tasks, experiments")
-    c.store(
-        four[2][0], 332, four[2][1], 72, "Object storage", "S3 API: candidates, traces, plugins"
-    )
+    c.store(four[0][0], 332, four[0][1], 72, "Amazon S3", "reports, traces, plugins")
+    c.store(four[2][0], 332, four[2][1], 72, "RDS for PostgreSQL", "campaigns, tasks, experiments")
 
-    c.arrow((168, 314), (168, 448))
-    c.text(178, 440, "create Jobs")
-    c.rect(36, 450, 1004, 44, fill="#ffffff", stroke=MUTED)
+    sched_x = four[1][0] + four[1][1] / 2
+    c.arrow((sched_x, 314), (sched_x, 448))
+    c.text(sched_x + 10, 440, "create JobSets")
+    c.rect(324, 450, 716, 44, fill="#ffffff", stroke=MUTED)
     c.text(
-        538,
+        682,
         477,
-        "Kubernetes API and Kueue   ·   LocalQueue per campaign  →  ClusterQueue per team  "
-        "→  flavor per pool",
+        "Amazon EKS   ·   Kueue and JobSet   ·   a LocalQueue per campaign",
         size=13,
         weight=500,
         fill=INK,
@@ -257,35 +255,32 @@ def architecture() -> Canvas:
     )
     c.arrow((1110, 560), (1110, 316))
     c.text(1102, 442, "model calls", anchor="end")
+    c.arrow((270, 558), (270, 406))
+    c.text(262, 440, "reports, by", anchor="end")
+    c.text(262, 456, "presigned URL", anchor="end")
 
-    c.band(20, 524, 1160, 220, "Data plane  ·  Kubernetes Jobs", "dp")
-    for x in (330, 600, 960):
-        c.arrow((x, 494), (x, 558))
+    c.band(20, 524, 1160, 220, "Data plane  ·  EKS node pools", "dp")
     (bx, _), (cx, _), (dx, _) = three
+    for x in (370, 600, 960):
+        c.arrow((x, 494), (x, 558))
     for x, w in three:
         c.rect(x, 560, w, 166, fill="#ffffff", stroke=TONES["dp"].card_stroke)
-    c.text(bx + 20, 586, "Benchmark pool", size=14, weight=600, fill=INK)
-    for x, w, stage in [
-        (56, 92, "correctness"),
-        (156, 58, "micro"),
-        (222, 46, "e2e"),
-        (276, 70, "confirm"),
-    ]:
-        c.chip(x, 600, w, stage, "dp")
+    c.text(bx + 20, 586, "Benchmark pool  ·  one JobSet per stage", size=14, weight=600, fill=INK)
+    c.chip(bx + 20, 600, 138, "model deployment", "inside")
+    c.chip(bx + 166, 600, 86, "evaluator", "dp")
+    c.chip(bx + 260, 600, 92, "kernel pod", "inside")
     for i, line in enumerate(
         [
-            "whole devices on tainted nodes",
+            "whole GPUs on tainted nodes",
             "baseline and candidate interleaved on one device",
-            "candidate pods have no network",
-            "reports leave through relay logs",
+            "evaluator on the same node: accuracy and perf",
+            "model deployments have no egress",
         ]
     ):
         c.text(bx + 20, 650 + 19 * i, line)
     c.text(cx + 20, 586, "Compile pool  ·  CPU", size=14, weight=600, fill=INK)
     c.chip(cx + 20, 600, 60, "static", "dp")
-    for i, line in enumerate(
-        ["diff checks and class limits", "engine builds, later", "no network"]
-    ):
+    for i, line in enumerate(["diff checks and class limits", "no candidate code runs here"]):
         c.text(cx + 20, 650 + 19 * i, line)
     c.text(dx + 20, 586, "Dev pool  ·  researcher sessions", size=14, weight=600, fill=INK)
     c.chip(dx + 20, 600, 104, "Claude Code", "you")
@@ -296,28 +291,27 @@ def architecture() -> Canvas:
     for i, line in enumerate(["egress to the API and gateway only", "whole devices"]):
         c.text(dx + 20, 688 + 19 * i, line)
 
-    c.band(20, 774, 1160, 90, "Hardware  ·  whole devices through device plugins", "hw")
+    c.band(20, 774, 1160, 90, "Hardware  ·  EC2 instances, whole devices", "hw")
     for (x, w), label, tone in zip(
         four,
         [
-            "NVIDIA GPUs  ·  Triton, CUDA, vLLM",
-            "Trainium 2  ·  NKI, vllm-neuron",
-            "TPUs  ·  later",
-            "Other NPUs  ·  later",
+            "P5, P5e, P6  ·  H100, H200, B200",
+            "G6e  ·  L40S",
+            "Trn2  ·  Trainium 2",
+            "Inf2  ·  later",
         ],
-        ["hw", "hw", "later", "later"],
+        ["hw", "hw", "hw", "later"],
         strict=True,
     ):
-        c.rect(
-            x, 808, w, 44, fill="#ffffff", stroke=TONES["hw"].card_stroke, dashed=tone == "later"
-        )
+        later = tone == "later"
+        c.rect(x, 808, w, 44, fill="#ffffff", stroke=TONES["hw"].card_stroke, dashed=later)
         c.text(
             x + w / 2,
             835,
             label,
             size=13,
             weight=500,
-            fill=MUTED if tone == "later" else INK,
+            fill=MUTED if later else INK,
             anchor="middle",
         )
     return c
@@ -367,7 +361,7 @@ def plugins() -> Canvas:
 
     c.band(20, 180, 1160, 120, "The platform runs", "cp")
     c.card(x1, 212, w1, 70, "Scheduler", ["devices, budgets, deadlines"], tone="cp")
-    c.store(x2, 212, w2, 72, "Object storage", "plugins, pinned by digest")
+    c.store(x2, 212, w2, 72, "Amazon S3", "plugins, pinned by digest")
     c.card(x3, 212, w3, 70, "Model gateway", ["key per session, metered"], tone="cp")
     c.card(x4, 212, w4, 70, "Referee and leaderboard", ["verdicts, reports, lineage"], tone="cp")
 
@@ -511,75 +505,79 @@ def referee_ladder() -> Canvas:
 def deployment() -> Canvas:
     c = Canvas(
         1200,
-        612,
-        "SwiftArena on Kubernetes",
-        "People reach the API through an Ingress that requires login. One Helm chart installs the "
-        "API and UI, scheduler, referee, model gateway, Postgres, and SeaweedFS in "
-        "swiftarena-system. The scheduler creates Jobs through Kueue in one namespace per team. "
-        "GPU and Trainium nodes run the device plugins and the clock-lock and telemetry "
-        "DaemonSets.",
+        720,
+        "SwiftArena on AWS",
+        "People reach the API through an internal ALB. In one VPC with private subnets, Amazon "
+        "EKS runs the control plane in swiftarena-system, Kueue and JobSet, and one namespace per "
+        "team, on EC2 node pools that Karpenter manages. Amazon S3, RDS for PostgreSQL, Amazon "
+        "SQS, ECR, Secrets Manager, and KMS stay private to the VPC. People and machines log in "
+        "through Amazon Cognito or the owner's OIDC provider.",
     )
     c.card(36, 20, 220, 60, "People and machines", ["browser, CLI, API clients"])
-    c.card(924, 20, 240, 60, "Your OIDC provider", ["people and client credentials"], tone="you")
+    c.card(904, 20, 260, 60, "Amazon Cognito", ["or your own OIDC provider"], tone="you")
 
-    c.rect(20, 112, 1160, 480, fill="#ffffff", stroke="#8c959f", radius=16)
-    c.text(36, 134, "KUBERNETES CLUSTER", size=11, weight=700, fill=MUTED, spacing=1.2)
-    c.rect(36, 148, 220, 36, fill="#ffffff", stroke=MUTED)
-    c.text(146, 171, "Ingress  ·  off by default", size=13, weight=500, fill=INK, anchor="middle")
-    c.arrow((146, 80), (146, 146))
-
-    c.band(36, 200, 560, 290, "swiftarena-system", "cp")
-    (ax, aw), (bx, bw) = columns(52, 580, 2, gap=16)
-    c.card(ax, 232, aw, 60, "API and UI", ["FastAPI, OIDC login"], tone="cp")
-    c.card(bx, 232, bw, 60, "Scheduler", ["reconciler, leases"], tone="cp")
-    c.card(ax, 308, aw, 60, "Referee", ["stages, verdicts"], tone="cp")
-    c.card(bx, 308, bw, 60, "Model gateway", ["LiteLLM proxy"], tone="cp")
-    c.store(ax, 392, aw, 76, "Postgres", "or external")
-    c.store(bx, 392, bw, 76, "SeaweedFS", "or any S3 store")
-    c.arrow((146, 184), (146, 230))
-    c.arrow((ax + aw - 40, 230), (ax + aw - 40, 96), (1044, 96), (1044, 82))
-    c.text(700, 90, "verify tokens", anchor="middle")
-
-    c.card(628, 232, 150, 60, "Kueue", ["admits Jobs, fair share"])
-    c.arrow((bx + bw, 262), (626, 262))
-
-    c.band(810, 200, 354, 290, "One namespace per team", "dp")
-    c.card(
-        826,
-        232,
-        322,
-        70,
-        "team-a",
-        ["LocalQueue per campaign", "researcher and stage Jobs"],
-        tone="dp",
+    c.rect(20, 104, 1160, 600, fill="#ffffff", stroke="#8c959f", radius=16)
+    c.text(
+        36,
+        126,
+        "AWS ACCOUNT  ·  ONE VPC, PRIVATE SUBNETS",
+        size=11,
+        weight=700,
+        fill=MUTED,
+        spacing=1.2,
     )
-    c.card(
-        826,
-        318,
-        322,
-        70,
-        "team-b",
-        ["LocalQueue per campaign", "researcher and stage Jobs"],
-        tone="dp",
+    c.rect(36, 140, 220, 36, fill="#ffffff", stroke=MUTED)
+    c.text(
+        146, 163, "Internal ALB  ·  inbound CIDRs", size=13, weight=500, fill=INK, anchor="middle"
     )
-    c.text(987, 420, "candidate pods: no network", anchor="middle")
-    c.text(987, 440, "researcher pods: API and gateway only", anchor="middle")
-    c.arrow((778, 262), (824, 267))
+    c.arrow((146, 80), (146, 138))
 
-    c.band(36, 506, 1128, 72, "Every GPU and Trainium node", "hw")
+    c.rect(36, 192, 1128, 330, fill="#ffffff", stroke=MUTED, radius=14)
+    c.text(52, 214, "AMAZON EKS", size=11, weight=700, fill=MUTED, spacing=1.2)
+    c.band(52, 226, 548, 182, "swiftarena-system", "cp")
+    (ax, aw), (bx, bw) = columns(68, 584, 2, gap=16)
+    c.card(ax, 258, aw, 60, "API and UI", ["FastAPI, presigns uploads"], tone="cp")
+    c.card(bx, 258, bw, 60, "Scheduler", ["reconciler, reads SQS"], tone="cp")
+    c.card(ax, 332, aw, 60, "Referee", ["verdicts on two axes"], tone="cp")
+    c.card(bx, 332, bw, 60, "Model gateway", ["LiteLLM proxy"], tone="cp")
+    c.arrow((240, 176), (240, 256))
+    c.arrow((ax + aw - 40, 256), (ax + aw - 40, 92), (1034, 92), (1034, 82))
+    c.text(700, 86, "verify tokens", anchor="middle")
+
+    c.card(624, 258, 156, 60, "Kueue, JobSet", ["admission, fair share"])
+    c.arrow((bx + bw, 288), (622, 288))
+
+    c.band(804, 226, 344, 182, "One namespace per team", "dp")
+    c.card(820, 258, 312, 60, "Engine stages", ["model deployment + evaluator"], tone="dp")
+    c.card(820, 332, 312, 60, "Researcher sessions", ["egress to API and gateway only"], tone="dp")
+    c.arrow((780, 288), (818, 288))
+
+    c.band(52, 424, 1096, 84, "EC2 node pools  ·  Karpenter", "hw")
     for (x, w), label in zip(
-        columns(52, 1148, 4, gap=16),
+        columns(68, 1132, 5, gap=14),
         [
-            "NVIDIA GPU Operator",
-            "Neuron device plugin",
-            "Clock-lock DaemonSet",
-            "Telemetry DaemonSet",
+            "P5, P6  ·  H100, B200",
+            "G6e  ·  L40S",
+            "Trn2  ·  Trainium 2",
+            "CPU  ·  compile, system",
+            "device plugins, clock lock",
         ],
         strict=True,
     ):
-        c.rect(x, 534, w, 32, fill="#ffffff", stroke=TONES["hw"].card_stroke)
-        c.text(x + w / 2, 555, label, size=13, weight=500, fill=INK, anchor="middle")
-    c.arrow((987, 506), (987, 492))
+        c.rect(x, 456, w, 36, fill="#ffffff", stroke=TONES["hw"].card_stroke)
+        c.text(x + w / 2, 479, label, size=12, weight=500, fill=INK, anchor="middle")
+
+    c.band(36, 540, 1128, 148, "AWS services  ·  private, through VPC endpoints", "neutral")
+    services = [
+        ("Amazon S3", ["reports, traces, plugins", "Block Public Access, SSE-KMS"]),
+        ("RDS for PostgreSQL", ["campaign state", "encrypted, deletion protection"]),
+        ("Amazon SQS", ["S3 object-created events", "tell the scheduler"]),
+        ("Amazon ECR", ["images, pinned by digest"]),
+        ("Secrets Manager", ["provider keys, DB credentials"]),
+        ("AWS KMS", ["keys for S3 and RDS"]),
+    ]
+    for (x, w), (title, lines) in zip(columns(52, 1148, 6, gap=12), services, strict=True):
+        c.card(x, 574, w, 96, title, lines)
     return c
 
 
@@ -638,9 +636,9 @@ def scheduler() -> Canvas:
         384,
         "Scheduler and workers",
         "The scheduler reads tasks from Postgres, whose ids come from their inputs, and creates "
-        "a Job in the campaign's Kueue LocalQueue. Kueue admits it through the team's "
+        "a JobSet in the campaign's Kueue LocalQueue. Kueue admits it through the team's "
         "ClusterQueue onto a pool's ResourceFlavor: the dev, benchmark, or compile pool. Workers "
-        "send heartbeats and reports back to the scheduler.",
+        "renew leases, and reports arrive as S3 events.",
     )
     rows = [56, 136, 216]
     c.band(20, 20, 300, 284, "Control plane", "cp")
@@ -662,14 +660,14 @@ def scheduler() -> Canvas:
     c.arrow((600, rows[0] + 60), (600, rows[1] - 2))
     c.arrow((600, rows[1] + 60), (600, rows[2] - 2))
     c.arrow((304, rows[2] + 15), (400, rows[2] + 15), (400, rows[0] + 30), (434, rows[0] + 30))
-    c.text(352, rows[2] + 7, "create Job", anchor="middle")
+    c.text(352, rows[2] + 7, "create JobSet", anchor="middle")
 
     c.band(860, 20, 320, 284, "Node pools", "dp")
     for y, (title, line) in zip(
         rows,
         [
             ("Dev pool", "researchers, integration"),
-            ("Benchmark pool", "one bench slot per node"),
+            ("Benchmark pool", "model deployment + evaluator"),
             ("Compile pool", "CPU, no network"),
         ],
         strict=True,
@@ -680,7 +678,12 @@ def scheduler() -> Canvas:
         c.arrow((820, y + 30), (874, y + 30))
 
     c.arrow((1020, 304), (1020, 344), (170, 344), (170, rows[2] + 52), dashed=True)
-    c.text(600, 336, "heartbeats, reports, and lease renewals", anchor="middle")
+    c.text(
+        600,
+        336,
+        "heartbeats and lease renewals; reports arrive as S3 events through SQS",
+        anchor="middle",
+    )
     return c
 
 

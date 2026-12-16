@@ -7,17 +7,20 @@ SwiftArena is a self-hostable harness for inference optimization research. AI
 researchers, such as coding agents and evolutionary searches, propose
 optimizations: tuned kernel configurations, serving flags, new kernels, and
 engine patches. The harness runs each one as an experiment on your hardware,
-verifies it end to end against the unchanged baseline, and moves verified wins
-toward production.
+verifies it on accuracy and performance against the unchanged baseline, and
+moves verified wins toward production.
 
-It runs on Kubernetes as two planes:
+It runs on AWS as two planes, on Amazon EKS:
 
 - **The control plane** holds campaigns, experiments, and the leaderboard. It
   has an API and a UI, a scheduler that dispatches work within each campaign's
   budget, a referee that decides whether a result counts, and a metered model
-  gateway for the researchers.
-- **The data plane** runs researcher sessions and benchmark Jobs on NVIDIA GPUs
-  first, then Trainium 2, with TPUs and other NPUs behind the same interface.
+  gateway for the researchers. State lives in RDS for PostgreSQL, and every
+  report lands in Amazon S3.
+- **The data plane** deploys each candidate as a model on EC2 GPU instances
+  first, then Trainium 2, and an evaluator benchmarks it on the campaign's
+  datasets. Every campaign selects its datasets, and generic optimizations get
+  a default set.
 
 A campaign fixes the model, the goal, the workload, the hardware, and the
 budget. You bring the researchers: coding agents such as Claude Code or Codex,

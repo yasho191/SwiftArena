@@ -4,14 +4,13 @@ hide:
   - toc
 ---
 
-# SwiftArena { .hero-title }
-
 <div class="hero" markdown>
 
-![SwiftArena](images/swiftarena-logo.png){ .hero-logo }
+# SwiftArena { .hero-title }
 
-**A self-hostable harness for inference optimization research.** AI
-researchers propose optimizations, the harness runs them on your hardware,
+<p class="hero-lede">A self-hostable harness for inference optimization research.</p>
+
+AI researchers propose optimizations, the harness runs them on your hardware,
 verifies each one end to end, and moves verified wins toward production.
 
 [Get started](getting-started/installation.md){ .md-button .md-button--primary }
@@ -36,8 +35,9 @@ verifies each one end to end, and moves verified wins toward production.
 
     ---
 
-    An API, UI, scheduler, referee, and model gateway decide what runs.
-    Kubernetes Jobs on GPU and Trainium nodes run it. Being built.
+    An API, UI, scheduler, referee, and model gateway decide what runs. Model
+    deployments and evaluators on Amazon EKS run it, and reports land in S3.
+    Being built.
 
     [:octicons-arrow-right-24: Architecture](architecture.md)
 
@@ -45,9 +45,9 @@ verifies each one end to end, and moves verified wins toward production.
 
     ---
 
-    Every experiment climbs a ladder from correctness to a serving benchmark on
-    the campaign's workload, and attribution explains predicted against
-    measured gain. Being built.
+    Every experiment is measured on two axes, accuracy and performance, on the
+    datasets its campaign selects, with defaults for generic optimizations.
+    Being built.
 
     [:octicons-arrow-right-24: The referee](architecture.md#how-the-referee-verifies-an-optimization)
 
@@ -55,8 +55,8 @@ verifies each one end to end, and moves verified wins toward production.
 
     ---
 
-    NVIDIA with vLLM first, then Trainium 2, with TPUs and other NPUs behind
-    the same target interface.
+    NVIDIA GPUs on EC2 with vLLM first, then Trainium 2 on Trn2, with
+    Inferentia 2 behind the same target interface.
 
     [:octicons-arrow-right-24: Hardware targets](architecture.md#hardware-targets)
 
