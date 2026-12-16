@@ -255,7 +255,8 @@ store holds a connection:
 - `_records` yields every record in append order without `_open`, and changes
   nothing, because `latest()` and `read_records` read a store that no run has
   opened. A store whose `_open` holds a connection opens its own for reading.
-- `_append` returns only when the record is durable.
+- `_append` returns only when the record is durable. Appends from items in
+  flight can share one commit, as `RunDirectory`'s do.
 
 This skeleton keeps the header and the records in SQLite. `INSERT OR IGNORE`
 into a one-row table makes the claim atomic:

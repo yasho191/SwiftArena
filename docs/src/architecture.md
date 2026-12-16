@@ -551,7 +551,7 @@ flowchart TD
   load --> next{"next item"}
   next -- "already done or duplicate" --> skip["skip"] --> next
   next -- new --> slot["wait for a free slot<br/>at most 'concurrency' in flight"]
-  slot --> label["Labeler.label(item)<br/>append record + flush"] --> next
+  slot --> label["Labeler.label(item)<br/>append record, then a sync<br/>shared by the items that finish together"] --> next
   next -- "no more items" --> summary(["RunSummary"])
   classDef bad fill:#fde7e9,stroke:#c62828,color:#1f2328
 ```

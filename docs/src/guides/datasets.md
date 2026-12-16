@@ -308,8 +308,9 @@ file the judge reads.
 
 A run can stop at any point and still resume:
 
-- Each record is flushed to `records.jsonl` as it is written, so a crash of
-  the process loses at most the items in flight.
+- Each record is synced to stable storage before its append returns, so a
+  crash of the process or the machine loses at most the items in flight.
+  Items that finish at the same time share one sync.
 - A record cut off partway is removed when the next run opens the directory,
   with a warning on the `swiftarena` logger.
 - An exception that isn't an `ItemError` is a bug. It cancels the items in
