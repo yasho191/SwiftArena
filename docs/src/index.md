@@ -26,9 +26,9 @@ verifies each one end to end, and moves verified wins toward production.
 
     ---
 
-    A campaign fixes the model, goal, workload, hardware, and budget. Coding
-    agents and evolutionary searches propose, and share a notebook and a
-    leaderboard. Being built.
+    A campaign fixes the model, goal, workload, hardware, and budget. Bring
+    Claude Code or Codex with your own skills and tools as plugins, and the
+    platform orchestrates the rest. Being built.
 
     [:octicons-arrow-right-24: A campaign, end to end](architecture.md#a-campaign-end-to-end)
 

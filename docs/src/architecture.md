@@ -5,6 +5,10 @@ propose optimizations, the harness runs them as experiments on real hardware,
 a referee verifies each one, and verified wins move toward production. It runs
 on Kubernetes as a control plane and a data plane.
 
+You bring the agents and what makes them good at the job: Claude Code or Codex,
+your models, and your own skills, subagents, hooks, and MCP servers as plugins.
+The platform orchestrates the rest.
+
 The harness is being built. These diagrams show the target design, and the
 [harness design](harness.md) holds the interfaces, protocols, and roadmap behind
 each one. The last part shows the core that already ships. Read the "Notice"
@@ -30,7 +34,7 @@ flowchart LR
   end
   kueue["Kubernetes API<br/>and Kueue queues"]
   subgraph dp["Data plane: Kubernetes Jobs"]
-    rs["Researcher sessions<br/>coding agents"]
+    rs["Researcher sessions<br/>your agents and plugins"]
     stages["Stage Jobs<br/>correctness, micro, integration, e2e"]
     bench["Benchmark pool<br/>whole devices, tainted nodes"]
   end
@@ -108,6 +112,47 @@ sequenceDiagram
       experiment, so a campaign can't move its own goalposts.
     - Researchers iterate freely in the playground. Only a submitted experiment
       counts, and the harness reruns it from scratch.
+
+## What you bring, what the platform runs
+
+A researcher is a coding agent you already use, with plugins you push. The
+platform starts it on the right device, meters it, and judges what it submits.
+
+```mermaid
+flowchart LR
+  subgraph you["You bring"]
+    spec["Researcher spec<br/>agent, model, instructions"]
+    plug["Plugins<br/>skills, subagents, hooks, MCP servers"]
+  end
+  reg[("Plugin store<br/>pinned by digest")]
+  subgraph pod["Researcher pod"]
+    lab["swiftarena-lab plugin<br/>built in"]
+    agent["Claude Code or Codex"]
+  end
+  subgraph plat["The platform runs"]
+    sch["Scheduler<br/>devices, budgets, deadlines"]
+    gw["Model gateway<br/>metered"]
+    ref["Referee and leaderboard"]
+  end
+  plug -- "swiftarena plugin push" --> reg
+  spec --> sch
+  sch -- "starts the session" --> pod
+  reg -- "mounted read-only" --> agent
+  lab --> agent
+  agent -- "model calls" --> gw
+  agent -- "swiftarena lab submit" --> ref
+```
+
+!!! note "Notice"
+
+    - A plugin is a directory in the Claude Code plugin layout. Claude Code loads
+      all of it. Codex loads its skills and local MCP servers, and the session
+      records what it skipped.
+    - Plugins run inside the researcher pod with its rights: the API and the
+      gateway, nothing else. They can't extend a budget or read the referee.
+    - Every experiment records the plugin digests behind it, so the leaderboard
+      can compare one set of skills against another.
+    - The [plugin design](harness.md#plugins) holds the loading table and the rules.
 
 ## How researchers collaborate
 

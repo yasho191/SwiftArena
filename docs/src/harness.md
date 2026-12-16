@@ -31,7 +31,7 @@ design reuses.
 2. **The referee runs a ladder of stages with early exit:** `static`, `correctness`, `micro`, `integration`, `e2e`, `attribution`, and `confirm`. `promotion` comes later. A stage whose measurement the candidate can tamper with can reject a candidate, but it can never accept one.
 3. **Every pod that loads candidate code has no network.** Its inputs arrive as volumes. Its report leaves through a trusted container's log, which the control plane reads from the Kubernetes API.
 4. **Baseline and candidate alternate on the same device, in one pod, on a tainted benchmark node.** Kueue admits whole-device Jobs, and nothing compares runs across nodes.
-5. **Researchers are existing coding agents** behind one `Researcher` connector family. They reach models only through a metered gateway in the control plane. They collaborate through a shared notebook, experiment lineage, and a leaderboard that the referee generates.
+5. **Researchers are existing coding agents, and users bring their own plugins.** A plugin is a directory in the Claude Code plugin layout, holding skills, subagents, commands, hooks, and local MCP servers. Each `Researcher` loads it through its agent's own mechanism. The platform orchestrates everything else: sessions on devices, budgets and deadlines, the metered model gateway, verification, and the leaderboard. Researchers collaborate through a shared notebook, experiment lineage, and a leaderboard that the referee generates.
 6. **No new authentication is invented.** People log in through the self-hoster's OIDC provider. Machines use client-credential tokens from the same provider. Worker pods prove who they are with Kubernetes pod-bound service-account tokens.
 7. **The repository is pruned.** `swiftarena.annotate`, the RL reward docs, and the Modal and Fargate sandboxes are deleted, and the commit before the prune is tagged. Specs, connector families, retries, `DockerSandbox`, serving gates, and `LiteLLMBackend` stay.
 
@@ -121,6 +121,7 @@ campaign/
   notebook/                findings from researchers and from the referee
   leaderboard.json         generated from verified results only
 playground/<researcher>/   scratch results from sessions; they never count
+plugins/<name>/<digest>/   plugins that users pushed, shared across campaigns
 ```
 
 | Path | Lives in | Written by | Read by |
@@ -132,6 +133,7 @@ playground/<researcher>/   scratch results from sessions; they never count
 | `notebook/` | Postgres | Researchers, people, and the referee. Entries are append-only. | Everyone in the campaign |
 | `leaderboard.json` | Generated from Postgres | Nobody writes it by hand | Everyone in the campaign |
 | `playground/` | Object storage | The researcher's own session | That researcher and people |
+| `plugins/` | Object storage, by digest | People and machines, through `swiftarena plugin push` | People, and researcher pods read-only |
 
 ### Records
 
@@ -202,6 +204,7 @@ class Campaign(BaseModel):                    # campaign.yaml
     workloads: list[Workload]                 # at least one; goal.workload names the primary
     targets: list[ComponentSpec]              # each builds a Target
     researchers: dict[ResearcherId, ComponentSpec]   # each builds a Researcher
+    plugins: list[PluginRef] = []             # loaded by every researcher, after the built-in swiftarena-lab plugin
     budget: Budget
     protocol: str                             # the referee protocol version, such as "1"
     def fingerprint(self) -> str: ...         # everything above except id, name, and budget
@@ -248,9 +251,18 @@ class Baseline(BaseModel):                    # baseline/<target>/
     state: Literal["pending", "measuring", "ready", "failed"]
 ```
 
-Researchers and their sessions:
+Researchers, their plugins, and their sessions:
 
 ```pyi
+class PluginRef(BaseModel):                   # one pushed plugin, pinned
+    name: str                                 # the plugin's directory name, such as "triton-tuning"
+    digest: Digest                            # its tarball in the ArtifactStore
+
+class PluginLoad(BaseModel):                  # what one session loaded from one plugin
+    plugin: PluginRef
+    loaded: list[str]                         # components, such as "skills/autotune" or "mcp/nsight"
+    skipped: list[str]                        # components the researcher's agent has no place for
+
 class Session(BaseModel):                     # one researcher run in the playground
     id: SessionId
     campaign: CampaignId
@@ -260,6 +272,7 @@ class Session(BaseModel):                     # one researcher run in the playgr
     usage: Usage                              # model tokens, metered by the gateway
     device_seconds: float
     transcript: ArtifactRef | None
+    plugins: list[PluginLoad]                 # the campaign's plugins, then the researcher's own
     ended_because: Literal["done", "budget", "deadline", "cancelled", "preempted", "error"] | None
 ```
 
@@ -1028,21 +1041,25 @@ class SessionContext:
     api_socket_or_url: str                           # where the `swiftarena lab` tools reach the API
     gateway_url: str
     gateway_key_env: str                             # the variable that holds the session's gateway key
+    plugins: Sequence[Path]                          # unpacked and read-only; swiftarena-lab comes first
     deadline: datetime
 
 class Researcher(ABC):                               # one coding agent; researchers/<id>.yaml holds its spec
     image: str                                       # pinned by digest: the agent, the engine source, the lab tools
-    def __init__(self, *, model: str, instructions: str, max_session_s: float = 14400.0): ...
-    async def run(self, session: SessionContext) -> SessionOutcome: ...   # template: brief, run, deadline, transcript, stop
+    def __init__(self, *, model: str, instructions: str, plugins: Sequence[PluginRef] = (), max_session_s: float = 14400.0): ...
+    async def run(self, session: SessionContext) -> SessionOutcome: ...   # template: brief, plugins, run, deadline, transcript, stop
     def spec(self) -> ComponentSpec: ...
     def _command(self, session: SessionContext, brief: Path) -> Sequence[str]: ...   # hook: the agent's non-interactive command
     def _environment(self, session: SessionContext) -> Mapping[str, str]: ...       # hook: gateway URL and key, in the agent's own variable names
     def _transcript(self, workdir: Path) -> Path | None: ...                       # hook: where the agent keeps its log
+    def _load_plugins(self, session: SessionContext) -> list[PluginLoad]: ...       # hook: put each plugin where the agent looks for it
 ```
 
-The brief names the goal, the rules, the latest notebook findings, the
-leaderboard, and the tools. The tools are one command, `swiftarena lab`,
-because every coding agent can run a command:
+The brief names the goal, the rules, the latest notebook findings, and the
+leaderboard. The platform's own tools ship as the built-in `swiftarena-lab`
+plugin, which every session loads first. It holds a skill that teaches the
+campaign's rules, and one command, `swiftarena lab`, because every coding agent
+can run a command:
 
 | Command | Does |
 |---|---|
@@ -1068,7 +1085,45 @@ the API with a client-credentials token and read the verdict.
 
 `ResearcherContract` runs offline on `ScriptedResearcher`. Live, each agent must
 submit one configuration candidate through `swiftarena lab` against a scripted
-API, with all of its model traffic going to the gateway.
+API, with all of its model traffic going to the gateway, and must report the
+plugin components it loaded and skipped.
+
+#### Plugins {#plugins}
+
+Users bring what makes their researchers good at the job, such as a skill for
+tuning Triton or NKI kernels, a profiler wrapped as an MCP server, a reviewer
+subagent, or a hook that runs a linter after each edit. The platform runs
+everything around them.
+
+| The user brings | The platform runs |
+|---|---|
+| A researcher spec: the agent, the model, and the instructions | Sessions as Jobs on the campaign's devices, and restarts after preemption |
+| Plugins: skills, subagents, commands, hooks, and local MCP servers | The model gateway, with a key per session and metered tokens |
+| Optionally, an agent of their own, as a `Researcher` implementation that passes `ResearcherContract` | Budgets, deadlines, the notebook, lineage, the referee, and the leaderboard |
+
+A plugin is a directory in the Claude Code plugin layout
+([plugins](https://code.claude.com/docs/en/agent-sdk/plugins)):
+`skills/<name>/SKILL.md`, `agents/`, `commands/`, `hooks/hooks.json`, `.mcp.json`,
+and an optional `.claude-plugin/plugin.json`. One layout keeps a plugin portable,
+because its skills use the `SKILL.md` format that Codex also reads.
+
+`swiftarena plugin push ./my-plugin` uploads the directory as a tarball. The API
+stores it by digest, and a campaign or a researcher spec names it by name and
+digest, so a plugin can't change under a running campaign. The worker unpacks
+each plugin read-only into the pod, and the researcher's `_load_plugins` hook
+puts it where its agent looks:
+
+| Component | `ClaudeAgentResearcher` | `CodexResearcher` |
+|---|---|---|
+| Skills | the whole plugin directory, through the SDK's `plugins=[{"type": "local", "path": ...}]` option | copied to `.agents/skills/` in the workdir, which Codex scans ([skills](https://learn.chatgpt.com/docs/build-skills)) |
+| Local MCP servers | the plugin's `.mcp.json` | a `[mcp_servers.<id>]` table with `command`, `args`, and `env` in `$CODEX_HOME/config.toml` ([config](https://learn.chatgpt.com/docs/config-file/config-reference)) |
+| Subagents, commands, and hooks | loaded | skipped, and recorded as skipped |
+
+- **Nothing is dropped silently.** Each session records what it loaded and skipped from each plugin in `Session.plugins`. Before a campaign starts, the campaign page shows the same list for every researcher.
+- **A plugin runs with the researcher's rights, no more.** Its hooks and MCP servers run inside the researcher pod, which reaches only the API and the gateway. A remote MCP server, an entry with a `url`, is refused in the first release, because the pod can't reach it. Opening egress to one is an exposure decision for the operator ([open questions](#open-questions)).
+- **A plugin can't change the rules.** The gateway meters tokens, and the worker enforces the deadline from outside the agent, so no hook can extend either. Referee artifacts never enter a researcher pod, so no plugin can read them.
+- **A plugin holds no secrets.** An MCP server's `env` names variables, and the campaign maps each name to a Kubernetes Secret.
+- **Plugins are provenance.** Every experiment records the plugin digests of the session that submitted it. Two researchers with the same agent and model and different plugins are an A/B test of those plugins, and the leaderboard can group by plugin set.
 
 ### Builder
 
@@ -1195,7 +1250,7 @@ cost is unmeasured. Their lack of a network is their isolation.
 
 - Helm values name Kubernetes Secrets and never hold a credential. The schema refuses a value where a Secret name belongs.
 - Provider keys live only in the gateway's Secret. Engine keys inside candidate pods are generated per pod and never leave it.
-- Specs hold variable names, never keys, as they already do.
+- Specs hold variable names, never keys, as they already do. A plugin's MCP servers name variables too, and the campaign maps each name to a Secret.
 - Logs and reports redact anything that matches a mounted secret's value, as `LiteLLMBackend` redacts an echoed key.
 
 ### Open source
@@ -1287,7 +1342,8 @@ events, which the API reads from the Kubernetes API.
 |---|---|---|
 | Campaigns | state, budget used per target and in tokens, the best verified gain | create from YAML or a form, set budgets, start, pause, stop |
 | Campaign | goal, baselines with their noise bars, researchers, a live stage queue | add a researcher before start, export |
-| Researchers and sessions | each session's state, tokens, device time, and live log | end a session |
+| Researchers and sessions | each session's state, tokens, device time, plugins loaded and skipped, and live log | end a session |
+| Plugins | pushed plugins by name and digest, their components, and the campaigns that use them | push a plugin, attach one to a researcher before start |
 | Experiments | a table with filters by status, researcher, and kind; a lineage graph | cancel; accept or reject a `held` experiment |
 | Experiment | the proposal, the candidate's diff or configuration, each stage report, and the environment | download the pull-request bundle |
 | Compare | candidate against baseline per workload: the gain with its interval, guardrails, accuracy, the per-block runs, and attribution with predicted against measured gain | |
@@ -1319,7 +1375,8 @@ targets:
              engine: {kind: vllm, image: "vllm/vllm-openai:v0.35.0@sha256:<digest>",
                       source: <commit>, flags: {max-model-len: 8192}}}
 researchers:
-  kernels: {type: claude_agent_researcher, params: {model: <model>, instructions: "kernel specialist"}}
+  kernels: {type: claude_agent_researcher, params: {model: <model>, instructions: "kernel specialist",
+            plugins: [{name: triton-tuning, digest: "sha256:<digest>"}]}}
   configs: {type: codex_researcher, params: {model: <model>, instructions: "serving-flag specialist"}}
 budget: {device_hours: {h100-vllm: 40}, tokens: 20000000}
 protocol: "1"
@@ -1486,10 +1543,10 @@ before the platform layers.
 - [ ] Live (GPU): an outside script submits EXP-3 from the worked example through the API and reads its report. Perf: the scheduler's loop time with 1,000 open tasks.
 
 ### H.8 Researchers and the first campaign
-- [ ] Files: `swiftarena/harness/researchers/{base,claude_agent,codex}.py`, `swiftarena/testing/researcher.py`, `swiftarena/harness/lab.py`, the gateway's configuration, researcher images, tests.
-- [ ] Change: `Researcher` and its three implementations, the `swiftarena lab` commands, the gateway with per-session keys and token metering, playground sessions, lineage, referee findings, and the generated leaderboard.
+- [ ] Files: `swiftarena/harness/researchers/{base,claude_agent,codex}.py`, `swiftarena/harness/plugins.py`, `swiftarena/testing/researcher.py`, `swiftarena/harness/lab.py`, the built-in `swiftarena-lab` plugin, the gateway's configuration, researcher images, tests.
+- [ ] Change: `Researcher` and its three implementations, plugins (push, pinning by digest, loading per agent), the `swiftarena lab` commands, the gateway with per-session keys and token metering, playground sessions, lineage, referee findings, and the generated leaderboard.
 - [ ] Result: the [worked example](#worked-example) runs end to end on one H100 with two real agents.
-- [ ] Unit: `ResearcherContract` offline. A session past its token budget ends. A researcher sees summaries and never sees `referee` artifacts.
+- [ ] Unit: `ResearcherContract` offline. A session past its token budget ends. A researcher sees summaries and never sees `referee` artifacts. A Codex session records a plugin's hooks as skipped. An MCP server with a `url` is refused.
 - [ ] Live (GPU): the worked example's campaign, with real numbers replacing the illustrative ones. Perf: tokens and device-hours per verified experiment.
 
 ### H.9 Kubernetes and Kueue
@@ -1563,6 +1620,7 @@ clusters, and engine rewrites as a candidate class.
 | A model gateway with LiteLLM's proxy, inside the control plane | Provider keys never enter a pod that runs agent code. Tokens are metered by a component the agent can't touch. Researcher egress needs one destination, so plain NetworkPolicy works without domain-name rules. LiteLLM is already our provider layer. |
 | Pod-bound service-account tokens for workers, OIDC for people, client credentials for machines | Each is a maintained mechanism native to its context. A token scheme of our own would be authentication we invented and would have to secure. |
 | Researchers are existing coding agents, and their tools are one command | Agents are oversupplied, so we build the referee, not an agent. Every coding agent can run a command, so one CLI serves Claude Agent SDK, Codex, and the agents that come later. |
+| Users bring plugins in the Claude Code plugin layout, and the platform orchestrates the rest | The skills and tools that make an agent good at kernels or serving flags are the user's know-how, and they change faster than the platform. The layout loads natively in Claude Code, and its skills and local MCP servers map onto Codex. Pinning by digest keeps every experiment reproducible. |
 | `KubernetesExecutor`, `DockerExecutor`, and `ScriptedExecutor` as one family | One machine without Kubernetes is the first user's setup. A scripted executor lets the scheduler's crash tests run offline. Each base ships with two real implementations, as before. |
 | `DockerSandbox` stays with no first-release caller, and the Modal and Fargate sandboxes are deleted | The owner chose this in H.0. Nothing in this plan calls the Modal or Fargate sandboxes, Fargate has no GPU, and tag `v0.2-rl` keeps both. The family's rules shaped the `Executor` template. Its shape, one coroutine per job, can't survive a restart of the control plane. |
 | GuideLLM trace replay for `e2e`, with `vllm bench serve` as a cross-check | GuideLLM is already our benchmark, replays timed traces, and is the vLLM project's tool |
@@ -1589,6 +1647,7 @@ clusters, and engine rewrites as a candidate class.
 11. **Hardware.** Which NVIDIA device types go in the first benchmark pool, and are there at least two nodes of one type for confirmation?
 12. **Data volume.** A local PersistentVolume on each benchmark node loads weights fastest. A shared ReadOnlyMany volume is simpler. Which fits your clusters?
 13. **OpenHands.** Drop it from the plan, given that its CLI is no longer actively maintained?
+14. **Remote MCP servers.** Should a campaign be able to open egress from researcher pods to named MCP servers, and who approves it: the campaign's owner or the cluster's operator?
 
 ## Risks {#risks}
 

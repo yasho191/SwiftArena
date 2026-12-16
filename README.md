@@ -20,8 +20,11 @@ It runs on Kubernetes as two planes:
   first, then Trainium 2, with TPUs and other NPUs behind the same interface.
 
 A campaign fixes the model, the goal, the workload, the hardware, and the
-budget. Researchers collaborate through a shared notebook, experiment lineage,
-and a leaderboard of verified results.
+budget. You bring the researchers: coding agents such as Claude Code or Codex,
+with your own skills, subagents, hooks, and MCP servers as plugins. The
+platform orchestrates the rest, from sessions on devices and metered model
+calls to verification and the leaderboard. Researchers collaborate through a
+shared notebook, experiment lineage, and a leaderboard of verified results.
 
 SwiftArena is under construction. The
 [architecture](https://yasho191.github.io/SwiftArena/architecture/) shows the
