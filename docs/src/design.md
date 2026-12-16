@@ -502,7 +502,9 @@ class OutputCapture:                      # one output stream, kept up to a byte
   image belongs to each job, so it is in the spec of the judge that builds the
   job.
 
-`ModalSandbox` drives the `modal` SDK, the `modal` extra:
+`ModalSandbox` drives the `modal` SDK, the `modal` extra. Without the extra,
+the first session raises `SandboxError` with the install command, so each item
+fails with that error instead of the run stopping on `ModuleNotFoundError`.
 
 - **Account.** The SDK reads the token from its own environment variables or
   `~/.modal.toml`, and the spec holds none of it. Every session is a sandbox in

@@ -531,6 +531,18 @@ def test_spec_rebuilds_the_sandbox_and_its_settings_are_runtime() -> None:
     assert sandbox.spec().fingerprint() == ModalSandbox().spec().fingerprint()
 
 
+async def test_without_the_modal_extra_a_job_fails_with_the_install_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "modal", None)
+
+    with pytest.raises(SandboxError) as raised:
+        await ModalSandbox(retry=RETRY).run(Job(IMAGE, ["python"]))
+
+    assert not raised.value.retryable
+    assert "pip install 'swiftarena[modal]'" in str(raised.value)
+
+
 def test_importing_swiftarena_does_not_import_modal() -> None:
     script = "import swiftarena, swiftarena.sandboxes.modal, sys; print('modal' in sys.modules)"
 

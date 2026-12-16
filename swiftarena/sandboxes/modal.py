@@ -51,7 +51,12 @@ class ModalSandbox(Sandbox):
         )
 
     async def _create(self, image: str, limits: Limits) -> str:
-        import modal
+        try:
+            import modal
+        except ImportError as error:
+            raise SandboxError(
+                "ModalSandbox needs modal; install it with `pip install 'swiftarena[modal]'`"
+            ) from error
 
         name = f"swiftarena-{uuid.uuid4().hex}"
         try:
