@@ -20,8 +20,6 @@ BUILTINS: Mapping[str, str] = MappingProxyType(
         "litellm_backend": "swiftarena.backends.litellm:LiteLLMBackend",
         "memory_store": "swiftarena.annotate.testing:MemoryStore",
         "modal_sandbox": "swiftarena.sandboxes.modal:ModalSandbox",
-        "openai": "swiftarena.backends.openai:OpenAIBackend",
-        "provider": "swiftarena.backends.providers:Provider",
         "retry_policy": "swiftarena.connectors:RetryPolicy",
         "rubric_judge": "swiftarena.annotate.tasks.text:RubricJudge",
         "run_directory": "swiftarena.annotate.stores.run_directory:RunDirectory",

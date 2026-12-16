@@ -1,4 +1,4 @@
-"""The provider contract suite: offline on a scripted engine, live on every provider we reach."""
+"""The provider contract suite: offline through LiteLLM's mock response, live on each case."""
 
 import asyncio
 import json
@@ -6,133 +6,108 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping
-from dataclasses import asdict, dataclass, field
+from collections.abc import Callable, Iterator, Mapping
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any, get_args
 from xml.etree import ElementTree
 
-import httpx2
 import pytest
-from pydantic import JsonValue
+import yaml
+from litellm import ModelResponse
+from litellm.exceptions import APIConnectionError
 
-from swiftarena.backends import PROVIDERS, OpenAIBackend, Provider, StructuredOutput
+from swiftarena.backends import LiteLLMBackend, StructuredOutput
+from swiftarena.backends.litellm import Completion
 from swiftarena.connectors import RetryPolicy
-from swiftarena.serving import ComposeTarget, load_models
+from swiftarena.serving import ComposeTarget, Endpoint, load_models
 from swiftarena.testing.contracts import BackendContract
 from swiftarena.testing.contracts.backend import REJECTED_KEY, Fault, Grade, MakeBackend, Review
 from swiftarena.testing.serving import ScriptedBench, ScriptedEngine
 
+Case = Mapping[str, Any]
+RecordProperty = Callable[[str, object], None]
+
 ONE_ATTEMPT = RetryPolicy(max_attempts=1)
 UNREACHABLE = "http://127.0.0.1:9/v1"
 SCRIPTED_URL = "http://127.0.0.1:8000/v1"
+REJECTED_KEY_ENV = "SWIFTARENA_CONTRACT_REJECTED_KEY"
 REVIEW = Review(verdict="correct", grade=Grade(score=1.0, reason="2 + 2 is 4"), confident=True)
 ROOT = Path(__file__).parents[2]
+CASES: dict[str, list[Case]] = yaml.safe_load(
+    (ROOT / "tests" / "contract" / "cases.yaml").read_text(encoding="utf-8")
+)
 QWEN_05B = load_models(ROOT / "infra" / "models.yaml")["qwen-05b"]
 RENDER = ROOT / "scripts" / "render_providers.py"
 CASE_PROPERTY = "contract_case"
 
-RecordProperty = Callable[[str, object], None]
+
+def case_id(case: Case) -> str:
+    return str(case["model"])
 
 
-@dataclass(frozen=True)
-class Case:
-    """A provider the suite runs on, the model it calls there, and request params for that model."""
-
-    provider: Provider
-    model: str
-    params: Mapping[str, JsonValue] = field(default_factory=dict)
-
-    def recorded(self) -> str:
-        """The case as the JUnit property that `scripts/render_providers.py --record` reads."""
-        return json.dumps({"provider": asdict(self.provider), "model": self.model})
+def recorded(case: Case) -> str:
+    """The case as the JUnit property that `scripts/render_providers.py --record` reads."""
+    return json.dumps({"case": case, "litellm": version("litellm")})
 
 
-def openai_connector(case: Case, http_client: httpx2.AsyncClient | None = None) -> MakeBackend:
-    def make(fault: Fault | None) -> OpenAIBackend:
-        if fault == "rejected_key" and case.provider.api_key_env is None:
-            pytest.skip(f"{case.provider.name} takes no key")
-        return OpenAIBackend(
-            case.model,
-            provider=case.provider,
-            base_url=UNREACHABLE if fault == "unreachable" else None,
-            api_key=REJECTED_KEY if fault == "rejected_key" else None,
-            params=case.params,
-            http_client=http_client,
-            retry=ONE_ATTEMPT,
-        )
+def litellm_connector(
+    case: Case, monkeypatch: pytest.MonkeyPatch, completion: Completion | None = None
+) -> MakeBackend:
+    """Backends for `case`; under a fault a keyed case sends `REJECTED_KEY`, never its own key."""
+    monkeypatch.setenv(REJECTED_KEY_ENV, REJECTED_KEY)
+
+    def make(fault: Fault | None) -> LiteLLMBackend:
+        if fault == "rejected_key" and case.get("api_key_env") is None:
+            pytest.skip(f"{case['model']} takes no key")
+        arguments = dict(case)
+        if fault is not None and case.get("api_key_env") is not None:
+            arguments["api_key_env"] = REJECTED_KEY_ENV
+        if fault == "unreachable":
+            arguments["api_base"] = UNREACHABLE
+        return LiteLLMBackend(**arguments, retry=ONE_ATTEMPT, completion=completion)
 
     return make
 
 
-# Each hosted provider's base URL, key variable, strategy, and model come from its public docs. A
-# provider outside PROVIDERS is a candidate: it is registered once its contract run passes.
-HOSTED = [
-    # developers.openai.com/api/docs/deprecations names gpt-6-luna as the small models' successor.
-    Case(PROVIDERS["openai"], "gpt-6-luna"),
-    # console.groq.com/docs/structured-outputs lists gpt-oss-20b for strict json_schema.
-    Case(
-        Provider("groq", "https://api.groq.com/openai/v1", "GROQ_API_KEY", "json_schema"),
-        "openai/gpt-oss-20b",
-    ),
-    # docs.together.ai/docs/json-mode sends json_schema to this model.
-    Case(
-        Provider("together", "https://api.together.ai/v1", "TOGETHER_API_KEY", "json_schema"),
-        "Qwen/Qwen3.5-9B",
-    ),
-    # openrouter.ai/docs/features/structured-outputs: require_parameters routes only to endpoints
-    # that support json_schema.
-    Case(
-        Provider("openrouter", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", "json_schema"),
-        "openai/gpt-oss-20b",
-        {"provider": {"require_parameters": True}},
-    ),
-    # aistudio.google.com/docs/openai takes response_format schemas on its OpenAI endpoint.
-    Case(
-        Provider(
-            "gemini",
-            "https://generativelanguage.googleapis.com/v1beta/openai",
-            "GEMINI_API_KEY",
-            "json_schema",
-        ),
-        "gemini-3.5-flash-lite",
-    ),
-]
-
-
-class TestScriptedProvider(BackendContract):
+class TestScripted(BackendContract):
     """The suite on an in-memory engine that checks the key, once per output strategy."""
 
     @pytest.fixture(params=get_args(StructuredOutput))
-    async def connector(
+    def connector(
         self, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
-    ) -> AsyncIterator[MakeBackend]:
+    ) -> MakeBackend:
         monkeypatch.setenv("SCRIPTED_API_KEY", "scripted-secret")
-        provider = Provider("scripted", SCRIPTED_URL, "SCRIPTED_API_KEY", request.param)
         engine = ScriptedEngine(reply=REVIEW.model_dump_json())
         engine.served.add("scripted-model")
 
-        async def answer(sent: httpx2.Request) -> httpx2.Response:
-            if not str(sent.url).startswith(SCRIPTED_URL):
-                raise httpx2.ConnectError("connection refused", request=sent)
-            return await engine.answer(sent)
+        async def complete(**sent: Any) -> ModelResponse:
+            if sent["api_base"] != SCRIPTED_URL:
+                raise APIConnectionError("connection refused", llm_provider="", model=sent["model"])
+            return await engine.complete(**sent)
 
-        async with httpx2.AsyncClient(transport=httpx2.MockTransport(answer)) as client:
-            yield openai_connector(Case(provider, "scripted-model"), client)
+        case = {
+            "model": "openai/scripted-model",
+            "api_base": SCRIPTED_URL,
+            "api_key_env": "SCRIPTED_API_KEY",
+            "strategy": request.param,
+        }
+        return litellm_connector(case, monkeypatch, complete)
 
 
 @pytest.fixture(scope="module")
 def ollama() -> Iterator[None]:
-    """`qwen-05b` deployed by `ComposeTarget`, which serves it where the `ollama` entry points."""
+    """`qwen-05b` deployed by `ComposeTarget`, at the endpoint the first `ollama` case calls."""
     if shutil.which("docker") is None:
         if os.environ.get("CI"):
             pytest.fail("the Ollama contract run needs Docker, and CI must provide it")
         pytest.skip("Docker is not installed")
-    # Throughput is the serving-compose job's gate. This run proves the registry entry.
+    # Throughput is the serving-compose job's gate. This run proves the cases.
     target = ComposeTarget(bench=ScriptedBench())
-    served = asyncio.run(target.deploy(QWEN_05B))
+    endpoint = asyncio.run(target.deploy(QWEN_05B))
     try:
-        assert served == PROVIDERS["ollama"]
+        first = CASES["ollama"][0]
+        assert endpoint == Endpoint(first["model"], first["api_base"], first.get("api_key_env"))
         yield
     finally:
         asyncio.run(target.teardown(QWEN_05B))
@@ -140,29 +115,37 @@ def ollama() -> Iterator[None]:
 
 @pytest.mark.live
 class TestOllama(BackendContract):
-    """The `ollama` entry on a local deploy; CI runs it on every PR and push, and nightly."""
+    """Each `ollama` case on a local deploy; CI runs it on every PR and push, and nightly."""
 
-    @pytest.fixture
-    def connector(self, ollama: None, record_property: RecordProperty) -> MakeBackend:
-        case = Case(PROVIDERS["ollama"], QWEN_05B.model, {"temperature": 0})
-        record_property(CASE_PROPERTY, case.recorded())
-        return openai_connector(case)
+    @pytest.fixture(params=CASES["ollama"], ids=case_id)
+    def connector(
+        self,
+        request: pytest.FixtureRequest,
+        ollama: None,
+        monkeypatch: pytest.MonkeyPatch,
+        record_property: RecordProperty,
+    ) -> MakeBackend:
+        record_property(CASE_PROPERTY, recorded(request.param))
+        return litellm_connector(request.param, monkeypatch)
 
 
 @pytest.mark.live
 class TestHosted(BackendContract):
-    """Each hosted provider whose key is set; CI runs it nightly with repository secrets."""
+    """Each `hosted` case whose key is set; CI runs it nightly with repository secrets."""
 
-    @pytest.fixture(params=HOSTED, ids=lambda case: case.provider.name)
+    @pytest.fixture(params=CASES["hosted"], ids=case_id)
     def connector(
-        self, request: pytest.FixtureRequest, record_property: RecordProperty
+        self,
+        request: pytest.FixtureRequest,
+        monkeypatch: pytest.MonkeyPatch,
+        record_property: RecordProperty,
     ) -> MakeBackend:
         case: Case = request.param
-        key_env = case.provider.api_key_env or ""
+        key_env = case["api_key_env"]
         if not os.environ.get(key_env):
-            pytest.skip(f"set {key_env} to run the {case.provider.name} contract")
-        record_property(CASE_PROPERTY, case.recorded())
-        return openai_connector(case)
+            pytest.skip(f"set {key_env} to run the {case['model']} contract")
+        record_property(CASE_PROPERTY, recorded(case))
+        return litellm_connector(case, monkeypatch)
 
 
 CONTRACT_TESTS = sorted(name for name in dir(BackendContract) if name.startswith("test_"))
@@ -179,18 +162,16 @@ def junit_report(*runs: tuple[Case, Mapping[str, str]]) -> str:
     suite = ElementTree.SubElement(report, "testsuite")
     for case, outcomes in runs:
         for test, outcome in outcomes.items():
-            testcase = ElementTree.SubElement(suite, "testcase", name=f"{test}[{case.model}]")
+            testcase = ElementTree.SubElement(suite, "testcase", name=f"{test}[{case['model']}]")
             properties = ElementTree.SubElement(testcase, "properties")
-            ElementTree.SubElement(
-                properties, "property", name=CASE_PROPERTY, value=case.recorded()
-            )
+            ElementTree.SubElement(properties, "property", name=CASE_PROPERTY, value=recorded(case))
             if outcome != "passed":
                 ElementTree.SubElement(testcase, outcome)
     return ElementTree.tostring(report, encoding="unicode")
 
 
-def by_name(runs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    return {run["provider"]["name"]: run for run in runs}
+def by_model(runs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {run["case"]["model"]: run for run in runs}
 
 
 def render(*arguments: str, env: Mapping[str, str]) -> subprocess.CompletedProcess[str]:
@@ -199,40 +180,40 @@ def render(*arguments: str, env: Mapping[str, str]) -> subprocess.CompletedProce
     )
 
 
-def test_the_readme_table_shows_every_registry_entry_and_its_recorded_run() -> None:
+def test_the_readme_table_shows_every_case_and_its_recorded_run() -> None:
     checked = render("--check", env=os.environ)
 
     assert checked.returncode == 0, checked.stdout
 
 
-def test_record_adds_only_registered_providers_that_passed_every_contract_test(
-    tmp_path: Path,
-) -> None:
+def test_record_adds_only_listed_cases_that_passed_every_contract_test(tmp_path: Path) -> None:
     passed = dict.fromkeys(CONTRACT_TESTS, "passed")
-    ollama = Case(PROVIDERS["ollama"], "qwen2.5:0.5b")
-    openai = Case(PROVIDERS["openai"], "gpt-6-luna")
-    groq = Case(Provider("groq", "https://groq.test/v1", "GROQ_API_KEY", "json_schema"), "oss")
+    ollama, openai = CASES["ollama"][0], CASES["hosted"][0]
+    unlisted = {"model": "groq/unlisted", "api_key_env": "GROQ_API_KEY"}
     (tmp_path / "ollama.xml").write_text(
         junit_report((ollama, {**passed, CONTRACT_TESTS[0]: "skipped"}))
     )
     (tmp_path / "hosted.xml").write_text(
         junit_report(
             (openai, {**passed, CONTRACT_TESTS[1]: "failure"}),
-            (Case(openai.provider, "gpt-incomplete"), dict(list(passed.items())[1:])),
-            (groq, passed),
+            ({**openai, "model": "openai/incomplete"}, dict(list(passed.items())[1:])),
+            (unlisted, passed),
         )
     )
     committed = json.loads((ROOT / "tests" / "contract" / "passed.json").read_text())
 
-    recorded = render("--record", str(tmp_path), env={**os.environ, **GITHUB_RUN})
+    recorded_runs = render("--record", str(tmp_path), env={**os.environ, **GITHUB_RUN})
 
-    assert recorded.returncode == 0, recorded.stderr
-    runs = by_name(json.loads(recorded.stdout))
-    added = runs.pop("ollama")
-    assert added["model"] == "qwen2.5:0.5b"
+    assert recorded_runs.returncode == 0, recorded_runs.stderr
+    runs = by_model(json.loads(recorded_runs.stdout))
+    added = runs.pop(ollama["model"])
+    assert added["case"]["params"] == ollama["params"]
+    assert added["litellm"] == version("litellm")
     assert added["run"] == "https://github.com/owner/repo/actions/runs/42"
-    assert runs == {name: run for name, run in by_name(committed).items() if name != "ollama"}
-    assert "groq passed on oss but is not in PROVIDERS" in recorded.stderr
+    assert runs == {
+        model: run for model, run in by_model(committed).items() if model != ollama["model"]
+    }
+    assert "groq/unlisted passed but matches no case" in recorded_runs.stderr
 
 
 def test_record_refuses_to_run_outside_github_actions(tmp_path: Path) -> None:

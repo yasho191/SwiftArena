@@ -1,13 +1,4 @@
 from swiftarena.backends.base import Backend
-from swiftarena.backends.litellm import LiteLLMBackend, StructuredOutput
-from swiftarena.backends.openai import OpenAIBackend
-from swiftarena.backends.providers import PROVIDERS, Provider
+from swiftarena.backends.litellm import Completion, LiteLLMBackend, StructuredOutput
 
-__all__ = [
-    "PROVIDERS",
-    "Backend",
-    "LiteLLMBackend",
-    "OpenAIBackend",
-    "Provider",
-    "StructuredOutput",
-]
+__all__ = ["Backend", "Completion", "LiteLLMBackend", "StructuredOutput"]

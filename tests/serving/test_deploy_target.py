@@ -5,8 +5,15 @@ from collections.abc import Mapping
 import httpx2
 import pytest
 
-from swiftarena.backends import Provider
-from swiftarena.serving import BenchError, BenchResult, DeployError, GateError, ModelEntry
+from swiftarena.backends.litellm import Completion
+from swiftarena.serving import (
+    BenchError,
+    BenchResult,
+    DeployError,
+    Endpoint,
+    GateError,
+    ModelEntry,
+)
 from swiftarena.testing.contracts import DeployTargetContract
 from swiftarena.testing.contracts.target import MakeTarget
 from swiftarena.testing.serving import ScriptedBench, ScriptedEngine, ScriptedTarget
@@ -33,18 +40,16 @@ class TestScriptedTarget(DeployTargetContract):
         return TINY
 
     @pytest.fixture
-    def http_client(self, target: ScriptedTarget) -> httpx2.AsyncClient | None:
-        return target.http_client
+    def completion(self, target: ScriptedTarget) -> Completion | None:
+        return target.completion
 
 
 async def test_a_deploy_returns_the_endpoint_that_passed_the_gates() -> None:
     target = ScriptedTarget()
 
-    provider = await target.deploy(TINY)
+    endpoint = await target.deploy(TINY)
 
-    assert provider == Provider(
-        "scripted", "http://127.0.0.1:8000/v1", "SCRIPTED_API_KEY", "json_schema"
-    )
+    assert endpoint == Endpoint("openai/tiny:1b", "http://127.0.0.1:8000/v1", "SCRIPTED_API_KEY")
     assert target.engine.served == {"tiny:1b"}
 
 
@@ -138,16 +143,16 @@ async def test_the_bench_gate_fails_below_80_percent_of_the_baseline(
 async def test_the_bench_gate_measures_the_endpoint_the_deploy_returns() -> None:
     target = ScriptedTarget()
 
-    provider = await target.deploy(TINY)
+    endpoint = await target.deploy(TINY)
 
     assert isinstance(target.bench, ScriptedBench)
-    assert target.bench.measured == [(provider, TINY)]
+    assert target.bench.measured == [(endpoint, TINY)]
 
 
 async def test_a_failed_bench_fails_the_bench_gate_and_is_torn_down() -> None:
     target = ScriptedTarget()
 
-    async def fails(provider: Provider, model: ModelEntry) -> BenchResult:
+    async def fails(endpoint: Endpoint, model: ModelEntry) -> BenchResult:
         raise BenchError("guidellm exited 1")
 
     target.bench = fails
@@ -184,8 +189,8 @@ async def test_an_endpoint_that_never_lists_the_model_fails_after_the_ready_time
 
 
 class StaleKey(ScriptedTarget):
-    async def _endpoint(self, model: ModelEntry) -> Provider:
-        return Provider("scripted", self.base_url, "STALE_API_KEY", "json_schema")
+    async def _endpoint(self, model: ModelEntry) -> Endpoint:
+        return Endpoint(f"openai/{model.model}", self.base_url, "STALE_API_KEY")
 
 
 async def test_an_endpoint_that_refuses_the_key_fails_without_waiting_and_is_torn_down(

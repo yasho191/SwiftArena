@@ -18,7 +18,9 @@ shows them side by side.
 
 ## Backend
 
-A backend makes one model call. Write `_complete` and `spec()`:
+`LiteLLMBackend` reaches every provider that LiteLLM supports, so write a
+backend only for an API that LiteLLM doesn't reach. A backend makes one model
+call. Write `_complete` and `spec()`:
 
 - `_complete` sends the messages and returns the reply text, which the base
   parses as `output_type`, and the tokens the call spent. It makes one attempt.
@@ -629,8 +631,10 @@ creates. Write `_render`, `_apply`, `_endpoint`, `_destroy`, and `spec()`:
 - `_apply` creates or updates what serves the entry, under a name derived from
   the entry. Applying twice converges on one deploy.
 - `_endpoint` reads where the entry is served from what is running, and returns
-  it as a `Provider` that names the key's environment variable. `OpenAIBackend`
-  calls that endpoint.
+  it as an `Endpoint`: the LiteLLM model string, the base URL, and the name of
+  the key's environment variable, which are `LiteLLMBackend`'s arguments. For an
+  OpenAI-compatible engine, that is `openai/` and the model's served id at a base
+  URL ending in `/v1`, the routes that the gates and the bench call.
 - `_destroy` removes what `_apply` created, found by that name, and nothing
   else. A name with nothing behind it is not an error.
 - Raise `DeployError` when the infrastructure refuses a step.
@@ -638,8 +642,11 @@ creates. Write `_render`, `_apply`, `_endpoint`, `_destroy`, and `spec()`:
 The base runs the gates: the anonymous request is refused, a keyed structured
 call works, and GuideLLM's bench meets the entry's baseline. It tears the
 deploy down after any failure, so a hook never cleans up after itself. Pass
-`http_client` and `bench` through to the base: tests replace them, because
-GuideLLM runs in its own process and reaches only a real endpoint.
+`http_client`, `completion`, and `bench` through to the base, so tests can
+replace them: `http_client` carries the gates' HTTP requests, `completion`
+takes the place of LiteLLM's `acompletion` in the structured call, and `bench`
+replaces GuideLLM, which runs in its own process and reaches only a real
+endpoint.
 
 This skeleton deploys to a made-up hosting API. `PUT /apps/{name}` runs an app
 from a JSON spec, `DELETE /apps/{name}` removes it, and each app serves its
@@ -653,7 +660,8 @@ from collections.abc import Mapping
 
 import httpx2
 
-from swiftarena import ComponentSpec, DeployError, DeployTarget, ModelEntry, Provider
+from swiftarena import ComponentSpec, DeployError, DeployTarget, Endpoint, ModelEntry
+from swiftarena.backends import Completion
 from swiftarena.components import spec_of
 from swiftarena.serving import Bench, bench
 from swiftarena.serving.compose import VLLM_IMAGE
@@ -669,9 +677,12 @@ class HostedTarget(DeployTarget):
         token_env: str = "HOSTING_TOKEN",
         ready_timeout: float = 1800.0,
         http_client: httpx2.AsyncClient | None = None,
+        completion: Completion | None = None,
         bench: Bench = bench,
     ) -> None:
-        super().__init__(ready_timeout=ready_timeout, http_client=http_client, bench=bench)
+        super().__init__(
+            ready_timeout=ready_timeout, http_client=http_client, completion=completion, bench=bench
+        )
         self.api_url = api_url
         self.token_env = token_env
 
@@ -697,9 +708,9 @@ class HostedTarget(DeployTarget):
         if response.status_code not in (200, 201):
             raise DeployError(f"PUT app {model.name}: {response.status_code}")
 
-    async def _endpoint(self, model: ModelEntry) -> Provider:
+    async def _endpoint(self, model: ModelEntry) -> Endpoint:
         base_url = f"{self.api_url}/apps/{model.name}/v1"
-        return Provider(model.name, base_url, "VLLM_API_KEY", "json_schema")
+        return Endpoint(f"openai/{model.model}", base_url, "VLLM_API_KEY")
 
     async def _destroy(self, model: ModelEntry) -> None:
         response = await self._call("DELETE", model)
@@ -719,9 +730,10 @@ class HostedTarget(DeployTarget):
 ```
 
 Its test module subclasses `DeployTargetContract`. The `connector` fixture
-returns a function that opens a new handle onto one hosting account. The
-suite reaches each endpoint through the `http_client` fixture, which here wraps
-a mock transport. Behind it, a `ScriptedEngine` from
+returns a function that opens a new handle onto one hosting account. Here the
+account is in memory: the target's `http_client` wraps a mock transport, and
+the suite's `completion` fixture, which the target also gets, routes each
+LiteLLM call by its base URL. Behind both, a `ScriptedEngine` from
 `swiftarena.testing.serving` answers for each app the way an
 OpenAI-compatible engine does, and it refuses a request without the key. A
 `ScriptedBench` stands in for GuideLLM and reports a fixed rate:
@@ -729,11 +741,14 @@ OpenAI-compatible engine does, and it refuses a request without the key. A
 ```python
 import json
 import os
+from typing import Any
 
 import httpx2
 import pytest
+from litellm import ModelResponse
 
 from swiftarena import ModelEntry
+from swiftarena.backends import Completion
 from swiftarena.testing.contracts import DeployTargetContract
 from swiftarena.testing.contracts.target import MakeTarget
 from swiftarena.testing.serving import ScriptedBench, ScriptedEngine
@@ -744,6 +759,10 @@ class Hosting:
 
     def __init__(self) -> None:
         self.apps: dict[str, ScriptedEngine] = {}
+
+    async def complete(self, **request: Any) -> ModelResponse:
+        name = request["api_base"].removeprefix("https://hosting.test/apps/").partition("/")[0]
+        return await self.apps.get(name, ScriptedEngine()).complete(**request)
 
     async def answer(self, request: httpx2.Request) -> httpx2.Response:
         _, _, name, *engine_path = request.url.path.split("/")
@@ -763,15 +782,23 @@ class Hosting:
 
 class TestHostedTarget(DeployTargetContract):
     @pytest.fixture
-    def http_client(self, monkeypatch: pytest.MonkeyPatch) -> httpx2.AsyncClient:
+    def hosting(self, monkeypatch: pytest.MonkeyPatch) -> Hosting:
         monkeypatch.setenv("HOSTING_TOKEN", "hosting-token")
         monkeypatch.setenv("VLLM_API_KEY", "engine-secret")
-        return httpx2.AsyncClient(transport=httpx2.MockTransport(Hosting().answer))
+        return Hosting()
 
     @pytest.fixture
-    def connector(self, http_client: httpx2.AsyncClient) -> MakeTarget:
+    def completion(self, hosting: Hosting) -> Completion:
+        return hosting.complete
+
+    @pytest.fixture
+    def connector(self, hosting: Hosting, completion: Completion) -> MakeTarget:
+        http_client = httpx2.AsyncClient(transport=httpx2.MockTransport(hosting.answer))
         return lambda: HostedTarget(
-            "https://hosting.test", http_client=http_client, bench=ScriptedBench()
+            "https://hosting.test",
+            http_client=http_client,
+            completion=completion,
+            bench=ScriptedBench(),
         )
 
     @pytest.fixture

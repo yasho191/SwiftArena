@@ -267,11 +267,10 @@ weight weighs 1, so the value is (3 × 1.0 + 1 × 0.5) / 4 = 0.875.
     call, so this block runs without a server:
 
     ```python
-    from swiftarena import OpenAIBackend
+    from swiftarena import LiteLLMBackend
 
-    local_rubric = RubricJudge(
-        OpenAIBackend("llama3.2", provider="ollama"), rubric.criteria, weights=rubric.weights
-    )
+    llama = LiteLLMBackend("ollama_chat/llama3.2", api_base="http://127.0.0.1:11434")
+    local_rubric = RubricJudge(llama, rubric.criteria, weights=rubric.weights)
     ```
 
     [Model providers](providers.md) covers hosted APIs and other servers.

@@ -12,9 +12,9 @@ What works today:
 - Rewards from code judges and LLM judges, through SwiftAnnotate
   (`swiftarena.annotate`). Every record keeps the models, prompts, and settings
   that produced it, and a crashed run resumes where it stopped.
-- Models through any OpenAI-compatible API, hosted or self-hosted, such as
-  OpenAI, vLLM, SGLang, or Ollama, with a Compose stack to serve open models
-  on your own GPU.
+- Models through LiteLLM, hosted or self-hosted, such as OpenAI, Anthropic,
+  Gemini, vLLM, SGLang, or Ollama, with a Compose stack to serve open models on
+  your own GPU.
 - Untrusted code in sandboxes with no network, on Docker, Modal, or AWS Fargate.
 
 What comes next, in the [roadmap](https://yasho191.github.io/SwiftArena/roadmap/):
@@ -99,13 +99,14 @@ To score with a local model, start [Ollama](https://ollama.com), run
 with this backend:
 
 ```python
-from swiftarena import OpenAIBackend
+from swiftarena import LiteLLMBackend
 
-backend = OpenAIBackend("llama3.2", provider="ollama")
+backend = LiteLLMBackend("ollama_chat/llama3.2", api_base="http://127.0.0.1:11434")
 ```
 
-The `ollama` provider calls Ollama at its default address,
-`http://127.0.0.1:11434/v1`, with JSON-schema structured output.
+`ollama_chat/llama3.2` is a LiteLLM model string: LiteLLM's Ollama route and
+the model's tag. The backend calls Ollama at its default address and asks for
+JSON-schema structured output.
 
 Also change the run directory, for example to `runs/llama`. A run directory
 belongs to one labeler configuration, and a different backend is a different
@@ -114,17 +115,26 @@ configuration, so reusing `runs/quickstart` raises `ResumeConflictError`.
 
 ## Providers
 
-`OpenAIBackend` reaches any OpenAI-compatible API. Pass `provider` the name of a
-registered provider, or a `Provider` with the base URL, the environment variable
-that holds the key, and the structured-output strategy. A provider is registered
-only together with a passing run of the provider contract suite, and
-`scripts/render_providers.py` writes this table from those runs:
+`LiteLLMBackend` reaches every provider that
+[LiteLLM](https://docs.litellm.ai/docs/providers) does. Name the model with a
+LiteLLM model string, such as `anthropic/claude-haiku-5-5`, pass `api_key_env`
+the environment variable that holds the key, and pass `api_base` for a server
+at another address. This table lists the model strings that the provider
+contract suite runs on, and shows a run only when CI recorded one that passed,
+with the LiteLLM version it passed on. `scripts/render_providers.py` writes it
+from those runs:
 
 <!-- --8<-- [start:providers] -->
-| Provider | Base URL | Key variable | Structured output | Contract run |
-|---|---|---|---|---|
-| `ollama` | `http://127.0.0.1:11434/v1` | none | `json_schema` | passed with `qwen2.5:0.5b` on 2026-12-15 ([run](https://github.com/yasho191/SwiftArena/actions/runs/49624450499)) |
-| `openai` | `https://api.openai.com/v1` | `OPENAI_API_KEY` | `json_schema` | unverified: no passing run recorded |
+| Model | API base | Key variable | Strategy | Params | Contract run |
+|---|---|---|---|---|---|
+| `openai/qwen2.5:0.5b` | `http://127.0.0.1:11434/v1` | none | `json_schema` | `{"temperature": 0}` | not yet run |
+| `ollama_chat/qwen2.5:0.5b` | `http://127.0.0.1:11434` | none | `json_schema` | `{"temperature": 0}` | not yet run |
+| `openai/gpt-6-luna` | LiteLLM's default | `OPENAI_API_KEY` | `json_schema` | none | not yet run |
+| `anthropic/claude-haiku-5-5` | LiteLLM's default | `ANTHROPIC_API_KEY` | `json_schema` | none | not yet run |
+| `groq/openai/gpt-oss-20b` | LiteLLM's default | `GROQ_API_KEY` | `json_schema` | none | not yet run |
+| `together_ai/Qwen/Qwen3.5-9B` | LiteLLM's default | `TOGETHER_API_KEY` | `json_schema` | none | not yet run |
+| `openrouter/openai/gpt-oss-20b` | LiteLLM's default | `OPENROUTER_API_KEY` | `json_schema` | `{"provider": {"require_parameters": true}}` | not yet run |
+| `gemini/gemini-3.5-flash-lite` | LiteLLM's default | `GEMINI_API_KEY` | `json_schema` | none | not yet run |
 <!-- --8<-- [end:providers] -->
 
 ## Learn more

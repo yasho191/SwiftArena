@@ -21,8 +21,8 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
+    "httpx2>=2.18,<3",
     "litellm>=1.113.5,<1.114",
-    "openai>=3.68,<4",
     "pydantic>=2.7,<3",
     "tqdm>=4.66",
 ]

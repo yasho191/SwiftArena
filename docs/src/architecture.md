@@ -94,8 +94,7 @@ flowchart TB
   subgraph core["Core · swiftarena"]
     items[("item source<br/>text · agent trajectories<br/>later: images · audio · video")]
     be["<b>Backend</b><br/>structured output · retries"]
-    oa["OpenAIBackend"]
-    ll["LiteLLMBackend · N.1"]
+    ll["LiteLLMBackend<br/>one LiteLLM model string per provider"]
   end
   run -- reads --> items
   run -- writes --> dir
@@ -103,10 +102,9 @@ flowchart TB
   labeler --> ann & val
   ann --> be
   val --> be
-  be --> oa & ll
-  oa --> hosted["hosted APIs<br/>OpenAI · Gemini · Groq · Together · …"]
-  oa --> selfhosted["self-hosted<br/>vLLM · SGLang · Ollama"]
-  ll --> others["every other provider<br/>Anthropic · Bedrock · Vertex · Azure · …"]
+  be --> ll
+  ll --> hosted["hosted APIs<br/>OpenAI · Anthropic · Gemini · Groq · Bedrock · …"]
+  ll --> selfhosted["self-hosted<br/>vLLM · SGLang · Ollama"]
   selfhosted -.- infra["infra/<br/>we operate these"]:::ops
   classDef main fill:#eef3fc,stroke:#3b6fd8,color:#1f2328
   classDef ops fill:#fff4e5,stroke:#d9822b,color:#1f2328
@@ -513,27 +511,30 @@ classDiagram
 
 ## Reaching every inference provider
 
-Three backend classes. A provider is a row in a table, not a new class.
+One backend class. A provider is a LiteLLM model string, not a new class.
 See [Provider compatibility](design.md#provider-compatibility) in the design.
 
 ```mermaid
 flowchart LR
-  user["OpenAIBackend(model, provider='ollama')"] --> reg
-  reg[("PROVIDERS table<br/>base_url · key env var · strategy")]
-  reg --> s1["json_schema<br/>strict response_format"]
-  reg --> s2["json_object<br/>JSON mode + schema in prompt"]
-  reg --> s3["tool_call<br/>forced function call"]
-  s1 & s2 & s3 --> parse["pydantic validation<br/>OutputParseError if invalid"]
-  contract["BackendContract<br/>Ollama in CI · hosted nightly"] -. "a provider enters the table<br/>only after passing" .-> reg
-  native["LiteLLMBackend · N.1<br/>every other provider, same error tree"] --> parse
+  user["LiteLLMBackend('anthropic/claude-haiku-5-5',<br/>api_key_env='ANTHROPIC_API_KEY')"] --> strat
+  strat{"strategy, from the spec"}
+  strat --> s1["json_schema<br/>strict response_format"]
+  strat --> s2["json_object<br/>JSON mode + schema in prompt"]
+  strat --> s3["tool_call<br/>forced function call"]
+  s1 & s2 & s3 --> litellm["LiteLLM<br/>routes · translates · no drop_params · no retries"]
+  litellm --> parse["pydantic validation<br/>OutputParseError if invalid"]
+  litellm -- "provider errors" --> errors["BackendError tree<br/>retried only when transient"]
+  contract["BackendContract<br/>Ollama in CI · hosted nightly"] -. "a model string shows a pass<br/>only on the LiteLLM version it passed on" .-> table[("README provider table")]
 ```
 
 !!! note "Notice"
 
-    - Structured output is a strategy table. Adding a provider with an unusual API
-      means adding a row, not adding a branch.
-    - A provider enters the table only with a passing contract test, so the
-      compatibility list is never a guess.
+    - Structured output is a strategy table. A model with an unusual API takes
+      a different strategy, not a new branch.
+    - LiteLLM sits inside the backend, so retries, parsing, usage, and the
+      error tree are the same for every provider.
+    - The table shows a run only for a model string that passed the contract
+      suite, so the compatibility list is never a guess.
 
 ## Crash, rerun, converge
 
@@ -672,7 +673,7 @@ flowchart TB
   compose & aws & modal --> gates{"three gates"}
   gates --> c1["anonymous request refused<br/>or keyless on loopback"] & c2["keyed structured call<br/>reports output tokens"] & c3["GuideLLM bench<br/>meets baseline"]
   gates -- "any gate fails" --> down["teardown"]:::bad
-  c1 & c2 & c3 --> prov(["Provider → OpenAIBackend"]):::good
+  c1 & c2 & c3 --> prov(["Endpoint → LiteLLMBackend"]):::good
   classDef good fill:#e6f4ea,stroke:#2e7d32,color:#1f2328
   classDef bad fill:#fde7e9,stroke:#c62828,color:#1f2328
 ```
@@ -697,7 +698,7 @@ flowchart TB
   subgraph phase0["Phase 0 · foundation"]
     direction LR
     p01["0.1 scaffold"] --> p02["0.2 core types"]
-    p02 --> p03["0.3 OpenAIBackend"]
+    p02 --> p03["0.3 OpenAIBackend<br/>replaced by N.1"]
     p02 --> p04["0.4 Labeler"]
     p04 --> p05["0.5 runner"]
     p03 --> p06["0.6 text tasks"]
@@ -708,7 +709,7 @@ flowchart TB
   subgraph track["Infra and provider track"]
     direction LR
     i1["I.1 DeployTarget + Compose"]:::ops --> i2["I.2 contract suite"]:::ops
-    i2 --> n1["N.1 LiteLLM"]
+    i2 --> n1["N.1 LiteLLMBackend"]:::ops
     i2 --> i3["I.3 AWS"]:::blocked
     i2 --> i4["I.4 Modal"]:::blocked
   end
@@ -745,9 +746,9 @@ flowchart TB
 
 !!! note "Notice"
 
-    - 0.1 to 0.8, S.1 to S.3, I.1, and I.2 are built. The reward trust track is
-      next, because it is what SwiftArena offers that other tools don't.
+    - 0.1 to 0.8, S.1 to S.3, I.1, I.2, and N.1 are built. The reward trust
+      track is next, because it is what SwiftArena offers that other tools don't.
     - Grey boxes are deferred. They widen infra the ecosystem already covers.
-    - `LiteLLMBackend` waits for the contract suite, so it is proven the same
+    - `LiteLLMBackend` came after the contract suite, so it is proven the same
       way as everything else.
 

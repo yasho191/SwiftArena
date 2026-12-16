@@ -79,8 +79,8 @@ keeps dependencies one-way, so it needs no other change.
 - Training. We emit datasets and reward functions. TRL, verl, or OpenRLHF train.
 - Environment runtimes and rollout loops. The `verifiers` library and the
   trainers run them, and SwiftArena plugs in as their reward.
-- Native connectors to every provider. `OpenAIBackend` covers OpenAI-compatible
-  APIs, and `LiteLLMBackend` (N.1) covers the rest through LiteLLM.
+- Native connectors to every provider. `LiteLLMBackend` reaches every provider
+  through LiteLLM, behind our own `Backend` interface.
 - Hosting models in-process. vLLM, SGLang, or Ollama serve local models over
   their OpenAI-compatible endpoints.
 - The platform (API server, workers, web UI, human review) during the core phases.
@@ -202,7 +202,7 @@ distributed workers later.
 
 ```pyi
 class ComponentSpec(BaseModel):   # frozen
-    type: str                      # registry name ("openai", "rubric_judge") or import path ("pkg.judges:exact_match")
+    type: str                      # registry name ("litellm_backend", "rubric_judge") or import path ("pkg.judges:exact_match")
     version: str | None = None     # the component's `version` attribute, for code the params can't describe
     params: dict[str, JsonValue]   # constructor arguments; nested components appear as nested specs
     runtime: dict[str, JsonValue] = {}   # constructor arguments that can't change a label
@@ -220,7 +220,7 @@ def spec_of(component, *, runtime=None, **params) -> ComponentSpec   # what ever
 - `spec_of` encodes every constructor argument as JSON. A value with a `spec()`
   method becomes its spec as a nested object `{"type": ..., "version": ...,
   "params": ..., "runtime": ...}`. That covers components and value objects such
-  as `RetryPolicy` and `Provider`. `build` turns every object whose keys are
+  as `RetryPolicy`. `build` turns every object whose keys are
   `type`, `params`, and optionally `version` and `runtime` back into a component
   before it calls the constructor.
 - `build` imports the modules that a spec names, so build only specs you trust.
@@ -229,7 +229,7 @@ def spec_of(component, *, runtime=None, **params) -> ComponentSpec   # what ever
   this for every built-in component, so a spec can never silently lose a setting.
 - The fingerprint is the hash of the canonical spec with `runtime` left out, in
   the spec and in every nested spec. Runtime settings are the arguments that can't
-  change a label: `OpenAIBackend`'s `timeout` and `retry`, and `ScriptedBackend`'s
+  change a label: `LiteLLMBackend`'s `timeout` and `retry`, and `ScriptedBackend`'s
   `latency` and `retry`. Every other argument is in `params` and changes the
   fingerprint. The spec keeps both, so provenance and reconstruction are the same
   data.
@@ -261,7 +261,7 @@ connector.
 
 | Family | Base | Template the base owns | Hooks an integration writes | Ships |
 |---|---|---|---|---|
-| Inference | `Backend` | retries, parsing into the output type, usage across attempts | `_complete` | `OpenAIBackend` (0.3); `LiteLLMBackend` (N.1) |
+| Inference | `Backend` | retries, parsing into the output type, usage across attempts | `_complete` | `LiteLLMBackend` (N.1) |
 | Item source | `ItemSource` | validation into `item_type`, errors that name the row's location | `_rows` | `JsonlSource` (0.7); object stores and Hugging Face later |
 | Record store, in `swiftarena.annotate` | `RecordStore` | the fingerprint check, `ResumeConflictError`, the stored header, open and closed state | `_claim`, `_records`, `_append`; optional `_open`, `_close` | `RunDirectory`, `MemoryStore` (0.7); Postgres (P.2) |
 | Sandbox | `Sandbox` | the pinned-image check, file paths kept in `/workspace`, the client-side timeout, output truncation, teardown on every path, a session cap, retries of whole one-shot jobs, one-command sessions | `_create`, `_write`, `_exec`, `_destroy`; optional `_launch` | `DockerSandbox`, `ScriptedSandbox` (S.1), `ModalSandbox` (S.2), `FargateSandbox` (S.3); RunPod (S.4) |
@@ -285,8 +285,8 @@ class PerLoop(Generic[ClientT]):
 `PerLoop.get` opens a client on the first call in each event loop and keeps it
 for that loop. When `asyncio.run` ends the loop, `close` runs on the loop's
 client while the loop can still run it. `open` is synchronous, so two tasks that
-ask at once can't open two clients. Pass `close=None` when the caller owns the
-client, as with `OpenAIBackend(http_client=...)`.
+ask at once can't open two clients. Pass `close=None` when the client needs no
+closing, as with a sandbox's session semaphore, or when the caller owns it.
 
 Every family base follows the same rules:
 
@@ -303,9 +303,10 @@ Every family base follows the same rules:
   `params`. Operational ones such as timeouts, retries, and concurrency caps go
   into `runtime`. Secrets appear only as the name of the environment variable
   that holds them.
-- **Lazy SDKs.** A connector's SDK is an optional extra, such as
-  `swiftarena[modal]`, imported inside its module. `import swiftarena`
-  never pulls a provider SDK.
+- **Lazy SDKs.** A connector imports its SDK inside its module, at first use,
+  so `import swiftarena` never pulls a provider SDK. A sandbox or target SDK is
+  an optional extra, such as `swiftarena[modal]`. LiteLLM, the one provider
+  layer, is a core dependency, and the first model call imports it.
 - **Per-loop clients.** A connector nested in a labeler, such as a backend or a
   sandbox, opens its client lazily, once per event loop, through the shared
   `PerLoop` helper. A run-level connector, such as a store, is opened and closed
@@ -322,7 +323,8 @@ Every family base follows the same rules:
   `DeployTargetContract`, and `BackendContract` run against real services, so
   their live subclasses carry the `live` marker, which the default `pytest` run
   deselects. `DeployTargetContract` also runs offline against `ScriptedTarget`,
-  and `BackendContract` against `OpenAIBackend` on a `ScriptedEngine`.
+  and `BackendContract` against `LiteLLMBackend` on a `ScriptedEngine`, through
+  LiteLLM's mock response.
 
 #### Adding an integration
 
@@ -732,7 +734,7 @@ class Backend(ABC):                     # the inference connector family
   text as `output_type`. A concrete backend writes only the provider call.
 - `usage` on the returned `Output` sums every attempt that returned text,
   including attempts whose text failed to parse.
-- The SDK's own retries are disabled, so there is one retry layer.
+- LiteLLM's own retries are disabled, so there is one retry layer.
 - Output is always validated by pydantic after decoding. Constraint keywords such
   as `minimum` are removed from the schema sent to the provider, because
   providers support them unevenly. Pydantic still enforces them on parse.
@@ -740,91 +742,93 @@ class Backend(ABC):                     # the inference connector family
 
 #### Provider compatibility
 
-Every inference provider is reached through one of three backends. A provider is
-data, not a class.
-
-| Backend | Reaches |
-|---|---|
-| `OpenAIBackend` | OpenAI, Azure OpenAI, Gemini, and every OpenAI-compatible API: self-hosted vLLM, SGLang, Ollama, llama.cpp, LM Studio; hosted Groq, Together, Fireworks, DeepInfra, OpenRouter, Mistral, xAI |
-| `LiteLLMBackend` (N.1) | Every provider LiteLLM supports, including Anthropic, Bedrock, Vertex, and Azure (extra `swiftarena[litellm]`) |
+Every inference provider is reached through `LiteLLMBackend`, which implements
+`Backend` on top of LiteLLM. A provider is a LiteLLM model string, not a class
+or a registry entry.
 
 ```pyi
 StructuredOutput = Literal["json_schema", "json_object", "tool_call"]
+Completion = Callable[..., Awaitable[ModelResponse]]   # the shape of litellm.acompletion
 
-@dataclass(frozen=True)
-class Provider:
-    name: str
-    base_url: str                     # always explicit, so OPENAI_BASE_URL can't redirect a run
-    api_key_env: str | None           # None for keyless local servers
-    structured_output: StructuredOutput
-
-PROVIDERS: Mapping[str, Provider]     # "ollama", "openai": each entry earned by a contract run
-
-OpenAIBackend(model, *, provider: str | Provider = "openai", base_url=None, api_key=None,
-              params=None, timeout=120, http_client=None, retry=...)
+LiteLLMBackend(model: str, *, api_base: str | None = None, api_key_env: str | None = None,
+               strategy: StructuredOutput = "json_schema", params=None, timeout=120,
+               retry=..., completion: Completion | None = None)
 ```
 
+- **The model string names the provider.** `anthropic/claude-haiku-5-5`,
+  `gemini/gemini-3.5-flash-lite`, `ollama_chat/qwen2.5:0.5b`, or `openai/` and a
+  served id with an `api_base` for any OpenAI-compatible server. LiteLLM routes
+  the call, translates the request for the provider, and raises its own
+  exception classes. The backend owns everything around the call: the retry
+  loop, parsing, usage, the error tree, and the spec.
 - **Structured output is a strategy table.** `json_schema` sends strict
   `response_format` and reads `content`. `json_object` sends JSON mode, puts the
   schema in the system prompt, and reads `content`. `tool_call` forces one
   function call whose parameters are the schema and reads its arguments. Each
   `Strategy` pairs a `build_request` function with a `read_reply` function, keyed
   by name in `STRATEGIES`. Adding a strategy never adds a branch elsewhere.
-- `json_schema` makes the schema strict with the SDK's own transform, the one
-  `chat.completions.parse` uses. Strict mode needs closed objects, so an output
-  type with a `dict` field needs `json_object` or `tool_call`.
-- **Registry entries are earned.** A provider enters `PROVIDERS` only together
-  with a passing contract test (below). Its `structured_output` is the strategy
-  that test proved. Unlisted servers still work by passing `Provider(...)` or
-  `base_url` directly. `ollama` points at Ollama's default address on
-  `127.0.0.1`, where the CI run deploys it. `openai` came with 0.3, before the
-  suite, so it shows as unverified until a nightly run with a key passes.
-- **Hosted providers start as candidates.** The contract tests also run Groq,
-  Together, OpenRouter, and Gemini's OpenAI-compatible endpoint, each with the
-  base URL, key variable, strategy, and model that its public docs give. Docs say
-  what a provider accepts, not what it returns for our requests, and
-  structured-output support varies by model. So a candidate stays out of the
-  registry until its nightly run passes. The run's log names each candidate
-  that passed. Register it, and the next passing run is recorded.
-- `params` goes straight into the request body and is part of `spec()`, so
-  generation settings are fixed per backend and recorded. Provider-specific
-  names such as `max_tokens` vs `max_completion_tokens`, or vLLM's `top_k`, stay
-  the caller's choice. `params` can't override `model`, `messages`, or the
-  strategy's fields.
+- `json_schema` makes the schema strict with LiteLLM's transform, the one behind
+  OpenAI's `chat.completions.parse`, and LiteLLM translates `response_format`
+  for providers whose API differs, such as Anthropic. Strict mode needs closed
+  objects, so an output type with a `dict` field needs `json_object` or
+  `tool_call`.
+- **The strategy is explicit.** `strategy` is in the spec, and the backend
+  never reads it from LiteLLM's model map. A guess from the map would change a
+  labeler's requests whenever the map changed, and the map doesn't know
+  self-hosted servers. Each contract case names the strategy its run proves.
+- **Nothing is dropped or retried behind the backend's back.** `drop_params` is
+  off on every call, so a parameter the provider doesn't take raises
+  `BackendError` before any request, and a call made while `litellm.drop_params`
+  is set raises `ValueError`. `num_retries` and `max_retries` are 0, so neither
+  LiteLLM nor a provider SDK under it retries, and `RetryPolicy` is the only
+  retry loop. The module puts LiteLLM in offline mode before LiteLLM is
+  imported, so LiteLLM fetches no newer model map on its own.
+- **Errors map by class.** A rate limit, a timeout, a connection error, a 5xx,
+  408, or 409 raises `TransientBackendError`. A rejected key, a bad request, a
+  missing model, a prompt over the context window, or an unsupported parameter
+  raises `BackendError`, which is not retried. A reply that LiteLLM rejects as
+  malformed raises `OutputParseError`, as does one that fails the schema.
+  The message replaces the key with `[redacted]` when a provider echoes it, and
+  the LiteLLM exception isn't chained, so a traceback can't print it either.
+- **Keys.** `api_key_env` names the variable that holds the key. The backend
+  reads it on every call and raises `ValueError` before any request when it is
+  unset, so a backend, or a spec, can be built where the key isn't. The spec
+  records the name, never the key. With an `api_base` and no `api_key_env`, the
+  backend sends a placeholder key, so LiteLLM never sends `OPENAI_API_KEY` from
+  the environment to a self-hosted server. With neither, LiteLLM finds the
+  credentials itself, such as the AWS credential chain for `bedrock/`.
+- `params` goes into every request and is part of `spec()`, so generation
+  settings are fixed per backend and recorded. It uses LiteLLM's OpenAI-style
+  names, which LiteLLM translates per provider. `params` can't override `model`,
+  `messages`, the strategy's fields, or the call settings above.
 - `timeout` and `retry` go into the spec's `runtime`, because they can't change a
   label. Changing them resumes a run directory instead of conflicting with it.
-- **Keys.** An explicit `api_key` wins. Otherwise the key comes from the
-  provider's `api_key_env`, and construction raises `ValueError` when that
-  variable is unset. A keyless provider gets a placeholder key, so the SDK never
-  falls back to `OPENAI_API_KEY` and sends it to a local server. The spec records
-  the provider, never the key.
-- `http_client` takes an `httpx2.AsyncClient` for proxies, custom TLS, or a
-  mock transport in tests. The backend still owns the URL, key, timeout, and
-  retries (SDK retries off). The caller owns the client and closes it.
-- Each event loop gets its own SDK client through `PerLoop`, because pooled
-  connections belong to the loop that opened them. The backend closes a loop's
-  client when `asyncio.run` shuts that loop down, so one backend serves
-  successive `label_dataset_sync` calls.
-- Native backends map their own errors into the same `BackendError` tree and
-  share `RetryPolicy`.
-- Rejected alternative: LiteLLM as the only backend. It covers more providers,
-  but it brings a large dependency, its own retry and error semantics (two retry
-  layers), and provider bugs we can't fix. We revisit it only if a provider can't
-  be reached through the three backends.
+- `completion` replaces `litellm.acompletion` and isn't in the spec. Tests pass
+  one that answers through LiteLLM's `mock_response`, so a request still goes
+  through LiteLLM's parameter checks and response types, with no socket.
+  `ScriptedEngine.complete` is that function for an in-memory engine, and
+  `DeployTarget` takes one for its structured-call gate.
+- **Lazy import.** Importing LiteLLM takes seconds, so `import swiftarena`
+  doesn't, and the first model call does. A test holds `import swiftarena` to
+  that.
+- One backend serves successive `label_dataset_sync` calls, each on its own
+  event loop, and a test holds LiteLLM to that.
+- An API that LiteLLM doesn't reach gets its own `Backend` subclass, which maps
+  its errors into the same `BackendError` tree and shares `RetryPolicy`.
 
-The README's provider table is generated from the recorded contract runs, as
-[Contract tests](#contract-tests) describes:
+The README's provider table is generated from the contract cases and their
+recorded runs, as [Contract tests](#contract-tests) describes:
 
 --8<-- "README.md:providers"
 
 #### Contract tests
 
 `BackendContract`, in `swiftarena.testing.contracts`, is the provider contract
-suite. Every registry entry passes it, and so does every backend class. Its
+suite. Every contract case passes it, and so does every backend class. Its
 `connector` fixture returns a function that makes a backend with retries off.
 Given a fault, the function instead makes one that sends `REJECTED_KEY` in
 place of the key, or one whose endpoint refuses connections. The faults are
-named, not built from OpenAI arguments, so `LiteLLMBackend` (N.1) passes the
+named, not built from LiteLLM arguments, so a backend of any kind passes the
 same suite. A provider without key auth skips the rejected-key test.
 
 | Test | Passes when |
@@ -835,17 +839,24 @@ same suite. A provider without key auth skips the rejected-key test.
 | An unreachable endpoint raises an error that is retried | a `TransientBackendError` |
 | The spec rebuilds the backend | the rebuilt backend has the same type and spec |
 
-Image input joins the suite with M.1. `tests/contract/test_providers.py` runs
-the suite three ways:
+Image input joins the suite with M.1. `tests/contract/cases.yaml` holds the
+cases in two groups, `ollama` and `hosted`. A case is the arguments of one
+`LiteLLMBackend`: the model string, and the `api_base`, `api_key_env`,
+`strategy`, and `params` it runs with. Under a fault, a keyed case reads its
+key from a variable that holds `REJECTED_KEY`, so a refused address never sees
+a real key. `tests/contract/test_providers.py` runs the suite three ways:
 
-- **Offline**, in the default `pytest` run: `OpenAIBackend` on an in-memory
-  `ScriptedEngine` that checks the key, once per output strategy.
+- **Offline**, in the default `pytest` run: `LiteLLMBackend` on an in-memory
+  `ScriptedEngine` that checks the key, once per output strategy. Its
+  `completion` answers through LiteLLM's mock response and refuses every
+  `api_base` but the engine's.
 - **On Ollama**: `ComposeTarget` deploys the `qwen-05b` entry, and its endpoint
-  must equal the `ollama` registry entry. The suite then runs through that
-  entry. The deploy still passes its anonymous and structured-call gates. Its
-  bench is scripted, because throughput is the `serving-compose` job's gate.
-- **On hosted providers**: each hosted case whose key variable is set. The other
-  cases skip.
+  must equal the first `ollama` case. Both `ollama` cases, one through `openai/`
+  and one through LiteLLM's `ollama_chat/` route, then run on that deploy. The
+  deploy still passes its anonymous and structured-call gates. Its bench is
+  scripted, because throughput is the `serving-compose` job's gate.
+- **On hosted providers**: each `hosted` case whose key variable is set. The
+  other cases skip.
 
 `.github/workflows/contract.yml` runs Ollama on every pull request, every push
 to `main`, and nightly. The hosted cases run nightly and on manual runs. Each
@@ -857,18 +868,24 @@ runs stay offline.
 The provider table is generated from passing runs, and each pass links to the
 CI run that proved it:
 
-1. The live tests record each case, meaning the provider and the model, as a
+1. The live tests record each case, with the LiteLLM version installed, as a
    JUnit property. In CI, `scripts/render_providers.py --record` reads the
-   reports. It adds a registered provider whose case ran every contract test
-   with none failed, with the run's link. It refuses to run outside GitHub
-   Actions. The workflow uploads the result as the `contract-results` artifact.
+   reports. It adds a listed case that ran every contract test with none
+   failed, with its LiteLLM version and the run's link. It refuses to run
+   outside GitHub Actions. The workflow uploads the result as the
+   `contract-results` artifact.
 2. To publish a run, copy that artifact's `passed.json` over
    `tests/contract/passed.json`, run `python scripts/render_providers.py`, and
    commit both files.
 3. `scripts/render_providers.py --check` runs in the tests. It fails when the
-   README table differs from `PROVIDERS` and the recorded runs, or when a
-   recorded run no longer matches its registry entry. Changing an entry means
-   removing its run, so the entry shows as unverified until a new run passes.
+   README table differs from the cases and the recorded runs, or when a
+   recorded run matches no case. Changing a case means removing its run, so the
+   case shows as not yet run until a new run passes.
+
+Compatibility is therefore a claim that a model string passed on a LiteLLM
+version. The runs recorded against `OpenAIBackend` were dropped when N.1
+replaced it, so every case shows as not yet run until CI records a pass on
+LiteLLM.
 
 ### Inference infra (`swiftarena.serving`, `infra/`) {#inference-infra}
 
@@ -878,15 +895,22 @@ set of gates.
 
 ```pyi
 class DeployTarget(ABC):
-    def __init__(self, *, ready_timeout: float = 1800.0, http_client: httpx2.AsyncClient | None = None, bench: Bench = bench): ...
-    async def deploy(self, model: ModelEntry) -> Provider: ...         # template: apply, wait, gates; the endpoint for OpenAIBackend
+    def __init__(self, *, ready_timeout: float = 1800.0, http_client: httpx2.AsyncClient | None = None,
+                 completion: Completion | None = None, bench: Bench = bench): ...
+    async def deploy(self, model: ModelEntry) -> Endpoint: ...         # template: apply, wait, gates; the endpoint for LiteLLMBackend
     def render(self, model: ModelEntry) -> Mapping[str, str]: ...      # template: files by path, golden-tested offline
     async def teardown(self, model: ModelEntry) -> None: ...
     def spec(self) -> ComponentSpec: ...                                  # abstract
     def _render(self, model) -> Mapping[str, str]: ...                   # hook: files from the entry alone
     async def _apply(self, model, files: Mapping[str, str]) -> None: ... # hook: create or update, under a name derived from the entry
-    async def _endpoint(self, model) -> Provider: ...                    # hook: base_url and api_key_env, read from what is running
+    async def _endpoint(self, model) -> Endpoint: ...                    # hook: the endpoint, read from what is running
     async def _destroy(self, model) -> None: ...                         # hook: remove what _apply created, found by that name
+
+@dataclass(frozen=True)
+class Endpoint:                       # the smallest value that builds a LiteLLMBackend for a deploy
+    model: str                        # a LiteLLM model string: "openai/" and the id the engine serves
+    api_base: str                     # the engine's OpenAI-compatible base URL, ending in /v1
+    api_key_env: str | None           # None for an engine without key auth
 
 class ModelEntry(BaseModel):          # frozen; one entry of infra/models.yaml, whose key is the name
     name: str                         # lowercase letters, digits, and dashes; names the target's resources
@@ -901,8 +925,8 @@ class ModelEntry(BaseModel):          # frozen; one entry of infra/models.yaml, 
 
 def load_models(path) -> Mapping[str, ModelEntry]   # needs the `serving` extra, for PyYAML
 
-Bench = Callable[[Provider, ModelEntry], Awaitable[BenchResult]]
-async def bench(provider: Provider, model: ModelEntry) -> BenchResult   # GuideLLM; needs the `serving` extra
+Bench = Callable[[Endpoint, ModelEntry], Awaitable[BenchResult]]
+async def bench(endpoint: Endpoint, model: ModelEntry) -> BenchResult   # GuideLLM; needs the `serving` extra
 
 @dataclass(frozen=True)
 class BenchResult:
@@ -923,18 +947,27 @@ creates resources under comes from the entry. `_destroy` gets only the entry,
 and it finds what to remove by that name, so a new handle in a new process can
 tear down a deploy.
 
+`deploy` returns an `Endpoint`, whose fields are `LiteLLMBackend`'s `model`,
+`api_base`, and `api_key_env`. The model string uses LiteLLM's `openai/` route
+at the engine's `/v1` base URL, because the readiness poll, the gates, and the
+bench call the same OpenAI-compatible routes, so a backend calls what the gates
+checked.
+
 `deploy` renders, applies, reads the endpoint, and waits until the endpoint
-lists the model. Then it runs three gates in order:
+lists the model. An endpoint that names a key variable that isn't set fails the
+deploy with `DeployError`, which tears it down like any other failure. Then
+`deploy` runs three gates in order:
 
 1. **An anonymous request is refused.** The check follows the engine's own
-   auth. When the provider names a key variable, an unkeyed `GET /models` and an
+   auth. When the endpoint names a key variable, an unkeyed `GET /models` and an
    unkeyed `POST /chat/completions` must both get a 401 or a 403. An engine
    without key auth, such as Ollama, passes only when the endpoint's host is a
    loopback IP address. A hosts file can point `localhost` anywhere, so
    `localhost` fails. We don't put a proxy we wrote in front of Ollama, because
    that would be authentication we invented and would have to maintain.
-2. **A keyed structured call works.** One call through `OpenAIBackend` must
-   return a `ProbeReply` and report output tokens. Any reply that fits the
+2. **A keyed structured call works.** One call through `LiteLLMBackend`, with
+   the target's `completion`, must return a `ProbeReply` and report output
+   tokens. Any reply that fits the
    schema passes, because the gate tests the deploy, not the model's judgment.
    An earlier probe asked for a `Score`, and `qwen2.5:0.5b` answered 4, outside
    the 0 to 1 range. The provider contract suite (I.2) checks the same kind of
@@ -962,8 +995,8 @@ process group, and `bench` stops the whole group when it returns or is
 cancelled: stopping GuideLLM alone leaves its workers sending requests.
 
 GuideLLM reaches only a real endpoint, so a target takes the bench as its
-`bench` argument, next to `http_client`. Tests pass a `ScriptedBench`, which
-reports a fixed rate, and `ScriptedTarget` uses one. The adapter's own tests
+`bench` argument, next to `http_client` and `completion`. Tests pass a
+`ScriptedBench`, which reports a fixed rate, and `ScriptedTarget` uses one. The adapter's own tests
 run `bench` against a fake `guidellm` module that records its environment and
 scenario and writes a report recorded from a real run.
 
@@ -1030,7 +1063,7 @@ infra/
   because other projects can use them.
 - Keys come from the environment. Compose reads `VLLM_API_KEY` from the
   environment, or from `.env` in the working directory. The gates and
-  `OpenAIBackend` read it from the environment only. Copy `infra/.env.example`
+  `LiteLLMBackend` read it from the environment only. Copy `infra/.env.example`
   to `.env`, which git ignores, set the value, and export it with
   `set -a; . ./.env; set +a`.
 - Ollama has no key auth, so any process on the host can call it on
@@ -1576,10 +1609,10 @@ swiftarena/
   types.py         Usage, Item, TextPart, Message, PromptResponse, JsonDict, Output (ImagePart in M.1)
   connectors.py    RetryPolicy, PerLoop
   components.py    ComponentSpec, build, spec_of, BUILTINS
-  backends/        base.py (Backend), providers.py (Provider, PROVIDERS), openai.py; litellm.py (N.1)
+  backends/        base.py (Backend), litellm.py (LiteLLMBackend, STRATEGIES, Completion)
   sources/         base.py (ItemSource, Row), jsonl.py
   sandboxes/       base.py (Sandbox, Session, Job, Limits, JobResult, OutputCapture), docker.py, modal.py, fargate.py (FargateSandbox), fargate_stack.py (its stack template); runpod.py (S.4)
-  serving/         base.py (DeployTarget, ModelEntry, DeployError, GateError), bench.py (the GuideLLM adapter), compose.py (ComposeTarget); aws.py, modal.py (I.3, I.4)
+  serving/         base.py (DeployTarget, Endpoint, ModelEntry, DeployError, GateError), bench.py (the GuideLLM adapter), compose.py (ComposeTarget); aws.py, modal.py (I.3, I.4)
   testing/         ScriptedBackend, ScriptedSandbox, ScriptedResult; serving.py (ScriptedTarget, ScriptedEngine, ScriptedBench); contracts/ with one suite per core family (BackendContract, SourceContract, SandboxContract, DeployTargetContract)
   annotate/        SwiftAnnotate
     __init__.py    annotate public API
@@ -1605,8 +1638,8 @@ swiftarena/
 - The default test run never touches the network. `ScriptedBackend` drives logic tests.
   It returns its scripted replies in order and then repeats the last one. A string
   reply is raw model text, so a test can script output that fails to parse. The
-  `OpenAIBackend` tests mock the HTTP transport, so the real SDK request and
-  error paths run.
+  `LiteLLMBackend` tests run real LiteLLM against a scripted server on a
+  loopback port, so the real request and error paths run.
 - Tests assert observable behavior: records, files, requests sent to the
   provider, and error types.
 - Comments only for constraints the code can't express. Docstrings only for the
@@ -1623,7 +1656,7 @@ Docs drift when they're maintained by hand, so CI enforces sync:
 | API reference generated from docstrings (mkdocstrings) | signatures documented by hand |
 | `scripts/check_docs.py`: every backticked capitalized name, `swiftarena` path, or decorator in `design.md` is in `swiftarena.__all__` or `swiftarena.annotate.__all__`, or is a public attribute of a `swiftarena` module, unless its line or nearest heading carries a phase marker such as "(Phase 1)", "M.1", or "S-track". The script's docstring has the full rule. | design names that the code renamed or dropped |
 | Every Mermaid diagram renders with `mmdc` | diagram syntax errors |
-| `scripts/render_providers.py --check`, run by the tests: the README's provider table matches `PROVIDERS` and the recorded contract runs | a provider table that claims a run that didn't happen, or that misses an entry |
+| `scripts/render_providers.py --check`, run by the tests: the README's provider table matches `tests/contract/cases.yaml` and the recorded contract runs | a provider table that claims a run that didn't happen, or that misses a case |
 | Generated tables (L.2): the Lean exploit table from the fixture files | tables that disagree with tests |
 
 A page's `python` blocks run in order in one namespace, so a later block can use
@@ -1643,7 +1676,16 @@ the checks above fail it otherwise.
 | One distribution, a core, and components | One install and one version for every part, so the parts can't drift apart. A test, not a package boundary, keeps the core from importing a component. Components split into their own distributions only when they need their own release cycle. |
 | Reward trust is the product | Calling providers, running sandboxes, and serving models are covered by LiteLLM, Inspect, E2B, vLLM, and others. Few tools tell a user whether a reward deserves to be trained on, or why it moved between runs. The fingerprinted specs and journals were built for resume, and they are what makes those checks possible. |
 | Integrate with trainers and environment libraries, don't replace them | TRL, verl, and `verifiers` already own rollouts and training. An adapter puts SwiftArena rewards in front of their users without asking them to switch. |
-| `LiteLLMBackend` (N.1) instead of native backends | One maintained library reaches every provider. Native backends would be connectors we maintain for no gain over it. `OpenAIBackend` stays as the dependency-free default for OpenAI-compatible APIs. |
+| LiteLLM is the only provider layer, behind our `Backend` (N.1) | One maintained library reaches every provider, translates requests, and maps provider errors, so we write no per-provider code. `Backend` stays our interface, so retries, parsing, usage, the error tree, and specs stay ours: a LiteLLM upgrade can change how a request goes out, but not what a run records. A second, native backend for OpenAI-compatible APIs would be a connector we maintain for no gain. |
+| The structured-output strategy is explicit, in the spec (N.1) | A strategy read from LiteLLM's model map would change a labeler's requests when the map changes, and the map doesn't know self-hosted servers. With the strategy in the spec, a spec sends the same request on every run. |
+| LiteLLM drops no parameter and retries nothing (N.1) | `drop_params` would change a request without an error. LiteLLM's retries, and the provider SDKs' under it, would be a second retry layer that `RetryPolicy` and the usage count can't see. Offline mode keeps LiteLLM from fetching a newer model map on its own. |
+| Keys by variable name, read at call time (N.1) | A spec is shared and stored, so it holds the name, never the key. Reading at call time lets a backend, or a spec, be built where the key isn't set. A keyless backend with an `api_base` sends a placeholder, so LiteLLM never sends `OPENAI_API_KEY` from the environment to a self-hosted server. An error replaces an echoed key with `[redacted]` and doesn't chain LiteLLM's exception. |
+| `DeployTarget.deploy` returns an `Endpoint` (N.1) | It is the smallest value that builds a `LiteLLMBackend`: the model string, the base URL, and the key variable. It uses `openai/` and the `/v1` base URL because the gates and the bench call those routes, so the backend calls what the gates checked. |
+| Offline suites run through `completion` and LiteLLM's mock response (N.1) | A scripted engine takes the place of `acompletion` and answers with `mock_response`, so the contract suites go through LiteLLM's parameter checks and response types with no socket. The backend's own tests use a server on a loopback ephemeral port, so the wire request is checked too. |
+| Compatibility is a model string on a LiteLLM version (N.1) | LiteLLM's translation for a provider changes between releases, so a pass holds for the version it ran on, and each recorded run names it. The passes recorded against `OpenAIBackend` were dropped, so no case claims a run that LiteLLM never made. |
+| LiteLLM pinned to one minor release (N.1) | `litellm>=1.113.5,<1.114`. LiteLLM ships often and changes provider translation within minor releases. A minor bump is then a deliberate change that reruns the contract cases. 1.113.5 is the release the suites ran on. |
+| LiteLLM imported at the first model call (N.1) | Importing it takes seconds, so `import swiftarena`, and code that builds specs without calling a model, stay fast. |
+| `httpx2` is a declared dependency (N.1) | The serving gates, `ScriptedEngine`, and the connector skeletons import it directly. It used to arrive only through the `openai` SDK, so it is declared in its own right. |
 | Defer cloud serving, RunPod, and other modalities | They widen infra the ecosystem already covers. Each reopens when a user needs it. |
 | SwiftAnnotate is a component of SwiftArena | Labels and rewards are one layer of an RL gym. Sandboxes, inference infra, and future environments are others, and they need the same specs and connectors. |
 | Break the v0.1 API | The provider-by-task class grid does not scale. v0.1 stays at tag `v0.1-legacy`. |
@@ -1668,7 +1710,7 @@ the checks above fail it otherwise.
 | Keyless Ollama only on loopback | Ollama has no key auth. A proxy we wrote in front of it would be authentication we invented and would have to maintain, so the anonymous gate requires a loopback address for a keyless engine instead. |
 | Bench baselines are recorded, then enforced | A baseline is a measurement on named hardware. A new entry's first deploy measures it, and the PR that adds the entry records it. |
 | GuideLLM for serving benchmarks | It is the vLLM project's benchmark tool, Apache-2.0 and maintained. It sizes prompts and outputs in the model's tokens, streams, and reports time to first token and inter-token latency as well as throughput, so we don't maintain a benchmark of our own. It runs as a CLI child process, because importing it sets the event loop policy, and it brings torch and transformers into the `serving` extra. |
-| Hosted providers are candidates until a contract run passes | A provider's docs say what it accepts, not what it returns for our requests, and structured-output support varies by model. Users rely on a registry entry, so an entry waits for a passing run. |
+| A case shows a run only when one passed | A provider's docs say what it accepts, not what it returns for our requests, and structured-output support varies by model. Users rely on the table, so a case reads "not yet run" until CI records a pass. |
 | The contract run deploys Ollama with `ComposeTarget` | It is what users deploy: the image pinned in `ENGINES`, published on loopback only. A service container would copy the image pin into the workflow and publish the port on every interface of the runner. |
-| The provider table comes from recorded CI runs | Each pass links to the GitHub Actions run that proved it, and a run whose entry changed since no longer counts. The README needs committed text, so the runs are committed data, not fetched when the docs build. |
+| The provider table comes from recorded CI runs | Each pass links to the GitHub Actions run that proved it, and a run whose case changed since no longer counts. The README needs committed text, so the runs are committed data, not fetched when the docs build. |
 | Run context and journal in Phase 0 | They change the annotator signature, so adding them later would break every annotator. In memory they cost nothing. |

@@ -12,11 +12,10 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field, ValidationError
 
-from swiftarena.backends.providers import Provider
 from swiftarena.errors import SwiftArenaError
 
 if TYPE_CHECKING:
-    from swiftarena.serving.base import ModelEntry
+    from swiftarena.serving.base import Endpoint, ModelEntry
 
 REQUESTS = 8
 CONCURRENCY = 4
@@ -40,15 +39,15 @@ class BenchError(SwiftArenaError):
     """GuideLLM could not serve bench's workload from the endpoint; the bench gate fails."""
 
 
-async def bench(provider: Provider, model: "ModelEntry") -> BenchResult:
-    """Run GuideLLM's fixed workload on `provider` serving `model`; needs the `serving` extra."""
+async def bench(endpoint: "Endpoint", model: "ModelEntry") -> BenchResult:
+    """Run GuideLLM's fixed workload on `endpoint` serving `model`; needs the `serving` extra."""
     environment = {**os.environ}
-    key = _key(provider)
+    key = _key(endpoint)
     if key is not None:
         environment[_KEY_VARIABLE] = key
     with tempfile.TemporaryDirectory(prefix="swiftarena-bench-") as directory:
         scenario, report = Path(directory, "scenario.json"), Path(directory, "report.json")
-        scenario.write_text(json.dumps(_scenario(provider, model, report)), encoding="utf-8")
+        scenario.write_text(json.dumps(_scenario(endpoint, model, report)), encoding="utf-8")
         log = Path(directory, "guidellm.log")
         with log.open("wb") as output:
             process = await asyncio.create_subprocess_exec(
@@ -75,32 +74,32 @@ async def bench(provider: Provider, model: "ModelEntry") -> BenchResult:
         if process.returncode != 0:
             lines = log.read_text(errors="replace").strip().splitlines() or ["no output"]
             raise BenchError(
-                f"guidellm exited {process.returncode} against {provider.base_url}: {lines[-1]}"
+                f"guidellm exited {process.returncode} against {endpoint.api_base}: {lines[-1]}"
             )
         return _read_report(report.read_text(encoding="utf-8"))
 
 
-def key_headers(provider: Provider) -> dict[str, str]:
-    """The bearer header for `provider`'s key, read from its `api_key_env`; none when keyless."""
-    key = _key(provider)
+def key_headers(endpoint: "Endpoint") -> dict[str, str]:
+    """The bearer header for `endpoint`'s key, read from its `api_key_env`; none when keyless."""
+    key = _key(endpoint)
     return {} if key is None else {"Authorization": f"Bearer {key}"}
 
 
-def _key(provider: Provider) -> str | None:
-    if provider.api_key_env is None:
+def _key(endpoint: "Endpoint") -> str | None:
+    if endpoint.api_key_env is None:
         return None
-    key = os.environ.get(provider.api_key_env)
+    key = os.environ.get(endpoint.api_key_env)
     if not key:
-        raise ValueError(f"set {provider.api_key_env} to the key {provider.name!r} serves with")
+        raise ValueError(f"set {endpoint.api_key_env} to the key {endpoint.api_base} serves with")
     return key
 
 
-def _scenario(provider: Provider, model: "ModelEntry", report: Path) -> dict[str, object]:
+def _scenario(endpoint: "Endpoint", model: "ModelEntry", report: Path) -> dict[str, object]:
     return {
         "spec": {
             "backend": {
                 "kind": "openai_http",
-                "target": provider.base_url,
+                "target": endpoint.api_base,
                 "model": model.model,
                 "verify": True,
                 # Ollama serves no /health, and every engine we deploy lists its models.

@@ -8,9 +8,9 @@ from types import MappingProxyType
 
 import httpx2
 
-from swiftarena.backends.providers import Provider
+from swiftarena.backends.litellm import Completion
 from swiftarena.components import ComponentSpec, spec_of
-from swiftarena.serving.base import Bench, DeployError, DeployTarget, Engine, ModelEntry
+from swiftarena.serving.base import Bench, DeployError, DeployTarget, Endpoint, Engine, ModelEntry
 from swiftarena.serving.bench import bench
 
 VLLM_IMAGE = (
@@ -88,9 +88,15 @@ class ComposeTarget(DeployTarget):
         port: int | None = None,
         ready_timeout: float = 1800.0,
         http_client: httpx2.AsyncClient | None = None,
+        completion: Completion | None = None,
         bench: Bench = bench,
     ) -> None:
-        super().__init__(ready_timeout=ready_timeout, http_client=http_client, bench=bench)
+        super().__init__(
+            ready_timeout=ready_timeout,
+            http_client=http_client,
+            completion=completion,
+            bench=bench,
+        )
         self.port = port
 
     def spec(self) -> ComponentSpec:
@@ -126,7 +132,7 @@ class ComposeTarget(DeployTarget):
         if setup is not None:
             await _compose(model, compose_file, "exec", "-T", model.engine, *setup(model))
 
-    async def _endpoint(self, model: ModelEntry) -> Provider:
+    async def _endpoint(self, model: ModelEntry) -> Endpoint:
         engine = ENGINES[model.engine]
         published = await _compose(
             model, self.render(model)["compose.yaml"], "port", model.engine, str(engine.port)
@@ -134,9 +140,7 @@ class ComposeTarget(DeployTarget):
         addresses = published.split()
         if not addresses:
             raise DeployError(f"{_project(model)} publishes no port for {model.engine}")
-        return Provider(
-            model.engine, f"http://{addresses[0]}/v1", engine.api_key_env, "json_schema"
-        )
+        return Endpoint(f"openai/{model.model}", f"http://{addresses[0]}/v1", engine.api_key_env)
 
     async def _destroy(self, model: ModelEntry) -> None:
         key_env = ENGINES[model.engine].api_key_env
