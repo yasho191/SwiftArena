@@ -144,6 +144,7 @@ nav:
       - Design: design.md
       - Research:
           - Reward trust survey: research/reward-trust-survey.md
+          - RL stack gaps: research/rl-stack-gaps.md
   - Extending:
       - Writing a connector: connectors.md
       - Contributing: contributing.md
