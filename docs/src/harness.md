@@ -760,11 +760,28 @@ language:
 | [Revolta](https://arxiv.org/abs/2612.14258) | PTX, AMD assembly, NKI ISA | race and synchronization checks, equivalence | not linked from the paper. [francois141/revolta](https://github.com/francois141/revolta) matches its description (inferred). |
 | [Faial](https://gitlab.com/umb-svl/faial) | CUDA | data-race freedom | MIT |
 | [GPUVerify](https://github.com/mc-imperial/gpuverify) | OpenCL, CUDA | race and divergence freedom | Ms-PL, last pushed in 2022 |
+| [Lachesis](https://p-b-p-b.github.io/blog/2026/lachesis-part-1/) | PTX, including Blackwell's TMA, mbarriers, clusters, and dense `tcgen05` MMAs | no race, fault, or hang, and an error bound against exact arithmetic, for every launch a kernel's contract admits | [builtin-pb/lachesis](https://github.com/builtin-pb/lachesis), Apache-2.0 |
 
 ProofWright, KCert, and Gimlet's Z3 checker publish no code, so they can't be
 reused today. The first formal tier is Faial's data-race check on CUDA kernels,
 in H.15. Equivalence through Volta waits until a campaign shows it accepts
 Triton's PTX output, which is unverified.
+
+Lachesis proves kernels by hand. Each proof is written in Lean for one build
+of one kernel, and its FlashAttention-4 proof spans 542 files. Its checker,
+`evtchk`, searches small litmus tests; given a kernel's PTX it only decodes it,
+reporting whether the model covers it. It refuses `wgmma`, function calls, and
+sparse and block-scaled `tcgen05` MMAs, so Hopper's tensor-core kernels and the
+MXFP8 and NVFP4 kernels are out of scope. So Lachesis can't judge an arbitrary
+candidate, but a candidate can carry its own proof. Then `correctness` builds
+the proof against a theorem statement the referee fixes: `Prog.Safe` and a
+realizable run for the PTX that the candidate's build produced, under the
+contract and bound of the op it replaces. It also runs `#print axioms` and
+accepts only Lean's standard axioms and those `native_decide` adds. Lean, not
+the candidate's process, judges the proof, so unlike the numeric tests, a
+passing proof is evidence the candidate can't forge. It runs
+on the compile pool, needs 64 GB of memory, and the build takes about half an
+hour ([Lachesis](https://github.com/builtin-pb/lachesis/blob/main/DETAILS.md)).
 
 ### What researchers see {#visibility}
 
@@ -2340,6 +2357,7 @@ clusters, MultiKueue across clusters, and engine rewrites as a candidate class.
 17. **Harness plugin contents.** What goes into the SwiftArena harness plugin first? The owner will decide, and H.16 starts from that list.
 18. **Box's pod settings.** Is an `Unconfined` seccomp profile, an unmasked `/proc`, and a user namespace acceptable for researcher pods on dev-pool nodes, in a namespace at the `privileged` level that an admission policy guards?
 19. **Long-context accuracy.** AIPerf has no long-context eval, so the default set has none since RULER left it. Attention and KV-cache changes break first at long context, and the Mooncake traces average 8,596 to 12,035 input tokens. What covers it: a RULER-style AIPerf benchmark plugin of our own, fidelity probes at the traces' lengths, or the owner's own long-context eval?
+20. **Proof-carrying kernels.** A Lachesis proof can show a kernel candidate safe and accurate, but it is written by hand for each build. Can a researcher write or repair one within a campaign's budget, for example adapting the FlashAttention-4 proof to a changed tile schedule? Who writes the theorem statement for each op: the protocol, or the campaign's owner?
 
 ## Risks {#risks}
 
