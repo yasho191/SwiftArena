@@ -35,11 +35,10 @@ workflows:
 pytest -m live tests/sandboxes
 ```
 
-!!! warning "Cloud tests run in CI"
+!!! warning "Hosted-provider tests run in CI"
 
-    The Modal, Fargate, and hosted-provider tests run only in GitHub Actions,
-    with the repository's own secrets. Don't point them at an account you use
-    for anything else.
+    The hosted-provider tests run only in GitHub Actions, with the repository's
+    own secrets. Don't point them at an account you use for anything else.
 
 ## Add a connector
 

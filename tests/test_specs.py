@@ -16,7 +16,6 @@ from swiftarena.annotate.tasks import (
 from swiftarena.backends import LiteLLMBackend
 from swiftarena.components import BUILTINS, Component, ComponentSpec, build, import_path, resolve
 from swiftarena.connectors import RetryPolicy
-from swiftarena.sandboxes import FargateSandbox
 from swiftarena.testing import ScriptedBackend
 from swiftarena.types import Completion, Message
 
@@ -83,7 +82,6 @@ BUILT_INS: list[Component] = [
     ScriptedBackend(
         [{"value": 1}, "raw"], latency=0.1, input_tokens=3, retry=RetryPolicy(max_attempts=1)
     ),
-    FargateSandbox("arena-sandbox", region="eu-west-1", retry=RetryPolicy(max_attempts=2)),
 ]
 
 

@@ -642,10 +642,8 @@ flowchart LR
 flowchart TB
   judge["tests_pass · Lean REPL pool<br/>any judge that runs untrusted code"] --> sb["Sandbox<br/>run(Job) → JobResult<br/>session(image, limits)"]
   sb --> docker["DockerSandbox<br/>local socket or ssh:// host<br/>--network none · read-only root"]
-  sb --> modal["ModalSandbox<br/>block_network"]
-  sb --> fargate["FargateSandbox<br/>fresh microVM per task · one command<br/>AWS endpoints only · no task role"]
   sb --> runpod["RunPodSandbox<br/>ships only if the egress probe fails to connect"]:::maybe
-  docker & modal & fargate & runpod --> probe["contract suite<br/>egress probe · limits · fresh per session"]:::good
+  docker & runpod --> probe["contract suite<br/>egress probe · limits · fresh per session"]:::good
   classDef good fill:#e6f4ea,stroke:#2e7d32,color:#1f2328
   classDef maybe fill:#f1f1f1,stroke:#999,color:#444,stroke-dasharray:4 3
 ```
@@ -655,8 +653,6 @@ flowchart TB
     - There is no switch that turns networking on. Each sandbox proves its
       isolation with an egress probe in its contract suite. If the probe can
       connect, that implementation doesn't ship.
-    - AWS runs jobs on Fargate, not Lambda. Lambda reuses execution environments
-      between invocations, so one job's code could persist into the next.
 
 ## Our open-source inference infra
 

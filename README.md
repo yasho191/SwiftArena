@@ -15,7 +15,7 @@ What works today:
 - Models through LiteLLM, hosted or self-hosted, such as OpenAI, Anthropic,
   Gemini, vLLM, SGLang, or Ollama, with a Compose stack to serve open models on
   your own GPU.
-- Untrusted code in sandboxes with no network, on Docker, Modal, or AWS Fargate.
+- Untrusted code in sandboxes with no network, on Docker.
 
 What comes next, in the [roadmap](https://yasho191.github.io/SwiftArena/roadmap/):
 

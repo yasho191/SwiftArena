@@ -52,7 +52,7 @@ judges, on record and checked before your trainer optimizes against them.
 
     ---
 
-    Run agent-written code with no network on Docker, Modal, or AWS Fargate.
+    Run agent-written code with no network on Docker.
 
     [:octicons-arrow-right-24: Sandboxes](guides/sandboxes.md)
 

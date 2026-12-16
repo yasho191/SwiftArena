@@ -13,11 +13,9 @@ from swiftarena.errors import (
 )
 from swiftarena.sandboxes import (
     DockerSandbox,
-    FargateSandbox,
     Job,
     JobResult,
     Limits,
-    ModalSandbox,
     OutputCapture,
     Sandbox,
     Session,
@@ -52,7 +50,6 @@ __all__ = [
     "DeployTarget",
     "DockerSandbox",
     "Endpoint",
-    "FargateSandbox",
     "GateError",
     "Item",
     "ItemError",
@@ -64,7 +61,6 @@ __all__ = [
     "Limits",
     "LiteLLMBackend",
     "Message",
-    "ModalSandbox",
     "ModelEntry",
     "Output",
     "OutputCapture",

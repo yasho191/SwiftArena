@@ -41,16 +41,14 @@ Docker sandbox. Extras add the SDKs that other connectors need.
 
 | Extra | Adds | Needed for |
 |---|---|---|
-| `aws` | boto3 | `FargateSandbox` |
-| `modal` | the Modal SDK | `ModalSandbox` |
 | `serving` | GuideLLM, PyYAML | `ComposeTarget` deploys and their benchmark gate |
 | `docs` | MkDocs Material, mkdocstrings | building this site |
-| `dev` | ruff, mypy, pytest, boto3, type stubs | running the test suite |
+| `dev` | ruff, mypy, pytest, type stubs | running the test suite |
 
 Install one or more with the usual bracket syntax:
 
 ```bash
-pip install "swiftarena[serving,modal] @ git+https://github.com/yasho191/SwiftArena"
+pip install "swiftarena[serving] @ git+https://github.com/yasho191/SwiftArena"
 ```
 
 ## Outside tools

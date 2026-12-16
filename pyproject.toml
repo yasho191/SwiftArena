@@ -28,9 +28,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-aws = ["boto3>=1.34"]
 dev = [
-    "boto3>=1.34",
     "mypy>=2.4,<3",
     "pytest>=9",
     "pytest-asyncio>=1.0",
@@ -38,7 +36,6 @@ dev = [
     "pyyaml>=6",
     "ruff>=0.17,<0.18",
     "types-PyYAML",
-    "types-boto3[cloudformation,ecs,logs]",
     "types-tqdm",
 ]
 docs = [
@@ -46,7 +43,6 @@ docs = [
     "mkdocs-material>=9.5",
     "mkdocstrings[python]>=0.26",
 ]
-modal = ["modal>=1.7,<2"]
 serving = ["guidellm>=0.9,<0.10", "pyyaml>=6"]
 
 [project.urls]
@@ -71,11 +67,6 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
 strict = true
 python_version = "3.11"
 files = ["swiftarena", "tests", "scripts"]
-
-# Connector SDKs are optional extras, so a type check without the extra sees them as `Any`.
-[[tool.mypy.overrides]]
-module = ["modal", "modal.*"]
-ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
