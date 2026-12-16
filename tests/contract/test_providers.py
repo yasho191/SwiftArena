@@ -18,7 +18,7 @@ from litellm import ModelResponse
 from litellm.exceptions import APIConnectionError
 
 from swiftarena.backends import LiteLLMBackend, StructuredOutput
-from swiftarena.backends.litellm import Completion
+from swiftarena.backends.litellm import CompletionFn
 from swiftarena.connectors import RetryPolicy
 from swiftarena.serving import ComposeTarget, Endpoint, load_models
 from swiftarena.testing.contracts import BackendContract
@@ -52,7 +52,7 @@ def recorded(case: Case) -> str:
 
 
 def litellm_connector(
-    case: Case, monkeypatch: pytest.MonkeyPatch, completion: Completion | None = None
+    case: Case, monkeypatch: pytest.MonkeyPatch, acompletion: CompletionFn | None = None
 ) -> MakeBackend:
     """Backends for `case`; under a fault a keyed case sends `REJECTED_KEY`, never its own key."""
     monkeypatch.setenv(REJECTED_KEY_ENV, REJECTED_KEY)
@@ -65,7 +65,7 @@ def litellm_connector(
             arguments["api_key_env"] = REJECTED_KEY_ENV
         if fault == "unreachable":
             arguments["api_base"] = UNREACHABLE
-        return LiteLLMBackend(**arguments, retry=ONE_ATTEMPT, completion=completion)
+        return LiteLLMBackend(**arguments, retry=ONE_ATTEMPT, acompletion=acompletion)
 
     return make
 

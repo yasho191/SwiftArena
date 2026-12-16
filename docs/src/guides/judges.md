@@ -5,7 +5,7 @@ A judge turns a model's output into a reward: a `Score` with a `value` in
 write your own code and model judges, and version them so that a run never
 mixes rewards from two versions of a judge.
 
-The examples score `PromptResponse` items: a prompt, the response to score, and
+The examples score `Completion` items: a prompt, the response to score, and
 an optional gold `reference`. Wherever a model would answer, `ScriptedBackend`
 replays a fixed reply, so every example runs offline.
 
@@ -20,13 +20,13 @@ in the design says what each one checks.
 A code judge is callable, so you can try it on one item:
 
 ```python
-from swiftarena import Message, PromptResponse
+from swiftarena import Message, Completion
 from swiftarena.annotate import exact_match, regex_answer
 
-item = PromptResponse(
+item = Completion(
     id="mul",
     prompt=[Message.user("What is 6 * 7? End with 'Answer: <number>'.")],
-    response="6 * 7 = 42.\nAnswer: 42",
+    completion="6 * 7 = 42.\nAnswer: 42",
     reference="42",
 )
 
@@ -132,11 +132,11 @@ def non_negative(*, tolerance: float) -> None:
 
 
 @code_judge(version="1", check_options=non_negative)
-def numeric_answer(item: PromptResponse, *, tolerance: float = 0.0) -> Score:
+def numeric_answer(item: Completion, *, tolerance: float = 0.0) -> Score:
     """1 when the last number in the response is within `tolerance` of the reference."""
     if item.reference is None:
         raise Undecidable("item has no reference")
-    numbers = NUMBER.findall(item.response)
+    numbers = NUMBER.findall(item.completion)
     if not numbers:
         raise Undecidable("no number in the response")
     hit = abs(float(numbers[-1]) - float(item.reference)) <= tolerance
@@ -144,10 +144,10 @@ def numeric_answer(item: PromptResponse, *, tolerance: float = 0.0) -> Score:
 ```
 
 ```python
-pi = PromptResponse(
+pi = Completion(
     id="pi",
     prompt=[Message.user("What is pi to two decimal places?")],
-    response="Pi is about 3.14.",
+    completion="Pi is about 3.14.",
     reference="3.14159",
 )
 
@@ -201,10 +201,10 @@ that the response was wrong when the judge doesn't know. `Undecidable` is an
 `ItemError`, so the Labeler records the item as `failed` and the run moves on:
 
 ```python
-vague = PromptResponse(
+vague = Completion(
     id="vague",
     prompt=[Message.user("What is pi to two decimal places?")],
-    response="It is a little more than three.",
+    completion="It is a little more than three.",
     reference="3.14159",
 )
 
@@ -257,10 +257,10 @@ criterion scores, and puts each criterion's score in `breakdown`:
 from swiftarena.annotate import RubricJudge
 from swiftarena.testing import ScriptedBackend
 
-answer = PromptResponse(
+answer = Completion(
     id="paris",
     prompt=[Message.user("What is the capital of France? Answer in one sentence.")],
-    response="The capital of France is Paris, a city famous for the Eiffel Tower.",
+    completion="The capital of France is Paris, a city famous for the Eiffel Tower.",
 )
 model = ScriptedBackend(
     [
@@ -316,10 +316,10 @@ that error, so one bad reply costs another call, not the item:
 ```python
 from swiftarena.annotate import TextClassifier
 
-router = PromptResponse(
+router = Completion(
     id="router",
     prompt=[Message.user("How do I reset my router?")],
-    response="I can't help with network hardware, but unplugging it for 30 seconds restarts it.",
+    completion="I can't help with network hardware, but unplugging it for 30 seconds restarts it.",
 )
 model = ScriptedBackend(['{"label": "unsure"}', {"label": "partial"}])
 classifier = TextClassifier(model, ["answer", "partial", "refusal"])

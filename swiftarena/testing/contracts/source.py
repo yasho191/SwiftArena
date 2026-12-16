@@ -5,14 +5,14 @@ import pytest
 
 from swiftarena.components import build
 from swiftarena.sources.base import ItemSource
-from swiftarena.types import JsonDict, Message, PromptResponse
+from swiftarena.types import Completion, JsonDict, Message
 
-MakeSource = Callable[[Sequence[JsonDict]], ItemSource[PromptResponse]]
+MakeSource = Callable[[Sequence[JsonDict]], ItemSource[Completion]]
 
 ITEMS = [
-    PromptResponse(id="a", prompt=[Message.user("2 + 2?")], response="4", reference="4"),
-    PromptResponse(id="b", prompt=[Message.system("Be brief."), Message.user("Hi")], response="Hi"),
-    PromptResponse(id="c", prompt=[Message.user("Name a color.", "One word.")], response="Teal"),
+    Completion(id="a", prompt=[Message.user("2 + 2?")], completion="4", reference="4"),
+    Completion(id="b", prompt=[Message.system("Be brief."), Message.user("Hi")], completion="Hi"),
+    Completion(id="c", prompt=[Message.user("Name a color.", "One word.")], completion="Teal"),
 ]
 ROWS = [item.model_dump(mode="json") for item in ITEMS]
 

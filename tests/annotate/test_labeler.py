@@ -17,12 +17,12 @@ from swiftarena.annotate.labeler import (
 )
 from swiftarena.components import build
 from swiftarena.testing import ScriptedBackend
-from swiftarena.types import Message, PromptResponse, Usage
+from swiftarena.types import Completion, Message, Usage
 
-ITEM = PromptResponse(
+ITEM = Completion(
     id="tides-1",
     prompt=[Message.user("Why are there tides?")],
-    response="The moon's gravity pulls on the oceans.",
+    completion="The moon's gravity pulls on the oceans.",
 )
 
 
@@ -30,26 +30,26 @@ class Summary(BaseModel):
     summary: str
 
 
-class Summarizer(LLMAnnotator[PromptResponse, Summary]):
+class Summarizer(LLMAnnotator[Completion, Summary]):
     label_type = Summary
     default_instructions = "Summarize the response in one sentence."
 
-    def build_prompt(self, item: PromptResponse) -> list[Message]:
-        return [Message.user(item.response)]
+    def build_prompt(self, item: Completion) -> list[Message]:
+        return [Message.user(item.completion)]
 
 
-class ScoreReviewer(LLMValidator[PromptResponse, Score]):
+class ScoreReviewer(LLMValidator[Completion, Score]):
     default_instructions = "Check that the score's reason matches the response."
 
-    def build_prompt(self, item: PromptResponse, label: Score) -> list[Message]:
-        return [Message.user(f"Response: {item.response}\nReason: {label.reason}")]
+    def build_prompt(self, item: Completion, label: Score) -> list[Message]:
+        return [Message.user(f"Response: {item.completion}\nReason: {label.reason}")]
 
 
-class SummaryReviewer(LLMValidator[PromptResponse, Summary]):
+class SummaryReviewer(LLMValidator[Completion, Summary]):
     default_instructions = "Score how faithful the summary is to the response."
 
-    def build_prompt(self, item: PromptResponse, label: Summary) -> list[Message]:
-        return [Message.user(f"Response: {item.response}\nSummary: {label.summary}")]
+    def build_prompt(self, item: Completion, label: Summary) -> list[Message]:
+        return [Message.user(f"Response: {item.completion}\nSummary: {label.summary}")]
 
 
 def score(value: float, reason: str) -> dict[str, JsonValue]:
@@ -62,7 +62,7 @@ def llm_labeler(
     *,
     threshold: float = 0.5,
     max_attempts: int = 3,
-) -> tuple[Labeler[PromptResponse, Summary], ScriptedBackend, ScriptedBackend]:
+) -> tuple[Labeler[Completion, Summary], ScriptedBackend, ScriptedBackend]:
     writer = ScriptedBackend(summaries, input_tokens=100, output_tokens=20)
     reviewer = ScriptedBackend(verdicts, input_tokens=50, output_tokens=5)
     labeler = Labeler(
@@ -75,25 +75,25 @@ def llm_labeler(
 
 
 @code_judge(version="1")
-def mentions_moon(item: PromptResponse) -> Score:
-    hit = "moon" in item.response.lower()
+def mentions_moon(item: Completion) -> Score:
+    hit = "moon" in item.completion.lower()
     return Score(value=float(hit), reason="mentions the moon" if hit else "no moon")
 
 
 @code_judge(version="1")
-def needs_reference(item: PromptResponse) -> Score:
+def needs_reference(item: Completion) -> Score:
     if item.reference is None:
         raise Undecidable("no reference to compare against")
     return Score(value=1.0, reason="has a reference")
 
 
 @code_judge(version="1")
-def buggy(item: PromptResponse) -> Score:
+def buggy(item: Completion) -> Score:
     raise KeyError("a bug, not an item problem")
 
 
 @code_judge(version="1")
-def slow(item: PromptResponse) -> Score:
+def slow(item: Completion) -> Score:
     time.sleep(0.2)
     return Score(value=1.0, reason="slow but fine")
 
@@ -201,7 +201,7 @@ async def test_model_output_that_never_parses_becomes_failed() -> None:
 async def test_a_deterministic_undecidable_failure_holds_for_its_input() -> None:
     first = await Labeler(needs_reference).label(ITEM)
     again = await Labeler(needs_reference).label(ITEM)
-    edited = await Labeler(needs_reference).label(ITEM.model_copy(update={"response": "Wind."}))
+    edited = await Labeler(needs_reference).label(ITEM.model_copy(update={"completion": "Wind."}))
 
     assert isinstance(first, Failed) and isinstance(again, Failed) and isinstance(edited, Failed)
     assert first.input_digest is not None

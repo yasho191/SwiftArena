@@ -3,10 +3,10 @@ from swiftarena.annotate.tasks.text import (
     ClassificationValidator,
     RubricJudge,
     TextClassifier,
+    completions,
     exact_match,
     follows_constraints,
     json_valid,
-    prompt_responses,
     regex_answer,
 )
 
@@ -15,9 +15,9 @@ __all__ = [
     "ClassificationValidator",
     "RubricJudge",
     "TextClassifier",
+    "completions",
     "exact_match",
     "follows_constraints",
     "json_valid",
-    "prompt_responses",
     "regex_answer",
 ]

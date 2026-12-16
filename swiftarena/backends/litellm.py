@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 os.environ.setdefault("LITELLM_OFFLINE_MODE", "true")
 
 StructuredOutput = Literal["json_schema", "json_object", "tool_call"]
-Completion = Callable[..., Awaitable["ModelResponse"]]
+CompletionFn = Callable[..., Awaitable["ModelResponse"]]
 
 _NO_KEY = "unused"
 _TRANSIENT_STATUS = frozenset({408, 409, 429})
@@ -116,7 +116,7 @@ class LiteLLMBackend(Backend):
         params: Mapping[str, JsonValue] | None = None,
         timeout: float = 120.0,
         retry: RetryPolicy = DEFAULT_RETRY,
-        completion: Completion | None = None,
+        acompletion: CompletionFn | None = None,
     ) -> None:
         super().__init__(retry=retry)
         self.model = model
@@ -125,7 +125,7 @@ class LiteLLMBackend(Backend):
         self.strategy: StructuredOutput = strategy
         self.params = dict(params or {})
         self.timeout = float(timeout)
-        self.completion = completion
+        self.acompletion = acompletion
         self._strategy = STRATEGIES[strategy]
 
     async def _complete(
@@ -151,7 +151,7 @@ class LiteLLMBackend(Backend):
             "num_retries": 0,
             "max_retries": 0,
         }
-        complete = self.completion or litellm.acompletion
+        complete = self.acompletion or litellm.acompletion
         litellm_errors: tuple[type[Exception], ...] = tuple(LITELLM_EXCEPTION_TYPES)
         try:
             response = await complete(**request)

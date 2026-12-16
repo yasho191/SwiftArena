@@ -33,11 +33,11 @@ from swiftarena.serving import (
 )
 from swiftarena.sources import ItemSource, JsonlSource, Row
 from swiftarena.types import (
+    Completion,
     Item,
     JsonDict,
     Message,
     Output,
-    PromptResponse,
     TextPart,
     Usage,
 )
@@ -45,6 +45,7 @@ from swiftarena.types import (
 __all__ = [
     "Backend",
     "BackendError",
+    "Completion",
     "ComponentSpec",
     "ComposeTarget",
     "DeployError",
@@ -69,7 +70,6 @@ __all__ = [
     "OutputCapture",
     "OutputParseError",
     "PerLoop",
-    "PromptResponse",
     "RetryPolicy",
     "Row",
     "Sandbox",

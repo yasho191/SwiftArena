@@ -41,7 +41,7 @@ A module belongs in the core when a component other than SwiftAnnotate would
 need it. Otherwise it belongs to the component that uses it. Each borderline
 name went where its users are:
 
-- `Item` and `PromptResponse` stay in the core. Sources yield them, and the
+- `Item` and `Completion` stay in the core. Sources yield them, and the
   source contract runs on them.
 - `Score` lives in `swiftarena.annotate`. Judges return it, validators return
   it, and the run context rebuilds it from the journal. No core module reads it.
@@ -136,9 +136,9 @@ class Message(BaseModel):      # frozen
     content: str | list[TextPart]
     # Message.system(text), Message.user(*parts), Message.assistant(text)
 
-class PromptResponse(Item):    # the basic text item: one prompt, one response, an optional gold reference
+class Completion(Item):    # the basic text item: one prompt, one response, an optional gold reference
     prompt: list[Message]
-    response: str
+    completion: str
     reference: str | None = None
 
 @dataclass(frozen=True)
@@ -750,11 +750,11 @@ or a registry entry.
 
 ```pyi
 StructuredOutput = Literal["json_schema", "json_object", "tool_call"]
-Completion = Callable[..., Awaitable[ModelResponse]]   # the shape of litellm.acompletion
+CompletionFn = Callable[..., Awaitable[ModelResponse]]   # the shape of litellm.acompletion
 
 LiteLLMBackend(model: str, *, api_base: str | None = None, api_key_env: str | None = None,
                strategy: StructuredOutput = "json_schema", params=None, timeout=120,
-               retry=..., completion: Completion | None = None)
+               retry=..., acompletion: CompletionFn | None = None)
 ```
 
 - **The model string names the provider.** `anthropic/claude-haiku-5-5`,
@@ -805,7 +805,7 @@ LiteLLMBackend(model: str, *, api_base: str | None = None, api_key_env: str | No
   `messages`, the strategy's fields, or the call settings above.
 - `timeout` and `retry` go into the spec's `runtime`, because they can't change a
   label. Changing them resumes a run directory instead of conflicting with it.
-- `completion` replaces `litellm.acompletion` and isn't in the spec. Tests pass
+- `acompletion` replaces `litellm.acompletion` and isn't in the spec. Tests pass
   one that answers through LiteLLM's `mock_response`, so a request still goes
   through LiteLLM's parameter checks and response types, with no socket.
   `ScriptedEngine.complete` is that function for an in-memory engine, and
@@ -850,7 +850,7 @@ a real key. `tests/contract/test_providers.py` runs the suite three ways:
 
 - **Offline**, in the default `pytest` run: `LiteLLMBackend` on an in-memory
   `ScriptedEngine` that checks the key, once per output strategy. Its
-  `completion` answers through LiteLLM's mock response and refuses every
+  `acompletion` answers through LiteLLM's mock response and refuses every
   `api_base` but the engine's.
 - **On Ollama**: `ComposeTarget` deploys the `qwen-05b` entry, and its endpoint
   must equal the first `ollama` case. Both `ollama` cases, one through `openai/`
@@ -898,7 +898,7 @@ set of gates.
 ```pyi
 class DeployTarget(ABC):
     def __init__(self, *, ready_timeout: float = 1800.0, http_client: httpx2.AsyncClient | None = None,
-                 completion: Completion | None = None, bench: Bench = bench): ...
+                 acompletion: CompletionFn | None = None, bench: Bench = bench): ...
     async def deploy(self, model: ModelEntry) -> Endpoint: ...         # template: apply, wait, gates; the endpoint for LiteLLMBackend
     def render(self, model: ModelEntry) -> Mapping[str, str]: ...      # template: files by path, golden-tested offline
     async def teardown(self, model: ModelEntry) -> None: ...
@@ -968,7 +968,7 @@ deploy with `DeployError`, which tears it down like any other failure. Then
    `localhost` fails. We don't put a proxy we wrote in front of Ollama, because
    that would be authentication we invented and would have to maintain.
 2. **A keyed structured call works.** One call through `LiteLLMBackend`, with
-   the target's `completion`, must return a `ProbeReply` and report output
+   the target's `acompletion`, must return a `ProbeReply` and report output
    tokens. Any reply that fits the
    schema passes, because the gate tests the deploy, not the model's judgment.
    An earlier probe asked for a `Score`, and `qwen2.5:0.5b` answered 4, outside
@@ -997,7 +997,7 @@ process group, and `bench` stops the whole group when it returns or is
 cancelled: stopping GuideLLM alone leaves its workers sending requests.
 
 GuideLLM reaches only a real endpoint, so a target takes the bench as its
-`bench` argument, next to `http_client` and `completion`. Tests pass a
+`bench` argument, next to `http_client` and `acompletion`. Tests pass a
 `ScriptedBench`, which reports a fixed rate, and `ScriptedTarget` uses one. The adapter's own tests
 run `bench` against a fake `guidellm` module that records its environment and
 scenario and writes a report recorded from a real run.
@@ -1169,7 +1169,7 @@ def tests_pass(item: Trajectory) -> Score: ...
 def positive(*, words: int) -> None: ...          # raises ValueError for options it can't score with
 
 @code_judge(version="1", check_options=positive)
-def longer_than(item: PromptResponse, *, words: int = 50) -> Score: ...
+def longer_than(item: Completion, *, words: int = 50) -> Score: ...
 
 longer_than.with_options(words=200)    # options reach the function as keyword arguments
 ```
@@ -1328,7 +1328,7 @@ mean computed in code from the per-criterion scores.
 | `regex_answer` | code judge | Compares the last match of option `pattern` (its first group) with `reference`. The default pattern reads `Answer: ...`. |
 | `json_valid` | code judge | 1 when the response parses as JSON. |
 | `follows_constraints` | code judge | The fraction of configured constraints met, broken down per constraint in `breakdown`. Options are `min_words`, `max_words`, `include`, and `exclude`. |
-| `prompt_responses(path)` | source | `JsonlSource(path, PromptResponse)`. |
+| `completions(path)` | source | `JsonlSource(path, Completion)`. |
 
 - A code judge that needs `reference` raises `Undecidable` when it is missing.
   `regex_answer` also raises `Undecidable` when nothing matches.
@@ -1651,10 +1651,10 @@ swiftarena/
   __init__.py      core public API
   _version.py
   errors.py        SwiftArenaError, ItemError, and the backend and sandbox errors
-  types.py         Usage, Item, TextPart, Message, PromptResponse, JsonDict, Output (ImagePart in M.1)
+  types.py         Usage, Item, TextPart, Message, Completion, JsonDict, Output (ImagePart in M.1)
   connectors.py    RetryPolicy, PerLoop
   components.py    ComponentSpec, build, spec_of, BUILTINS
-  backends/        base.py (Backend), litellm.py (LiteLLMBackend, STRATEGIES, Completion)
+  backends/        base.py (Backend), litellm.py (LiteLLMBackend, STRATEGIES, CompletionFn)
   sources/         base.py (ItemSource, Row), jsonl.py
   sandboxes/       base.py (Sandbox, Session, Job, Limits, JobResult, OutputCapture), docker.py, modal.py, fargate.py (FargateSandbox), fargate_stack.py (its stack template); runpod.py (S.4)
   serving/         base.py (DeployTarget, Endpoint, ModelEntry, DeployError, GateError), bench.py (the GuideLLM adapter), compose.py (ComposeTarget); aws.py, modal.py (I.3, I.4)
@@ -1726,7 +1726,7 @@ the checks above fail it otherwise.
 | LiteLLM drops no parameter and retries nothing (N.1) | `drop_params` would change a request without an error. LiteLLM's retries, and the provider SDKs' under it, would be a second retry layer that `RetryPolicy` and the usage count can't see. Offline mode keeps LiteLLM from fetching a newer model map on its own. |
 | Keys by variable name, read at call time (N.1) | A spec is shared and stored, so it holds the name, never the key. Reading at call time lets a backend, or a spec, be built where the key isn't set. A keyless backend with an `api_base` sends a placeholder, so LiteLLM never sends `OPENAI_API_KEY` from the environment to a self-hosted server. An error replaces an echoed key with `[redacted]` and doesn't chain LiteLLM's exception. |
 | `DeployTarget.deploy` returns an `Endpoint` (N.1) | It is the smallest value that builds a `LiteLLMBackend`: the model string, the base URL, and the key variable. It uses `openai/` and the `/v1` base URL because the gates and the bench call those routes, so the backend calls what the gates checked. |
-| Offline suites run through `completion` and LiteLLM's mock response (N.1) | A scripted engine takes the place of `acompletion` and answers with `mock_response`, so the contract suites go through LiteLLM's parameter checks and response types with no socket. The backend's own tests use a server on a loopback ephemeral port, so the wire request is checked too. |
+| Offline suites run through `acompletion` and LiteLLM's mock response (N.1) | A scripted engine takes the place of `acompletion` and answers with `mock_response`, so the contract suites go through LiteLLM's parameter checks and response types with no socket. The backend's own tests use a server on a loopback ephemeral port, so the wire request is checked too. |
 | Compatibility is a model string on a LiteLLM version (N.1) | LiteLLM's translation for a provider changes between releases, so a pass holds for the version it ran on, and each recorded run names it. The passes recorded against `OpenAIBackend` were dropped, so no case claims a run that LiteLLM never made. |
 | LiteLLM pinned to one minor release (N.1) | `litellm>=1.113.5,<1.114`. LiteLLM ships often and changes provider translation within minor releases. A minor bump is then a deliberate change that reruns the contract cases. 1.113.5 is the release the suites ran on. |
 | LiteLLM imported at the first model call (N.1) | Importing it takes seconds, so `import swiftarena`, and code that builds specs without calling a model, stay fast. |

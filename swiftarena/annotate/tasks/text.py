@@ -12,18 +12,18 @@ from swiftarena.annotate.judges import code_judge
 from swiftarena.backends.base import Backend
 from swiftarena.components import ComponentSpec, spec_of
 from swiftarena.sources.jsonl import JsonlSource
-from swiftarena.types import Message, Output, PromptResponse
+from swiftarena.types import Completion, Message, Output
 
 
-def prompt_responses(path: str | Path) -> JsonlSource[PromptResponse]:
-    return JsonlSource(path, PromptResponse)
+def completions(path: str | Path) -> JsonlSource[Completion]:
+    return JsonlSource(path, Completion)
 
 
 class Classification(BaseModel):
     label: str
 
 
-class TextClassifier(LLMAnnotator[PromptResponse, Classification]):
+class TextClassifier(LLMAnnotator[Completion, Classification]):
     """Labels a response with one of `labels`; the output schema allows no other value."""
 
     default_instructions = (
@@ -40,7 +40,7 @@ class TextClassifier(LLMAnnotator[PromptResponse, Classification]):
         allowed: Any = Literal.__getitem__(tuple(self.labels))
         self.label_type = create_model("Classification", __base__=Classification, label=allowed)
 
-    def build_prompt(self, item: PromptResponse) -> list[Message]:
+    def build_prompt(self, item: Completion) -> list[Message]:
         return [Message.user(f"{_render(item)}\n\nAllowed labels: {', '.join(self.labels)}")]
 
     def spec(self) -> ComponentSpec:
@@ -49,7 +49,7 @@ class TextClassifier(LLMAnnotator[PromptResponse, Classification]):
         )
 
 
-class ClassificationValidator(LLMValidator[PromptResponse, Classification]):
+class ClassificationValidator(LLMValidator[Completion, Classification]):
     """Asks a model whether a label fits the response; the critique names the right label."""
 
     default_instructions = (
@@ -58,7 +58,7 @@ class ClassificationValidator(LLMValidator[PromptResponse, Classification]):
         "and name the correct label when this one is wrong."
     )
 
-    def build_prompt(self, item: PromptResponse, label: Classification) -> list[Message]:
+    def build_prompt(self, item: Completion, label: Classification) -> list[Message]:
         return [Message.user(f"{_render(item)}\n\nProposed label: {label.label}")]
 
 
@@ -67,7 +67,7 @@ class CriterionScore(BaseModel):
     score: float = Field(ge=0.0, le=1.0)
 
 
-class RubricJudge(LLMAnnotator[PromptResponse, Score]):
+class RubricJudge(LLMAnnotator[Completion, Score]):
     """Scores a response per criterion; the overall value is their weighted mean, in code."""
 
     label_type = Score
@@ -100,12 +100,12 @@ class RubricJudge(LLMAnnotator[PromptResponse, Score]):
         }
         self._scores_type = create_model("RubricScores", **fields)
 
-    def build_prompt(self, item: PromptResponse) -> list[Message]:
+    def build_prompt(self, item: Completion) -> list[Message]:
         rubric = "\n".join(f"- {name}: {text}" for name, text in self.criteria.items())
         return [Message.user(f"Rubric:\n{rubric}\n\n{_render(item)}")]
 
     async def annotate(
-        self, item: PromptResponse, ctx: RunContext, feedback: Feedback[Score] | None = None
+        self, item: Completion, ctx: RunContext, feedback: Feedback[Score] | None = None
     ) -> Output[Score]:
         output = await self.backend.complete(self.messages(item, feedback), self._scores_type)
         scores = {
@@ -133,9 +133,9 @@ class RubricJudge(LLMAnnotator[PromptResponse, Score]):
 
 
 @code_judge(version="1")
-def exact_match(item: PromptResponse) -> Score:
+def exact_match(item: Completion) -> Score:
     """1 when the response equals the reference, ignoring case, whitespace, and a final period."""
-    hit = _normalize(item.response) == _normalize(_reference(item))
+    hit = _normalize(item.completion) == _normalize(_reference(item))
     return Score(value=float(hit), reason="matches the reference" if hit else "differs")
 
 
@@ -147,9 +147,9 @@ def _compiles(*, pattern: str) -> None:
 
 
 @code_judge(version="1", check_options=_compiles)
-def regex_answer(item: PromptResponse, *, pattern: str = r"(?i)\banswer\s*[:=]\s*(.+)") -> Score:
+def regex_answer(item: Completion, *, pattern: str = r"(?i)\banswer\s*[:=]\s*(.+)") -> Score:
     """1 when the last `pattern` match (its first group, if any) equals the reference."""
-    matches = list(re.finditer(pattern, item.response))
+    matches = list(re.finditer(pattern, item.completion))
     if not matches:
         raise Undecidable(f"no answer matches {pattern!r}")
     last = matches[-1]
@@ -159,9 +159,9 @@ def regex_answer(item: PromptResponse, *, pattern: str = r"(?i)\banswer\s*[:=]\s
 
 
 @code_judge(version="1")
-def json_valid(item: PromptResponse) -> Score:
+def json_valid(item: Completion) -> Score:
     try:
-        json.loads(item.response)
+        json.loads(item.completion)
     except json.JSONDecodeError as error:
         return Score(value=0.0, reason=f"invalid JSON: {error}")
     return Score(value=1.0, reason="valid JSON")
@@ -183,7 +183,7 @@ def _has_a_constraint(
 
 @code_judge(version="1", check_options=_has_a_constraint)
 def follows_constraints(
-    item: PromptResponse,
+    item: Completion,
     *,
     min_words: int | None = None,
     max_words: int | None = None,
@@ -191,8 +191,8 @@ def follows_constraints(
     exclude: Sequence[str] = (),
 ) -> Score:
     """The fraction of configured constraints the response meets, broken down per constraint."""
-    words = len(item.response.split())
-    text = item.response.casefold()
+    words = len(item.completion.split())
+    text = item.completion.casefold()
     checks = {
         **({} if min_words is None else {"min_words": words >= min_words}),
         **({} if max_words is None else {"max_words": words <= max_words}),
@@ -207,9 +207,9 @@ def follows_constraints(
     )
 
 
-def _render(item: PromptResponse) -> str:
+def _render(item: Completion) -> str:
     turns = "\n".join(f"[{message.role}] {_text(message)}" for message in item.prompt)
-    text = f"Conversation:\n{turns}\n\nResponse to judge:\n{item.response}"
+    text = f"Conversation:\n{turns}\n\nResponse to judge:\n{item.completion}"
     if item.reference is not None:
         text += f"\n\nReference answer:\n{item.reference}"
     return text
@@ -221,7 +221,7 @@ def _text(message: Message) -> str:
     return "".join(part.text for part in message.content)
 
 
-def _reference(item: PromptResponse) -> str:
+def _reference(item: Completion) -> str:
     if item.reference is None:
         raise Undecidable("item has no reference")
     return item.reference

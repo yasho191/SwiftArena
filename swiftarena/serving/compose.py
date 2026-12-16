@@ -8,7 +8,7 @@ from types import MappingProxyType
 
 import httpx2
 
-from swiftarena.backends.litellm import Completion
+from swiftarena.backends.litellm import CompletionFn
 from swiftarena.components import ComponentSpec, spec_of
 from swiftarena.serving.base import Bench, DeployError, DeployTarget, Endpoint, Engine, ModelEntry
 from swiftarena.serving.bench import bench
@@ -88,13 +88,13 @@ class ComposeTarget(DeployTarget):
         port: int | None = None,
         ready_timeout: float = 1800.0,
         http_client: httpx2.AsyncClient | None = None,
-        completion: Completion | None = None,
+        acompletion: CompletionFn | None = None,
         bench: Bench = bench,
     ) -> None:
         super().__init__(
             ready_timeout=ready_timeout,
             http_client=http_client,
-            completion=completion,
+            acompletion=acompletion,
             bench=bench,
         )
         self.port = port

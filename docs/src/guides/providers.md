@@ -47,11 +47,11 @@ A judge calls its backend for you. To call one directly, pass `complete` the
 messages and a pydantic model for the reply. It returns an `Output`, whose
 `value` is the parsed reply and whose `usage` holds the tokens the call spent.
 
-This example passes `completion`, which takes the place of LiteLLM's
+This example passes `acompletion`, which takes the place of LiteLLM's
 `acompletion`. `ScriptedEngine.complete`, from `swiftarena.testing.serving`,
 answers through LiteLLM's mock response, so LiteLLM still builds and checks the
 request but nothing leaves the process. To call a running Ollama, leave out
-`completion`.
+`acompletion`.
 
 ```python
 import asyncio
@@ -70,7 +70,7 @@ engine = ScriptedEngine(api_key_env=None)
 engine.served.add("qwen2.5:0.5b")
 
 backend = LiteLLMBackend(
-    "ollama_chat/qwen2.5:0.5b", api_base="http://127.0.0.1:11434", completion=engine.complete
+    "ollama_chat/qwen2.5:0.5b", api_base="http://127.0.0.1:11434", acompletion=engine.complete
 )
 output = asyncio.run(backend.complete([Message.user("What is 2 + 2?")], Answer))
 print(output.value)
@@ -152,7 +152,7 @@ backend = LiteLLMBackend(
   `ResumeConflictError`.
 - `timeout` is the limit in seconds for each request, 120 by default. A request
   that times out is retried.
-- `completion` replaces LiteLLM's `acompletion` for every call, as in the
+- `acompletion` replaces LiteLLM's `acompletion` for every call, as in the
   example above. It isn't part of the spec.
 
 ## Retry failed calls

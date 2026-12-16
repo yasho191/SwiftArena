@@ -82,7 +82,7 @@ so the second to merge resolves those small unions.
 
 ### 0.2 Core types and backend contract
 - [x] Files: `swiftarena/{types,errors,components}.py`, `swiftarena/backends/{__init__,base}.py`, `swiftarena/testing.py`, tests.
-- [x] Change: `Usage`, `Item`, `TextPart`, `Message`, `PromptResponse`, the error tree with `retryable`, `ComponentSpec` and `build`, `Backend`, `Output`, `RetryPolicy`, `ScriptedBackend`.
+- [x] Change: `Usage`, `Item`, `TextPart`, `Message`, `Completion`, the error tree with `retryable`, `ComponentSpec` and `build`, `Backend`, `Output`, `RetryPolicy`, `ScriptedBackend`.
 - [x] Result: a scripted backend returns validated outputs and retries only retryable errors.
 - [x] Unit: retry counts per error type, `OutputParseError` on schema mismatch, `build(c.spec())` round-trips and contains no secret. Live: n/a. Perf: n/a.
 
@@ -117,7 +117,7 @@ strategy table and the error mapping carried over.
 
 ### 0.6 Text tasks
 - [x] Files: `swiftarena/tasks/{__init__,text}.py`, tests.
-- [x] Change: `TextClassifier` (labels constrained by the schema) with `ClassificationValidator`; `RubricJudge` for `PromptResponse` (per-criterion scores, overall computed in code); text code judges `exact_match`, `regex_answer`, `json_valid`, `follows_constraints`; `prompt_responses(path)` JSONL loader.
+- [x] Change: `TextClassifier` (labels constrained by the schema) with `ClassificationValidator`; `RubricJudge` for `Completion` (per-criterion scores, overall computed in code); text code judges `exact_match`, `regex_answer`, `json_valid`, `follows_constraints`; `completions(path)` JSONL loader.
 - [x] Result: label and reward text datasets with any provider, mixing code and model judges.
 - [x] Unit: classifier rejects an out-of-set label through `OutputParseError`; rubric overall equals the weighted mean of its criteria; each code judge on fixtures; end-to-end run with `ScriptedBackend`.
 - [ ] Live: score 200 prompt and response pairs from a public preference dataset with `follows_constraints` and with `RubricJudge` through local Ollama, and read the records. (`Gate` combines them in Phase 1.)

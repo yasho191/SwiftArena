@@ -5,7 +5,7 @@ from collections.abc import Mapping
 import httpx2
 import pytest
 
-from swiftarena.backends.litellm import Completion
+from swiftarena.backends.litellm import CompletionFn
 from swiftarena.serving import (
     BenchError,
     BenchResult,
@@ -40,8 +40,8 @@ class TestScriptedTarget(DeployTargetContract):
         return TINY
 
     @pytest.fixture
-    def completion(self, target: ScriptedTarget) -> Completion | None:
-        return target.completion
+    def acompletion(self, target: ScriptedTarget) -> CompletionFn | None:
+        return target.acompletion
 
 
 async def test_a_deploy_returns_the_endpoint_that_passed_the_gates() -> None:

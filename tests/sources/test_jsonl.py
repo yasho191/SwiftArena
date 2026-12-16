@@ -7,16 +7,16 @@ import pytest
 from swiftarena.sources import JsonlSource
 from swiftarena.testing.contracts import SourceContract
 from swiftarena.testing.contracts.source import MakeSource, items_of
-from swiftarena.types import Item, JsonDict, PromptResponse
+from swiftarena.types import Completion, Item, JsonDict
 
 
 class TestJsonlSource(SourceContract):
     @pytest.fixture
     def connector(self, tmp_path: Path) -> MakeSource:
-        def make(rows: Sequence[JsonDict]) -> JsonlSource[PromptResponse]:
+        def make(rows: Sequence[JsonDict]) -> JsonlSource[Completion]:
             path = tmp_path / "items.jsonl"
             path.write_text("".join(json.dumps(row) + "\n" for row in rows))
-            return JsonlSource(path, PromptResponse)
+            return JsonlSource(path, Completion)
 
         return make
 

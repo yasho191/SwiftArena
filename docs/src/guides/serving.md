@@ -270,7 +270,7 @@ backend = LiteLLMBackend(
     endpoint.model,
     api_base=endpoint.api_base,
     api_key_env=endpoint.api_key_env,
-    completion=scripted.completion,
+    acompletion=scripted.acompletion,
 )
 output = asyncio.run(backend.complete([Message.user("What is 2 + 2?")], Answer))
 print(output.value)
@@ -280,7 +280,7 @@ print(output.value)
 answer=4
 ```
 
-`completion` routes the call to the scripted engine. Against a real deploy,
+`acompletion` routes the call to the scripted engine. Against a real deploy,
 leave it out. On a vLLM deploy, the backend reads the key from `VLLM_API_KEY`
 on each call, and its spec records the base URL and the variable's name, never
 the key. [Model providers](providers.md) covers the backend's other settings.

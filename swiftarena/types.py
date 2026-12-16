@@ -61,9 +61,9 @@ class Message(BaseModel):
         return cls(role="assistant", content=text)
 
 
-class PromptResponse(Item):
+class Completion(Item):
     prompt: list[Message]
-    response: str
+    completion: str
     reference: str | None = None
 
 

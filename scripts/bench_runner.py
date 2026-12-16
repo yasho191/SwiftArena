@@ -15,19 +15,19 @@ from swiftarena.annotate.labeler import Labeler
 from swiftarena.annotate.runner import label_dataset_sync
 from swiftarena.annotate.stores import RunDirectory
 from swiftarena.testing import ScriptedBackend
-from swiftarena.types import Message, Output, PromptResponse
+from swiftarena.types import Completion, Message, Output
 
 
 class Verdict(BaseModel):
     verdict: str
 
 
-class Grader(LLMAnnotator[PromptResponse, Verdict]):
+class Grader(LLMAnnotator[Completion, Verdict]):
     label_type = Verdict
     default_instructions = "Grade the response."
 
-    def build_prompt(self, item: PromptResponse) -> list[Message]:
-        return [*item.prompt, Message.user(item.response)]
+    def build_prompt(self, item: Completion) -> list[Message]:
+        return [*item.prompt, Message.user(item.completion)]
 
 
 class UnloggedBackend(ScriptedBackend):
@@ -39,10 +39,10 @@ class UnloggedBackend(ScriptedBackend):
         return reply
 
 
-def items(count: int) -> Iterator[PromptResponse]:
+def items(count: int) -> Iterator[Completion]:
     for n in range(count):
-        yield PromptResponse(
-            id=f"item-{n:08d}", prompt=[Message.user(f"Question {n}?")], response=f"Answer {n}."
+        yield Completion(
+            id=f"item-{n:08d}", prompt=[Message.user(f"Question {n}?")], completion=f"Answer {n}."
         )
 
 

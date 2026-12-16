@@ -12,36 +12,36 @@ offline. [Judges and rewards](judges.md) covers the judges themselves.
 
 An item is a pydantic model with an `id`. The run uses the id to tell which
 items already have a record, so it must be unique and stay the same between
-runs. `PromptResponse` is the built-in text item: a prompt, the response to
+runs. `Completion` is the built-in text item: a prompt, the response to
 label, and an optional gold `reference`.
 
 A source is any iterable of items, such as a list or a generator, or an
 `ItemSource`. `JsonlSource(path, item_type)` reads one item per line of a JSON
-Lines file, and `prompt_responses(path)` is `JsonlSource(path, PromptResponse)`.
+Lines file, and `completions(path)` is `JsonlSource(path, Completion)`.
 This example writes three items to `data.jsonl`. The last one has no reference:
 
 ```python
 from pathlib import Path
 
-from swiftarena import Message, PromptResponse
+from swiftarena import Message, Completion
 
 items = [
-    PromptResponse(
+    Completion(
         id="add",
         prompt=[Message.user("What is 2 + 3?")],
-        response="2 + 3 = 5.\nAnswer: 5",
+        completion="2 + 3 = 5.\nAnswer: 5",
         reference="5",
     ),
-    PromptResponse(
+    Completion(
         id="mul",
         prompt=[Message.user("What is 4 * 6?")],
-        response="4 * 6 = 26.\nAnswer: 26",
+        completion="4 * 6 = 26.\nAnswer: 26",
         reference="24",
     ),
-    PromptResponse(
+    Completion(
         id="sub",
         prompt=[Message.user("What is 9 - 4?")],
-        response="9 - 4 = 5.\nAnswer: 5",
+        completion="9 - 4 = 5.\nAnswer: 5",
     ),
 ]
 Path("data.jsonl").write_text("".join(item.model_dump_json() + "\n" for item in items))
@@ -50,15 +50,15 @@ Path("data.jsonl").write_text("".join(item.model_dump_json() + "\n" for item in 
 Each line of `data.jsonl` is one item:
 
 ```json
-{"id":"add","prompt":[{"role":"user","content":"What is 2 + 3?"}],"response":"2 + 3 = 5.\nAnswer: 5","reference":"5"}
+{"id":"add","prompt":[{"role":"user","content":"What is 2 + 3?"}],"completion":"2 + 3 = 5.\nAnswer: 5","reference":"5"}
 ```
 
 Load it as a source:
 
 ```python
-from swiftarena.annotate import prompt_responses
+from swiftarena.annotate import completions
 
-source = prompt_responses("data.jsonl")
+source = completions("data.jsonl")
 ```
 
 `JsonlSource` reads lazily and skips blank lines. A line that doesn't validate
@@ -204,10 +204,10 @@ import asyncio
 from swiftarena.annotate import ClassificationValidator, TextClassifier
 from swiftarena.testing import ScriptedBackend
 
-router = PromptResponse(
+router = Completion(
     id="router",
     prompt=[Message.user("How do I reset my router?")],
-    response="I can't help with network hardware, but unplugging it for 30 seconds restarts it.",
+    completion="I can't help with network hardware, but unplugging it for 30 seconds restarts it.",
 )
 classifier_model = ScriptedBackend(
     [{"label": "refusal"}, {"label": "partial"}], input_tokens=90, output_tokens=6

@@ -3,7 +3,7 @@ from collections.abc import Callable
 
 import pytest
 
-from swiftarena.backends.litellm import Completion, LiteLLMBackend
+from swiftarena.backends.litellm import CompletionFn, LiteLLMBackend
 from swiftarena.components import build
 from swiftarena.connectors import RetryPolicy
 from swiftarena.errors import BackendError
@@ -12,14 +12,14 @@ from swiftarena.serving.base import PROBE, DeployTarget, Endpoint, ModelEntry, P
 MakeTarget = Callable[[], DeployTarget]
 
 
-async def probe(endpoint: Endpoint, completion: Completion | None) -> ProbeReply:
+async def probe(endpoint: Endpoint, acompletion: CompletionFn | None) -> ProbeReply:
     """One keyed structured call to `endpoint`, the way a labeler makes it."""
     backend = LiteLLMBackend(
         endpoint.model,
         api_base=endpoint.api_base,
         api_key_env=endpoint.api_key_env,
         retry=RetryPolicy(max_attempts=1),
-        completion=completion,
+        acompletion=acompletion,
     )
     return (await backend.complete(PROBE, ProbeReply)).value
 
@@ -38,16 +38,16 @@ class DeployTargetContract:
         raise NotImplementedError("override `model` in the integration's test class")
 
     @pytest.fixture
-    def completion(self) -> Completion | None:
+    def acompletion(self) -> CompletionFn | None:
         """How the suite calls an endpoint, LiteLLM by default; a target in memory overrides it."""
         return None
 
     async def test_a_deploy_serves_until_another_handle_tears_it_down(
-        self, connector: MakeTarget, model: ModelEntry, completion: Completion | None
+        self, connector: MakeTarget, model: ModelEntry, acompletion: CompletionFn | None
     ) -> None:
         endpoint = await connector().deploy(model)
         try:
-            served = await probe(endpoint, completion)
+            served = await probe(endpoint, acompletion)
             rendered = "".join(connector().render(model).values())
         finally:
             await connector().teardown(model)
@@ -56,10 +56,10 @@ class DeployTargetContract:
         if endpoint.api_key_env is not None:
             assert os.environ[endpoint.api_key_env] not in rendered
         with pytest.raises(BackendError):
-            await probe(endpoint, completion)
+            await probe(endpoint, acompletion)
 
     async def test_deploying_twice_converges_on_one_endpoint(
-        self, connector: MakeTarget, model: ModelEntry, completion: Completion | None
+        self, connector: MakeTarget, model: ModelEntry, acompletion: CompletionFn | None
     ) -> None:
         target = connector()
         first = await target.deploy(model)
@@ -70,7 +70,7 @@ class DeployTargetContract:
 
         assert second == first
         with pytest.raises(BackendError):
-            await probe(first, completion)
+            await probe(first, acompletion)
 
     async def test_tearing_down_what_was_never_deployed_does_nothing(
         self, connector: MakeTarget, model: ModelEntry

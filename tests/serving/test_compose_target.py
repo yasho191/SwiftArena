@@ -132,7 +132,7 @@ def serving(model: ModelEntry, engine: ScriptedEngine) -> ComposeTarget:
     engine.served.add(model.model)
     return ComposeTarget(
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(engine.answer)),
-        completion=engine.complete,
+        acompletion=engine.complete,
         bench=ScriptedBench(),
     )
 

@@ -225,7 +225,7 @@ from collections.abc import Sequence
 
 import pytest
 
-from swiftarena import JsonDict, PromptResponse
+from swiftarena import JsonDict, Completion
 from swiftarena.testing.contracts import SourceContract
 from swiftarena.testing.contracts.source import MakeSource
 
@@ -233,10 +233,10 @@ from swiftarena.testing.contracts.source import MakeSource
 class TestJsonDirectorySource(SourceContract):
     @pytest.fixture
     def connector(self, tmp_path: Path) -> MakeSource:
-        def make(rows: Sequence[JsonDict]) -> JsonDirectorySource[PromptResponse]:
+        def make(rows: Sequence[JsonDict]) -> JsonDirectorySource[Completion]:
             for number, row in enumerate(rows):
                 (tmp_path / f"{number:04}.json").write_text(json.dumps(row))
-            return JsonDirectorySource(tmp_path, PromptResponse)
+            return JsonDirectorySource(tmp_path, Completion)
 
         return make
 ```
@@ -648,8 +648,8 @@ creates. Write `_render`, `_apply`, `_endpoint`, `_destroy`, and `spec()`:
 The base runs the gates: the anonymous request is refused, a keyed structured
 call works, and GuideLLM's bench meets the entry's baseline. It tears the
 deploy down after any failure, so a hook never cleans up after itself. Pass
-`http_client`, `completion`, and `bench` through to the base, so tests can
-replace them: `http_client` carries the gates' HTTP requests, `completion`
+`http_client`, `acompletion`, and `bench` through to the base, so tests can
+replace them: `http_client` carries the gates' HTTP requests, `acompletion`
 takes the place of LiteLLM's `acompletion` in the structured call, and `bench`
 replaces GuideLLM, which runs in its own process and reaches only a real
 endpoint.
@@ -667,7 +667,7 @@ from collections.abc import Mapping
 import httpx2
 
 from swiftarena import ComponentSpec, DeployError, DeployTarget, Endpoint, ModelEntry
-from swiftarena.backends import Completion
+from swiftarena.backends import CompletionFn
 from swiftarena.components import spec_of
 from swiftarena.serving import Bench, bench
 from swiftarena.serving.compose import VLLM_IMAGE
@@ -683,11 +683,11 @@ class HostedTarget(DeployTarget):
         token_env: str = "HOSTING_TOKEN",
         ready_timeout: float = 1800.0,
         http_client: httpx2.AsyncClient | None = None,
-        completion: Completion | None = None,
+        acompletion: CompletionFn | None = None,
         bench: Bench = bench,
     ) -> None:
         super().__init__(
-            ready_timeout=ready_timeout, http_client=http_client, completion=completion, bench=bench
+            ready_timeout=ready_timeout, http_client=http_client, acompletion=acompletion, bench=bench
         )
         self.api_url = api_url
         self.token_env = token_env
@@ -738,7 +738,7 @@ class HostedTarget(DeployTarget):
 Its test module subclasses `DeployTargetContract`. The `connector` fixture
 returns a function that opens a new handle onto one hosting account. Here the
 account is in memory: the target's `http_client` wraps a mock transport, and
-the suite's `completion` fixture, which the target also gets, routes each
+the suite's `acompletion` fixture, which the target also gets, routes each
 LiteLLM call by its base URL. Behind both, a `ScriptedEngine` from
 `swiftarena.testing.serving` answers for each app the way an
 OpenAI-compatible engine does, and it refuses a request without the key. A
@@ -754,7 +754,7 @@ import pytest
 from litellm import ModelResponse
 
 from swiftarena import ModelEntry
-from swiftarena.backends import Completion
+from swiftarena.backends import CompletionFn
 from swiftarena.testing.contracts import DeployTargetContract
 from swiftarena.testing.contracts.target import MakeTarget
 from swiftarena.testing.serving import ScriptedBench, ScriptedEngine
@@ -794,16 +794,16 @@ class TestHostedTarget(DeployTargetContract):
         return Hosting()
 
     @pytest.fixture
-    def completion(self, hosting: Hosting) -> Completion:
+    def acompletion(self, hosting: Hosting) -> CompletionFn:
         return hosting.complete
 
     @pytest.fixture
-    def connector(self, hosting: Hosting, completion: Completion) -> MakeTarget:
+    def connector(self, hosting: Hosting, acompletion: CompletionFn) -> MakeTarget:
         http_client = httpx2.AsyncClient(transport=httpx2.MockTransport(hosting.answer))
         return lambda: HostedTarget(
             "https://hosting.test",
             http_client=http_client,
-            completion=completion,
+            acompletion=acompletion,
             bench=ScriptedBench(),
         )
 

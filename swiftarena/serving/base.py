@@ -22,7 +22,7 @@ from pydantic import (
     model_validator,
 )
 
-from swiftarena.backends.litellm import Completion, LiteLLMBackend
+from swiftarena.backends.litellm import CompletionFn, LiteLLMBackend
 from swiftarena.components import ComponentSpec
 from swiftarena.connectors import RetryPolicy
 from swiftarena.errors import BackendError, SwiftArenaError
@@ -128,12 +128,12 @@ class DeployTarget(ABC):
         *,
         ready_timeout: float = 1800.0,
         http_client: httpx2.AsyncClient | None = None,
-        completion: Completion | None = None,
+        acompletion: CompletionFn | None = None,
         bench: Bench = bench,
     ) -> None:
         self.ready_timeout = float(ready_timeout)
         self.http_client = http_client
-        self.completion = completion
+        self.acompletion = acompletion
         self.bench = bench
 
     def render(self, model: ModelEntry) -> Mapping[str, str]:
@@ -154,7 +154,7 @@ class DeployTarget(ABC):
                     http = await stack.enter_async_context(httpx2.AsyncClient())
                 await _wait_until_listed(http, endpoint, model, self.ready_timeout)
                 await _refuses_anonymous(http, endpoint)
-                await _passes_contract(endpoint, self.completion)
+                await _passes_contract(endpoint, self.acompletion)
                 await _meets_baseline(self.bench, endpoint, model)
         except BaseException:
             await self._destroy(model)
@@ -254,13 +254,13 @@ def _is_loopback(url: str) -> bool:
         return False
 
 
-async def _passes_contract(endpoint: Endpoint, completion: Completion | None) -> None:
+async def _passes_contract(endpoint: Endpoint, acompletion: CompletionFn | None) -> None:
     backend = LiteLLMBackend(
         endpoint.model,
         api_base=endpoint.api_base,
         api_key_env=endpoint.api_key_env,
         retry=_CONTRACT_RETRY,
-        completion=completion,
+        acompletion=acompletion,
     )
     try:
         output = await backend.complete(PROBE, ProbeReply)

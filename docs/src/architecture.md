@@ -435,9 +435,9 @@ classDiagram
   class Item {
     +id: str
   }
-  class PromptResponse {
+  class Completion {
     +prompt: list~Message~
-    +response: str
+    +completion: str
     +reference: str
   }
   class Trajectory {
@@ -449,7 +449,7 @@ classDiagram
     +role
     +content: str or parts
   }
-  Item <|-- PromptResponse
+  Item <|-- Completion
   Item <|-- Trajectory
   Trajectory o-- Message
   Message o-- TextPart

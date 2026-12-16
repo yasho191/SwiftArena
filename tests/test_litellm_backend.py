@@ -22,7 +22,7 @@ from swiftarena.backends import LiteLLMBackend, StructuredOutput
 from swiftarena.components import ComponentSpec, build
 from swiftarena.connectors import RetryPolicy
 from swiftarena.errors import BackendError, OutputParseError, TransientBackendError
-from swiftarena.types import Message, Output, PromptResponse, Usage
+from swiftarena.types import Completion, Message, Output, Usage
 
 PROMPT = [Message.system("You grade answers."), Message.user("Grade: 2 + 2 = 4")]
 NO_DELAY = RetryPolicy(max_attempts=3, base_delay=0.0)
@@ -372,14 +372,14 @@ def test_spec_round_trips_and_names_the_key_variable(monkeypatch: pytest.MonkeyP
 
 
 PAIRS = [
-    PromptResponse(id=f"p{n}", prompt=[Message.user("Is 2 + 2 = 4?")], response="Yes.")
+    Completion(id=f"p{n}", prompt=[Message.user("Is 2 + 2 = 4?")], completion="Yes.")
     for n in range(3)
 ]
 
 
 def classifier(
     server: ScriptedServer, model: str = "openai/judge-model", **runtime: Any
-) -> Labeler[PromptResponse, Classification]:
+) -> Labeler[Completion, Classification]:
     judge = LiteLLMBackend(model, api_base=server.base_url, **runtime)
     return Labeler(TextClassifier(judge, ["right", "wrong"]))
 

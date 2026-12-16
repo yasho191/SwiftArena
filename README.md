@@ -50,20 +50,20 @@ for the model, so the script runs offline and gives the same scores every time.
 ```python
 from pathlib import Path
 
-from swiftarena import Message, PromptResponse
+from swiftarena import Message, Completion
 from swiftarena.annotate import Labeler, RubricJudge, RunDirectory, label_dataset_sync
 from swiftarena.testing import ScriptedBackend
 
 items = [
-    PromptResponse(
+    Completion(
         id="paris",
         prompt=[Message.user("What is the capital of France?")],
-        response="Paris.",
+        completion="Paris.",
     ),
-    PromptResponse(
+    Completion(
         id="prime",
         prompt=[Message.user("Name a prime number above 10.")],
-        response="Nine.",
+        completion="Nine.",
     ),
 ]
 backend = ScriptedBackend(

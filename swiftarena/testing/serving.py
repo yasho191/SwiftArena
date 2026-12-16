@@ -109,7 +109,7 @@ class ScriptedBench:
 
 
 class ScriptedTarget(DeployTarget):
-    """Serves on an in-memory `ScriptedEngine`, reached by `http_client` and `completion`."""
+    """Serves on an in-memory `ScriptedEngine`, reached by `http_client` and `acompletion`."""
 
     def __init__(
         self,
@@ -134,7 +134,7 @@ class ScriptedTarget(DeployTarget):
         super().__init__(
             ready_timeout=ready_timeout,
             http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(self.engine.answer)),
-            completion=self.engine.complete,
+            acompletion=self.engine.complete,
             bench=ScriptedBench(tokens_per_s),
         )
         self.tokens_per_s = float(tokens_per_s)

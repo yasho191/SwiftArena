@@ -8,9 +8,9 @@ from swiftarena.annotate.tasks import (
     ClassificationValidator,
     RubricJudge,
     TextClassifier,
+    completions,
     exact_match,
     follows_constraints,
-    prompt_responses,
     regex_answer,
 )
 from swiftarena.backends import LiteLLMBackend
@@ -18,31 +18,31 @@ from swiftarena.components import BUILTINS, Component, ComponentSpec, build, imp
 from swiftarena.connectors import RetryPolicy
 from swiftarena.sandboxes import FargateSandbox
 from swiftarena.testing import ScriptedBackend
-from swiftarena.types import Message, PromptResponse
+from swiftarena.types import Completion, Message
 
 
 class Topic(BaseModel):
     topic: str
 
 
-class Tagger(LLMAnnotator[PromptResponse, Topic]):
+class Tagger(LLMAnnotator[Completion, Topic]):
     label_type = Topic
     default_instructions = "Name the topic."
 
-    def build_prompt(self, item: PromptResponse) -> list[Message]:
-        return [Message.user(item.response)]
+    def build_prompt(self, item: Completion) -> list[Message]:
+        return [Message.user(item.completion)]
 
 
-class TopicCheck(LLMValidator[PromptResponse, Topic]):
+class TopicCheck(LLMValidator[Completion, Topic]):
     default_instructions = "Is the topic right?"
 
-    def build_prompt(self, item: PromptResponse, label: Topic) -> list[Message]:
+    def build_prompt(self, item: Completion, label: Topic) -> list[Message]:
         return [Message.user(label.topic)]
 
 
 @code_judge(version="3")
-def nonempty(item: PromptResponse, *, minimum: int = 1) -> Score:
-    return Score(value=float(len(item.response) >= minimum), reason="length")
+def nonempty(item: Completion, *, minimum: int = 1) -> Score:
+    return Score(value=float(len(item.completion) >= minimum), reason="length")
 
 
 LOCAL = "http://127.0.0.1:8000/v1"
@@ -79,7 +79,7 @@ BUILT_INS: list[Component] = [
     exact_match,
     regex_answer.with_options(pattern=r"####\s*(\d+)"),
     follows_constraints.with_options(max_words=100, include=["sources"]),
-    prompt_responses("data/pairs.jsonl"),
+    completions("data/pairs.jsonl"),
     ScriptedBackend(
         [{"value": 1}, "raw"], latency=0.1, input_tokens=3, retry=RetryPolicy(max_attempts=1)
     ),
@@ -143,7 +143,7 @@ def test_fingerprint_leaves_out_runtime_at_every_level() -> None:
     assert spec(1) != spec(2)
 
 
-def tagged(backend: LiteLLMBackend | ScriptedBackend) -> Labeler[PromptResponse, Topic]:
+def tagged(backend: LiteLLMBackend | ScriptedBackend) -> Labeler[Completion, Topic]:
     return Labeler(Tagger(backend))
 
 

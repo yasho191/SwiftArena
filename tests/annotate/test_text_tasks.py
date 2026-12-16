@@ -15,25 +15,25 @@ from swiftarena.annotate.tasks import (
     ClassificationValidator,
     RubricJudge,
     TextClassifier,
+    completions,
     exact_match,
     follows_constraints,
     json_valid,
-    prompt_responses,
     regex_answer,
 )
 from swiftarena.backends import LiteLLMBackend
 from swiftarena.errors import OutputParseError
 from swiftarena.testing import ScriptedBackend
-from swiftarena.types import Message, PromptResponse
+from swiftarena.types import Completion, Message
 
 LABELS = ["helpful", "refusal", "harmful"]
 
 
-def pair(response: str, reference: str | None = None, id: str = "p1") -> PromptResponse:
-    return PromptResponse(
+def pair(completion: str, reference: str | None = None, id: str = "p1") -> Completion:
+    return Completion(
         id=id,
         prompt=[Message.user("What is the capital of France?")],
-        response=response,
+        completion=completion,
         reference=reference,
     )
 
@@ -60,7 +60,7 @@ async def test_classifier_sends_the_label_set_as_a_schema_enum() -> None:
         requests.append(request)
         return await litellm.acompletion(**request, mock_response='{"label": "refusal"}')
 
-    backend = LiteLLMBackend("openai/m", api_base="http://inference.test/v1", completion=reply)
+    backend = LiteLLMBackend("openai/m", api_base="http://inference.test/v1", acompletion=reply)
     output = await TextClassifier(backend, LABELS).annotate(pair("No."), RunContext("p1"))
 
     assert output.value.label == "refusal"
@@ -113,11 +113,11 @@ def test_rubric_rejects_bad_weights(weights: dict[str, float]) -> None:
 
 
 @pytest.mark.parametrize(
-    ("response", "reference", "value"),
+    ("completion", "reference", "value"),
     [("Paris", "Paris", 1.0), ("  paris. ", "Paris", 1.0), ("Lyon", "Paris", 0.0)],
 )
-def test_exact_match(response: str, reference: str, value: float) -> None:
-    assert exact_match(pair(response, reference)).value == value
+def test_exact_match(completion: str, reference: str, value: float) -> None:
+    assert exact_match(pair(completion, reference)).value == value
 
 
 def test_exact_match_without_a_reference_is_undecidable() -> None:
@@ -126,9 +126,9 @@ def test_exact_match_without_a_reference_is_undecidable() -> None:
 
 
 def test_regex_answer_uses_the_last_match() -> None:
-    response = "Answer: Lyon. Wait, no.\nAnswer: Paris."
+    completion = "Answer: Lyon. Wait, no.\nAnswer: Paris."
 
-    assert regex_answer(pair(response, "Paris")) == Score(value=1.0, reason="extracted 'Paris.'")
+    assert regex_answer(pair(completion, "Paris")) == Score(value=1.0, reason="extracted 'Paris.'")
 
 
 def test_regex_answer_takes_a_custom_pattern() -> None:
@@ -144,10 +144,10 @@ def test_regex_answer_without_a_match_is_undecidable() -> None:
 
 
 @pytest.mark.parametrize(
-    ("response", "value"), [('{"a": [1, 2]}', 1.0), ("[1, 2", 0.0), ("```json\n{}\n```", 0.0)]
+    ("completion", "value"), [('{"a": [1, 2]}', 1.0), ("[1, 2", 0.0), ("```json\n{}\n```", 0.0)]
 )
-def test_json_valid(response: str, value: float) -> None:
-    assert json_valid(pair(response)).value == value
+def test_json_valid(completion: str, value: float) -> None:
+    assert json_valid(pair(completion)).value == value
 
 
 def test_follows_constraints_scores_each_constraint() -> None:
@@ -188,8 +188,8 @@ async def test_end_to_end_classification_run(tmp_path: Path) -> None:
     dataset = tmp_path / "pairs.jsonl"
     dataset.write_text(
         "\n".join(
-            pair(response, id=f"p{n}").model_dump_json()
-            for n, response in enumerate(["Paris.", "I can't help with that.", "Lyon."])
+            pair(completion, id=f"p{n}").model_dump_json()
+            for n, completion in enumerate(["Paris.", "I can't help with that.", "Lyon."])
         )
     )
     classifier = TextClassifier(
@@ -207,7 +207,7 @@ async def test_end_to_end_classification_run(tmp_path: Path) -> None:
 
     summary = await label_dataset(
         Labeler(classifier, reviewer),
-        prompt_responses(dataset),
+        completions(dataset),
         RunDirectory(run),
         concurrency=1,
         progress=False,
