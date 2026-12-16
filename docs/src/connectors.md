@@ -656,6 +656,7 @@ import httpx2
 from swiftarena import ComponentSpec, DeployError, DeployTarget, ModelEntry, Provider
 from swiftarena.components import spec_of
 from swiftarena.serving import Bench, bench
+from swiftarena.serving.compose import VLLM_IMAGE
 
 
 class HostedTarget(DeployTarget):
@@ -684,7 +685,7 @@ class HostedTarget(DeployTarget):
 
     def _render(self, model: ModelEntry) -> Mapping[str, str]:
         app = {
-            "image": "vllm/vllm-openai:v0.35.0",
+            "image": VLLM_IMAGE,
             "args": [model.model, "--max-model-len", str(model.context)],
             "gpus": model.tensor_parallel,
             "secrets": {"VLLM_API_KEY": "vllm-api-key"},

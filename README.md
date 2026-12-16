@@ -2,7 +2,7 @@
 
 ![SwiftArena](https://github.com/yasho191/SwiftArena/blob/main/assets/swiftarena-logo.png?raw=true)
 
-<!-- --8<-- [start:about] -->
+<!-- --8<-- [start:intro] -->
 SwiftArena is an open-source, self-hostable reward layer for RL on LLM agents.
 A trainer optimizes whatever its reward gets wrong, so SwiftArena produces
 rewards and then checks them before a policy learns from them.
@@ -30,6 +30,7 @@ What comes next, in the [roadmap](https://yasho191.github.io/SwiftArena/roadmap/
 SwiftArena doesn't train or run environments. TRL, verl, OpenRLHF, and
 `verifiers` do, on the rewards and datasets that SwiftArena produces. Text comes
 first. Prompt and response pairs work today, and agent trajectories come next.
+<!-- --8<-- [end:intro] -->
 
 ## Install
 
@@ -41,6 +42,7 @@ pip install "swiftarena @ git+https://github.com/yasho191/SwiftArena"
 
 ## Quickstart
 
+<!-- --8<-- [start:quickstart] -->
 This script uses SwiftAnnotate to score two responses with a rubric judge, and
 writes one record per response to `runs/quickstart`. `ScriptedBackend` stands in
 for the model, so the script runs offline and gives the same scores every time.
@@ -108,6 +110,7 @@ The `ollama` provider calls Ollama at its default address,
 Also change the run directory, for example to `runs/llama`. A run directory
 belongs to one labeler configuration, and a different backend is a different
 configuration, so reusing `runs/quickstart` raises `ResumeConflictError`.
+<!-- --8<-- [end:quickstart] -->
 
 ## Providers
 
@@ -123,7 +126,6 @@ only together with a passing run of the provider contract suite, and
 | `ollama` | `http://127.0.0.1:11434/v1` | none | `json_schema` | passed with `qwen2.5:0.5b` on 2026-12-15 ([run](https://github.com/yasho191/SwiftArena/actions/runs/49624450499)) |
 | `openai` | `https://api.openai.com/v1` | `OPENAI_API_KEY` | `json_schema` | unverified: no passing run recorded |
 <!-- --8<-- [end:providers] -->
-<!-- --8<-- [end:about] -->
 
 ## Learn more
 

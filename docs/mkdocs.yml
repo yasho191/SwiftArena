@@ -2,7 +2,7 @@ site_name: SwiftArena
 site_url: https://yasho191.github.io/SwiftArena/
 
 repo_url: https://github.com/yasho191/SwiftArena
-edit_uri: https://github.com/yasho191/SwiftArena/tree/main/docs/src
+edit_uri: edit/main/docs/src/
 
 repo_name: yasho191/SwiftArena
 docs_dir: src
@@ -14,14 +14,25 @@ theme:
   name: material
   features:
     - navigation.tabs
+    - navigation.tabs.sticky
     - navigation.sections
-    - toc.integrate
+    - navigation.indexes
+    - navigation.path
+    - navigation.footer
     - navigation.top
+    - toc.follow
     - search.suggest
     - search.highlight
+    - search.share
     - content.tabs.link
-    - content.code.annotation
+    - content.code.annotate
     - content.code.copy
+    - content.action.edit
+    - content.action.view
+  icon:
+    repo: fontawesome/brands/github
+    edit: material/pencil
+    view: material/eye
   language: en
   palette:
     - media: "(prefers-color-scheme)"
@@ -68,6 +79,15 @@ plugins:
             show_attribute_values: false
             members_order: source
             filters: ["!^_"]
+            merge_init_into_class: true
+            show_labels: false
+            show_symbol_type_toc: true
+            summary:
+              attributes: true
+              classes: true
+              functions: true
+              modules: false
+            docstring_section_style: table
 
 markdown_extensions:
   - toc:
@@ -89,19 +109,49 @@ markdown_extensions:
           class: diagram
           format: !!python/name:pymdownx.superfences.fence_div_format
   - pymdownx.mark
+  - pymdownx.keys
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
   - attr_list
+  - md_in_html
   - pymdownx.emoji:
       emoji_index: !!python/name:material.extensions.emoji.twemoji
       emoji_generator: !!python/name:material.extensions.emoji.to_svg
 
-copyright: |
-  &copy; 2025 <a href="https://github.com/yasho191/SwiftArena"  target="_blank" rel="noopener">SwiftArena</a>
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/yasho191/SwiftArena
+      name: SwiftArena on GitHub
 
+copyright: Copyright &copy; 2025&ndash;2026 SwiftArena contributors. Apache 2.0 license.
 
 nav:
   - Home: index.md
-  - Architecture: architecture.md
-  - Design: design.md
-  - Connectors: connectors.md
-  - API reference: reference.md
+  - Getting started:
+      - Installation: getting-started/installation.md
+      - Quickstart: getting-started/quickstart.md
+  - Guides:
+      - Judges and rewards: guides/judges.md
+      - Labeling datasets: guides/datasets.md
+      - Model providers: guides/providers.md
+      - Sandboxes: guides/sandboxes.md
+      - Serving open models: guides/serving.md
+  - Concepts:
+      - Architecture: architecture.md
+      - Design: design.md
+  - Extending:
+      - Writing a connector: connectors.md
+      - Contributing: contributing.md
+  - API reference:
+      - reference/index.md
+      - Types, errors, and specs: reference/types.md
+      - Backends: reference/backends.md
+      - Sources: reference/sources.md
+      - Sandboxes: reference/sandboxes.md
+      - Serving: reference/serving.md
+      - Annotate: reference/annotate.md
+      - Testing: reference/testing.md
   - Roadmap: roadmap.md

@@ -74,62 +74,62 @@ so the second to merge resolves those small unions.
 ## Phase 0: Foundation
 
 ### 0.1 Tooling scaffold
-- [ ] Files: delete the v0.1 package, `tests/test_*.py`, `poetry.lock`, `requirements.txt`, v0.1 docs pages. Add `pyproject.toml` (hatchling, extras `dev`, `docs`), `.github/workflows/ci.yml`, `swiftarena/__init__.py`, `swiftarena/_version.py`, `swiftarena/py.typed`.
-- [ ] Change: Python 3.11+, ruff, mypy strict, pytest config. Tag `v0.1-legacy` on the commit before.
-- [ ] Change: docs CI skeleton: `mkdocs build --strict` and `mmdc` rendering of every Mermaid diagram, so docs checks exist before the code does.
-- [ ] Result: `pip install -e ".[dev]"` works. CI runs lint, types, and tests on 3.11 to 3.13.
-- [ ] Unit: CI green. Live: n/a, no runtime code. Perf: n/a.
+- [x] Files: delete the v0.1 package, `tests/test_*.py`, `poetry.lock`, `requirements.txt`, v0.1 docs pages. Add `pyproject.toml` (hatchling, extras `dev`, `docs`), `.github/workflows/ci.yml`, `swiftarena/__init__.py`, `swiftarena/_version.py`, `swiftarena/py.typed`.
+- [x] Change: Python 3.11+, ruff, mypy strict, pytest config. Tag `v0.1-legacy` on the commit before.
+- [x] Change: docs CI skeleton: `mkdocs build --strict` and `mmdc` rendering of every Mermaid diagram, so docs checks exist before the code does.
+- [x] Result: `pip install -e ".[dev]"` works. CI runs lint, types, and tests on 3.11 to 3.13.
+- [x] Unit: CI green. Live: n/a, no runtime code. Perf: n/a.
 
 ### 0.2 Core types and backend contract
-- [ ] Files: `swiftarena/{types,errors,components}.py`, `swiftarena/backends/{__init__,base}.py`, `swiftarena/testing.py`, tests.
-- [ ] Change: `Usage`, `Item`, `TextPart`, `Message`, `PromptResponse`, the error tree with `retryable`, `ComponentSpec` and `build`, `Backend`, `Output`, `RetryPolicy`, `ScriptedBackend`.
-- [ ] Result: a scripted backend returns validated outputs and retries only retryable errors.
-- [ ] Unit: retry counts per error type, `OutputParseError` on schema mismatch, `build(c.spec())` round-trips and contains no secret. Live: n/a. Perf: n/a.
+- [x] Files: `swiftarena/{types,errors,components}.py`, `swiftarena/backends/{__init__,base}.py`, `swiftarena/testing.py`, tests.
+- [x] Change: `Usage`, `Item`, `TextPart`, `Message`, `PromptResponse`, the error tree with `retryable`, `ComponentSpec` and `build`, `Backend`, `Output`, `RetryPolicy`, `ScriptedBackend`.
+- [x] Result: a scripted backend returns validated outputs and retries only retryable errors.
+- [x] Unit: retry counts per error type, `OutputParseError` on schema mismatch, `build(c.spec())` round-trips and contains no secret. Live: n/a. Perf: n/a.
 
 ### 0.3 OpenAIBackend
-- [ ] Files: `swiftarena/backends/{openai,providers}.py`, tests.
-- [ ] Change: strategy table (`json_schema`, `json_object`, `tool_call`), `Provider`, `PROVIDERS` with `openai` only (others enter with I.2), error mapping.
-- [ ] Result: one class reaches any OpenAI-compatible endpoint.
-- [ ] Unit: mocked HTTP transport asserts the request body per strategy, 429 retried, 401 not retried, bad JSON raises `OutputParseError`.
+- [x] Files: `swiftarena/backends/{openai,providers}.py`, tests.
+- [x] Change: strategy table (`json_schema`, `json_object`, `tool_call`), `Provider`, `PROVIDERS` with `openai` only (others enter with I.2), error mapping.
+- [x] Result: one class reaches any OpenAI-compatible endpoint.
+- [x] Unit: mocked HTTP transport asserts the request body per strategy, 429 retried, 401 not retried, bad JSON raises `OutputParseError`.
 - [ ] Live: one structured call to a local Ollama and, with a key, to OpenAI. Pass when both return a valid `Score`.
 - [ ] Perf: n/a, dominated by the provider.
 
 ### 0.4 Labeler and code judges
-- [ ] Files: `swiftarena/{components,annotators,judges,labeler}.py`, `swiftarena/testing.py`, tests.
-- [ ] Change: `RunContext`, `Journal`, `InMemoryJournal`; `Annotator` and `Validator` protocols with `label_type`, `deterministic`, and `ctx`; `Score`, `Feedback`, `LLMAnnotator`, `LLMValidator`, `CodeJudge` and `code_judge`, `assert_deterministic`, `Labeler`, the `LabelRecord` union.
-- [ ] Result: one Labeler drives a code judge and an LLM annotator through the same records. The protocols ship with two implementations from day one.
-- [ ] Unit: the second prompt contains the previous answer and the critique; each status in the design table; usage summed; fingerprint changes with config and with a judge's `version`; a deterministic annotator with `max_attempts > 1` raises `ValueError`; `assert_deterministic` fails on a judge that reads randomness; replaying an item with its journal makes zero backend calls and yields the same record.
-- [ ] Unit: four blocking 200 ms code judges at `concurrency=4` finish in under 400 ms, which proves code runs off the event loop.
+- [x] Files: `swiftarena/{components,annotators,judges,labeler}.py`, `swiftarena/testing.py`, tests.
+- [x] Change: `RunContext`, `Journal`, `InMemoryJournal`; `Annotator` and `Validator` protocols with `label_type`, `deterministic`, and `ctx`; `Score`, `Feedback`, `LLMAnnotator`, `LLMValidator`, `CodeJudge` and `code_judge`, `assert_deterministic`, `Labeler`, the `LabelRecord` union.
+- [x] Result: one Labeler drives a code judge and an LLM annotator through the same records. The protocols ship with two implementations from day one.
+- [x] Unit: the second prompt contains the previous answer and the critique; each status in the design table; usage summed; fingerprint changes with config and with a judge's `version`; a deterministic annotator with `max_attempts > 1` raises `ValueError`; `assert_deterministic` fails on a judge that reads randomness; replaying an item with its journal makes zero backend calls and yields the same record.
+- [x] Unit: four blocking 200 ms code judges at `concurrency=4` finish in under 400 ms, which proves code runs off the event loop.
 - [ ] Live: covered by 0.6. Perf: n/a.
 
 ### 0.5 Runner
-- [ ] Files: `swiftarena/{sources,stores,runner}.py`, `scripts/bench_runner.py`, tests.
-- [ ] Change: `ItemSource`, `JsonlSource`, `RecordStore`, `RunDirectory`, `label_dataset`, `label_dataset_sync`, `RunSummary`.
-- [ ] Result: crash, rerun, and get each item labeled exactly once (failed items retried).
-- [ ] Unit: resume skips done ids and retries failed ones; truncated last line repaired; `ResumeConflictError` on a changed config; in-flight items never exceed `concurrency`.
+- [x] Files: `swiftarena/{sources,stores,runner}.py`, `scripts/bench_runner.py`, tests.
+- [x] Change: `ItemSource`, `JsonlSource`, `RecordStore`, `RunDirectory`, `label_dataset`, `label_dataset_sync`, `RunSummary`.
+- [x] Result: crash, rerun, and get each item labeled exactly once (failed items retried).
+- [x] Unit: resume skips done ids and retries failed ones; truncated last line repaired; `ResumeConflictError` on a changed config; in-flight items never exceed `concurrency`.
 - [ ] Live: kill a 1,000-item scripted run midway, rerun, and check the record count equals 1,000 with no duplicate ids.
 - [ ] Perf: scripted backend with 100 ms latency at `concurrency=32` on 10,000 items (`scripts/bench_runner.py`). Baseline is the ideal of 320 items/s. Fail below 250 items/s, or if peak RSS between 10k and 100k items grows by more than the set of seen ids (about 130 bytes per id), which resume and duplicate detection need.
 
 ### 0.6 Text tasks
-- [ ] Files: `swiftarena/tasks/{__init__,text}.py`, tests.
-- [ ] Change: `TextClassifier` (labels constrained by the schema) with `ClassificationValidator`; `RubricJudge` for `PromptResponse` (per-criterion scores, overall computed in code); text code judges `exact_match`, `regex_answer`, `json_valid`, `follows_constraints`; `prompt_responses(path)` JSONL loader.
-- [ ] Result: label and reward text datasets with any provider, mixing code and model judges.
-- [ ] Unit: classifier rejects an out-of-set label through `OutputParseError`; rubric overall equals the weighted sum of its criteria; each code judge on fixtures; end-to-end run with `ScriptedBackend`.
+- [x] Files: `swiftarena/tasks/{__init__,text}.py`, tests.
+- [x] Change: `TextClassifier` (labels constrained by the schema) with `ClassificationValidator`; `RubricJudge` for `PromptResponse` (per-criterion scores, overall computed in code); text code judges `exact_match`, `regex_answer`, `json_valid`, `follows_constraints`; `prompt_responses(path)` JSONL loader.
+- [x] Result: label and reward text datasets with any provider, mixing code and model judges.
+- [x] Unit: classifier rejects an out-of-set label through `OutputParseError`; rubric overall equals the weighted mean of its criteria; each code judge on fixtures; end-to-end run with `ScriptedBackend`.
 - [ ] Live: score 200 prompt and response pairs from a public preference dataset with `follows_constraints` and with `RubricJudge` through local Ollama, and read the records. (`Gate` combines them in Phase 1.)
 - [ ] Perf: n/a.
 
 ### 0.7 Connector families
-- [ ] Files: `swiftarena/connectors.py`, `swiftarena/{sources,stores}/` (replacing `sources.py` and `stores.py`), `swiftarena/backends/base.py`, `swiftarena/testing/` (replacing `testing.py`), `swiftarena/runner.py`, tests.
-- [ ] Change: `RetryPolicy` and `PerLoop` move to `connectors.py`, and `OpenAIBackend` uses `PerLoop`. `ItemSource` and `RecordStore` become abstract bases with the templates in the design. Store methods become async. `StoreHeader`, `MemoryStore`, and the offline source and store contract suites are added. `label_dataset` accepts an `ItemSource` or a plain iterable.
-- [ ] Result: a new source or store is one class with its hooks plus a test module that subclasses the contract. The fingerprint check exists once, in the base.
-- [ ] Unit: `RunDirectory` and `MemoryStore` pass the store contract: claim once, conflict on another fingerprint, records visible after reopen, two concurrent opens agree on one owner. `JsonlSource` passes the source contract. Every earlier test still passes unchanged apart from the async store calls.
+- [x] Files: `swiftarena/connectors.py`, `swiftarena/{sources,stores}/` (replacing `sources.py` and `stores.py`), `swiftarena/backends/base.py`, `swiftarena/testing/` (replacing `testing.py`), `swiftarena/runner.py`, tests.
+- [x] Change: `RetryPolicy` and `PerLoop` move to `connectors.py`, and `OpenAIBackend` uses `PerLoop`. `ItemSource` and `RecordStore` become abstract bases with the templates in the design. Store methods become async. `StoreHeader`, `MemoryStore`, and the offline source and store contract suites are added. `label_dataset` accepts an `ItemSource` or a plain iterable.
+- [x] Result: a new source or store is one class with its hooks plus a test module that subclasses the contract. The fingerprint check exists once, in the base.
+- [x] Unit: `RunDirectory` and `MemoryStore` pass the store contract: claim once, conflict on another fingerprint, records visible after reopen, two concurrent opens agree on one owner. `JsonlSource` passes the source contract. Every earlier test still passes unchanged apart from the async store calls.
 - [ ] Live: the 0.5 crash-resume run still ends with 1,000 unique records.
 - [ ] Perf: `scripts/bench_runner.py` stays above 250 items/s.
 
 ### 0.8 Docs
-- [ ] Files: `README.md`, `docs/mkdocs.yml`, `docs/src/{index,architecture,connectors}.md`, `.github/workflows/docs.yml`, `scripts/check_docs.py`.
-- [ ] Change: executable doc examples, generated API reference, design-name check. The architecture diagrams move from `architecture.html` into `architecture.md` and render in the docs site. `connectors.md` holds a runnable skeleton for each family.
-- [ ] Result: a quickstart that runs as written against Ollama.
+- [x] Files: `README.md`, `docs/mkdocs.yml`, `docs/src/{index,architecture,connectors}.md`, `.github/workflows/docs.yml`, `scripts/check_docs.py`.
+- [x] Change: executable doc examples, generated API reference, design-name check. The architecture diagrams move from `architecture.html` into `architecture.md` and render in the docs site. `connectors.md` holds a runnable skeleton for each family.
+- [x] Result: a quickstart that runs as written against Ollama.
 - [ ] Live: run the README quickstart verbatim. Perf: n/a.
 
 **Phase 0 exit:** text tasks run on the new core through OpenAI and local Ollama. CI is green.
@@ -141,8 +141,8 @@ so the second to merge resolves those small unions.
 - [x] Change: `DeployTarget` with the render, apply, and gate template; `ModelEntry` read from `models.yaml`; `ComposeTarget` for vLLM (GPU) and Ollama (CPU/Mac); `ScriptedTarget` and the deploy target contract.
 - [x] Result: `ComposeTarget().deploy(model)` serves a registered model on `127.0.0.1`, with engine API keys from the environment or `.env`, and returns a `Provider`.
 - [x] Unit: rendered compose files match the golden files; a target whose endpoint answers an anonymous request fails the gate and is torn down; each other gate failure, a failed apply, and a cancelled deploy are torn down too.
-- [ ] Live: deploy, then the gates pass: anonymous refused (keyed) or loopback (Ollama), a keyed structured call through `OpenAIBackend`, the GuideLLM bench. `ss` shows only `127.0.0.1` listeners, and teardown leaves nothing behind. The `serving-compose` job runs it with Ollama; vLLM needs a GPU and is golden-tested only. The same job runs the keyed bench against GuideLLM's mock server behind key auth, so the key path runs even though Ollama is keyless.
-- [ ] Perf: GuideLLM's output tokens/s for the fixed `bench` workload, per model, recorded in `models.yaml`. Entries start without one: the first deploy logs the rate with its time to first token and inter-token latency, and the entry records the rate.
+- [x] Live: deploy, then the gates pass: anonymous refused (keyed) or loopback (Ollama), a keyed structured call through `OpenAIBackend`, the GuideLLM bench. `ss` shows only `127.0.0.1` listeners, and teardown leaves nothing behind. The `serving-compose` job runs it with Ollama; vLLM needs a GPU and is golden-tested only. The same job runs the keyed bench against GuideLLM's mock server behind key auth, so the key path runs even though Ollama is keyless.
+- [x] Perf: GuideLLM's output tokens/s for the fixed `bench` workload, per model, recorded in `models.yaml`. Entries start without one: the first deploy logs the rate with its time to first token and inter-token latency, and the entry records the rate.
 
 ### I.2 Provider contract suite
 - [x] Files: `swiftarena/testing/contracts/backend.py`, `tests/contract/`, `.github/workflows/contract.yml`, `swiftarena/backends/providers.py`, `scripts/render_providers.py`.
@@ -175,18 +175,18 @@ enforced, a timeout returned as `timed_out`, nothing shared between sessions,
 teardown after a failure, and an egress probe that must fail to connect.
 
 ### S.1 Sandbox base and Docker
-- [ ] Files: `swiftarena/sandboxes/{__init__,base,docker}.py`, `swiftarena/testing/__init__.py`, `swiftarena/testing/contracts/sandbox.py`, `.github/workflows/live.yml`, the `live` marker in `pyproject.toml`, tests.
-- [ ] Change: `Sandbox`, `Session`, `Job`, `Limits`, `JobResult`, `OutputCapture`, `SandboxError`, `TransientSandboxError`, `DockerSandbox` (local socket or `ssh://` host), `ScriptedSandbox`, and `SandboxContract`.
-- [ ] Result: run agent-written code with no network, under limits, on any Docker host.
-- [ ] Unit: the template with a scripted sandbox: client-side timeout, output truncation, destroy on every path, the `max_sessions` cap. `DockerSandbox` against a fake `docker` CLI: the isolation flags, no published ports, the pinned host, and error mapping.
-- [ ] Live: the contract suite against Docker in the `sandbox-docker` job of `.github/workflows/live.yml`.
+- [x] Files: `swiftarena/sandboxes/{__init__,base,docker}.py`, `swiftarena/testing/__init__.py`, `swiftarena/testing/contracts/sandbox.py`, `.github/workflows/live.yml`, the `live` marker in `pyproject.toml`, tests.
+- [x] Change: `Sandbox`, `Session`, `Job`, `Limits`, `JobResult`, `OutputCapture`, `SandboxError`, `TransientSandboxError`, `DockerSandbox` (local socket or `ssh://` host), `ScriptedSandbox`, and `SandboxContract`.
+- [x] Result: run agent-written code with no network, under limits, on any Docker host.
+- [x] Unit: the template with a scripted sandbox: client-side timeout, output truncation, destroy on every path, the `max_sessions` cap. `DockerSandbox` against a fake `docker` CLI: the isolation flags, no published ports, the pinned host, and error mapping.
+- [x] Live: the contract suite against Docker in the `sandbox-docker` job of `.github/workflows/live.yml`.
 - [ ] Perf: one-shot job latency, and job throughput at `max_sessions` 1, 4, and 8, recorded as the baseline.
 
 ### S.2 Modal
-- [ ] Files: `swiftarena/sandboxes/modal.py`, the `modal` extra and its mypy override in `pyproject.toml`, the `modal_sandbox` entry in `BUILTINS`, `tests/sandboxes/test_modal_sandbox.py`, `tests/sandboxes/test_modal_sandbox_live.py`, the `sandbox-modal` job in `.github/workflows/live.yml`.
-- [ ] Change: `ModalSandbox(app_name, lifetime_s)`: one Modal Sandbox per session with `block_network=True`, hard CPU and memory limits, the pinned image with its entrypoint cleared, files through Modal's filesystem API, and the base's client-side timeout. The gaps against Docker are in the design's `ModalSandbox` notes.
-- [ ] Result: run agent-written code with no network on Modal, with no Docker host to manage.
-- [ ] Unit: `ModalSandbox` against a fake `modal` package: the create options, files, stdin and output, lost sessions, error mapping, and teardown after a job that fails, is cancelled, or times out. mypy checks every SDK call against the real `modal` stubs.
+- [x] Files: `swiftarena/sandboxes/modal.py`, the `modal` extra and its mypy override in `pyproject.toml`, the `modal_sandbox` entry in `BUILTINS`, `tests/sandboxes/test_modal_sandbox.py`, `tests/sandboxes/test_modal_sandbox_live.py`, the `sandbox-modal` job in `.github/workflows/live.yml`.
+- [x] Change: `ModalSandbox(app_name, lifetime_s)`: one Modal Sandbox per session with `block_network=True`, hard CPU and memory limits, the pinned image with its entrypoint cleared, files through Modal's filesystem API, and the base's client-side timeout. The gaps against Docker are in the design's `ModalSandbox` notes.
+- [x] Result: run agent-written code with no network on Modal, with no Docker host to manage.
+- [x] Unit: `ModalSandbox` against a fake `modal` package: the create options, files, stdin and output, lost sessions, error mapping, and teardown after a job that fails, is cancelled, or times out. mypy checks every SDK call against the real `modal` stubs.
 - [ ] Live: the contract suite in the `sandbox-modal` job, once the repository has the Modal token secrets. Until then the job skips the contract and says so. The run also settles what the fake can't: loopback under `block_network`, whether a memory kill leaves the sandbox running, and whether a root job can stop its own sandbox.
 - [ ] Perf: job latency and throughput against the S.1 baseline.
 

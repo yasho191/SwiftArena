@@ -372,7 +372,7 @@ in-process. Judges run it through a `Sandbox`.
 
 ```pyi
 @dataclass(frozen=True)
-class Limits:                             # per session; every value must be positive
+class Limits:                             # per session; positive, except output_bytes may be 0
     cpus: float = 1.0
     memory_mb: int = 2048
     timeout_s: float = 60.0               # per command
@@ -455,7 +455,7 @@ class OutputCapture:                      # one output stream, kept up to a byte
   that an agent chose fails its item instead of the run.
 - **Cost is bounded.** `max_sessions` (runtime) caps concurrent sessions per
   sandbox in each event loop, independent of the run's `concurrency`.
-- **Implementations.** `DockerSandbox`, `FargateSandbox`, and `ScriptedSandbox` in
+- **Implementations.** `DockerSandbox`, `ModalSandbox`, `FargateSandbox`, and `ScriptedSandbox` in
   `swiftarena.testing`. `ScriptedSandbox` runs nothing. It replays
   `ScriptedResult` values in order and records what each session received. The
   template tests and offline judge tests use it.
@@ -484,8 +484,8 @@ class OutputCapture:                      # one output stream, kept up to a byte
   `unix:///var/run/docker.sock`. A value that is not a `unix://` socket or an
   `ssh://` host raises `ValueError` at construction. Every call passes `--host`,
   so a Docker context can't send a run somewhere else. Over SSH, the CLI opens
-  a connection per call. Add `ControlMaster auto` and `ControlPersist 10m` to
-  the host's entry in your SSH config to reuse one.
+  a connection per call. Add `ControlMaster auto`, `ControlPath ~/.ssh/control-%C`,
+  and `ControlPersist 10m` to the host's entry in your SSH config to reuse one.
 - **Users.** The job runs as user `65534:65534`. The process that keeps the
   container alive runs as `65533:65533`, so a job can't signal it to stop its own
   container.
@@ -596,7 +596,7 @@ How the chosen design keeps each property:
 | (c) No forged results | Yes, up to a kernel exploit in the task's microVM | The exit code comes from the Fargate agent. The output is framed by the relay, in a container with its own process and mount namespaces and another user, so the job's bytes reach the log stream only as its own stdout and stderr. A job can't make its result look like an infrastructure error: setup failures are judged from the relay's exit code, and the relay finishes setup before the command starts. |
 | (d) Fresh microVM per session | Yes | Each session is one task, and each Fargate task runs in its own microVM. |
 
-`FargateSandbox(stack="swiftarena-sandbox", *, region=None, start_timeout_s=600.0, session=None)`
+`FargateSandbox(stack="swiftarena-sandbox", *, region=None, start_timeout_s=600.0, session=None, max_sessions=4, retry=DEFAULT_RETRY)`
 runs it:
 
 - **The stack.** `infra/aws/fargate-sandbox.yaml` is rendered from
@@ -1045,7 +1045,7 @@ infra/
   key reference, so a regenerated golden file can't drop them unnoticed.
 
 `DeployTargetContract` checks what every target keeps. A deploy serves a keyed
-`Score` call until a new handle tears it down, and the rendered files don't
+`ProbeReply` call until a new handle tears it down, and the rendered files don't
 contain the key. A second deploy returns the same endpoint. A teardown with
 nothing deployed does nothing. `render` is repeatable, and the spec rebuilds the
 target. `ScriptedTarget` in `swiftarena.testing.serving` is the second
@@ -1266,7 +1266,7 @@ instructions changes the fingerprint. Editing `build_prompt`, or any other code
 that builds the prompt, can't change the spec by itself. Bump `version` with
 that edit, the same rule as for code judges. `RubricJudge` is an
 `LLMAnnotator` whose output is a `Score`, and whose overall value is a weighted
-sum computed in code from the per-criterion scores.
+mean computed in code from the per-criterion scores.
 
 #### Text tasks (`swiftarena.annotate.tasks.text`)
 

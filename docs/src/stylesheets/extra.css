@@ -76,3 +76,34 @@
     background: #ffffff;
     border-radius: 8px;
 }
+
+.md-typeset h1.hero-title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+}
+
+.md-typeset .hero {
+    text-align: center;
+    margin: 0.5rem 0 2rem;
+}
+
+.md-typeset .hero-logo {
+    max-width: 640px;
+    width: 100%;
+    border-radius: 12px;
+    margin-bottom: 1rem;
+}
+
+.md-typeset .hero p {
+    font-size: 0.9rem;
+    max-width: 42rem;
+    margin-left: auto;
+    margin-right: auto;
+}
+
+.md-typeset .hero .md-button {
+    margin: 0.25rem;
+}

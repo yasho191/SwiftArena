@@ -1,3 +1,4 @@
+import importlib
 import re
 import sys
 import textwrap
@@ -8,6 +9,9 @@ from types import ModuleType
 from typing import NamedTuple
 
 import pytest
+
+import swiftarena
+import swiftarena.annotate
 
 ROOT = Path(__file__).parent.parent
 DOCS = ROOT / "docs" / "src"
@@ -41,14 +45,14 @@ def python_blocks(page: Path) -> list[Block]:
 @cache
 def run_page(page: Path) -> ModuleType:
     """Run a page's python blocks once, in order, as one importable module named after the page."""
-    module = ModuleType(f"docs_{page.stem.lower()}")
+    module = ModuleType(f"docs_{page.parent.name}_{page.stem}".lower().replace("-", "_"))
     sys.modules[module.__name__] = module
     for block in python_blocks(page):
         exec(compile("\n" * block.fence_line + block.source, page, "exec"), module.__dict__)
     return module
 
 
-PAGES = [page for page in [ROOT / "README.md", *sorted(DOCS.glob("*.md"))] if python_blocks(page)]
+PAGES = [page for page in [ROOT / "README.md", *sorted(DOCS.rglob("*.md"))] if python_blocks(page)]
 
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda page: page.name)
@@ -77,3 +81,18 @@ TestGuideSource = CONNECTOR_GUIDE.TestJsonDirectorySource
 TestGuideStore = CONNECTOR_GUIDE.TestSqliteStore
 TestGuideSandbox = CONNECTOR_GUIDE.TestJobsApiSandbox
 TestGuideTarget = CONNECTOR_GUIDE.TestHostedTarget
+
+
+def documented_names() -> set[str]:
+    names: set[str] = set()
+    for page in (DOCS / "reference").glob("*.md"):
+        for path in re.findall(r"^::: (\S+)$", page.read_text(encoding="utf-8"), re.MULTILINE):
+            module = importlib.import_module(path)
+            names.update(getattr(module, "__all__", [n for n in vars(module) if n[0] != "_"]))
+    return names
+
+
+def test_every_public_name_is_on_a_reference_page() -> None:
+    public = {*swiftarena.__all__, *swiftarena.annotate.__all__} - {"__version__"}
+
+    assert sorted(public - documented_names()) == []
