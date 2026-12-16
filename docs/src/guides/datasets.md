@@ -129,7 +129,9 @@ created it:
           "function": "swiftarena.annotate.tasks.text:regex_answer",
           "options": {}
         },
-        "runtime": {}
+        "runtime": {
+          "run_in": "thread"
+        }
       },
       "validator": null,
       "threshold": 0.5,

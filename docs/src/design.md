@@ -229,8 +229,8 @@ def spec_of(component, *, runtime=None, **params) -> ComponentSpec   # what ever
   this for every built-in component, so a spec can never silently lose a setting.
 - The fingerprint is the hash of the canonical spec with `runtime` left out, in
   the spec and in every nested spec. Runtime settings are the arguments that can't
-  change a label: `OpenAIBackend`'s `timeout` and `retry`, and `ScriptedBackend`'s
-  `latency` and `retry`. Every other argument is in `params` and changes the
+  change a label: `OpenAIBackend`'s `timeout` and `retry`, `ScriptedBackend`'s
+  `latency` and `retry`, and a code judge's `run_in`. Every other argument is in `params` and changes the
   fingerprint. The spec keeps both, so provenance and reconstruction are the same
   data.
 - Secrets never appear in a spec. Backends store the name of the environment
@@ -244,8 +244,8 @@ def spec_of(component, *, runtime=None, **params) -> ComponentSpec   # what ever
   whenever that code changes, so a run directory never mixes labels from two
   versions.
 - Code judges serialize as `type: "code_judge"` with their `version`, the
-  function's import path, and `options`. `build` imports the `@code_judge` at that
-  path.
+  function's import path, and `options`, plus `run_in` as a runtime setting.
+  `build` imports the `@code_judge` at that path.
 - Phase 0 resolves built-in names and import paths. Plugin discovery through the
   `swiftarena.components` entry-point group arrives with the CLI (P.1).
 
@@ -1141,9 +1141,15 @@ longer_than.with_options(words=200)    # options reach the function as keyword a
   and zero usage. `version` is required and goes into `spec()`. Bump it when the
   judge's logic changes, and the fingerprint changes with it.
 - Code runs off the event loop so it never stalls model calls. `run_in="thread"`
-  (default) suits light checks. `run_in="process"` suits CPU-heavy checks and
-  needs a module-level function. Process judges run in a shared spawn-based
-  process pool and pickle as their spec.
+  (default) suits light checks. `run_in="process"` suits CPU-heavy checks.
+  Process judges run in a shared spawn-based process pool and pickle as their
+  spec.
+- `spec()` raises `TypeError` unless the function's import path names a
+  `@code_judge`, because that decorator is the one place the judge's `version`
+  is declared, and `build` checks it. A lambda, a nested function, or
+  `CodeJudge(function, ...)` of an undecorated function fails there, so a run
+  with it stops before it claims a store, and a process judge never reaches a
+  worker that can't rebuild it.
 - `with_options(**options)` returns a configured copy. Options are JSON values,
   are checked against the function's signature when set, and go into `spec()`.
 - Untrusted code, such as a patch the agent wrote, never runs in-process. Judges

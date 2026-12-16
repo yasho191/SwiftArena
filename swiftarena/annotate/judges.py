@@ -59,10 +59,14 @@ class CodeJudge(Generic[ItemT]):
         return Output(await asyncio.to_thread(self, item))
 
     def spec(self) -> ComponentSpec:
+        """The spec that rebuilds this judge; `TypeError` if no `@code_judge` declares it."""
+        function = import_path(self.function)
+        _declared(function)
         return ComponentSpec(
             type="code_judge",
             version=self.version,
-            params={"function": import_path(self.function), "options": self.options},
+            params={"function": function, "options": self.options},
+            runtime={"run_in": self.run_in},
         )
 
     def __reduce__(self) -> tuple[Any, ...]:
@@ -80,11 +84,30 @@ def code_judge(
     return wrap
 
 
-def load_code_judge(function: str, options: Mapping[str, JsonValue]) -> CodeJudge[Any]:
-    judge = resolve(function)
+def load_code_judge(
+    function: str, options: Mapping[str, JsonValue], run_in: RunIn | None = None
+) -> CodeJudge[Any]:
+    judge = _declared(function)
+    return CodeJudge(
+        judge.function,
+        version=judge.version,
+        run_in=run_in or judge.run_in,
+        options={**judge.options, **options},
+    )
+
+
+def _declared(path: str) -> CodeJudge[Any]:
+    """The `@code_judge` at `path`, the one place a judge's version is declared."""
+    try:
+        judge = resolve(path)
+    except (ImportError, AttributeError):
+        judge = None
     if not isinstance(judge, CodeJudge):
-        raise TypeError(f"{function} is not a @code_judge")
-    return judge.with_options(**options)
+        raise TypeError(
+            f"{path} is not a @code_judge, so no spec can rebuild this judge; decorate "
+            "the module-level function with @code_judge(version=...) instead"
+        )
+    return judge
 
 
 @cache

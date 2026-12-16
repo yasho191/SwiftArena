@@ -151,12 +151,18 @@ value=1.0 reason='answered 3.14' breakdown={}
 - `Score` rejects a `value` outside [0, 1]. That error, like any exception
   that isn't an `ItemError` such as `Undecidable`, is a bug: it stops the run.
 
-!!! warning "A process judge must be importable"
+!!! warning "Decorate the judge where its function is defined"
 
-    The process pool starts its workers with spawn, and each worker imports the
-    judge from the module path in its spec. Define the judge at module level.
-    In a script, run the labeling under `if __name__ == "__main__":`, so the
-    workers don't start the run again when they import the script.
+    A judge's spec names its function's import path, and `build` rebuilds the
+    judge from the `@code_judge` at that path, which declares its `version`. A
+    lambda, a nested function, or `CodeJudge(function, ...)` of an undecorated
+    function has no `@code_judge` at its path, so its `spec()` raises
+    `TypeError`, and a run with it stops before it claims a run directory.
+
+    The process pool starts its workers with spawn, and each worker rebuilds
+    the judge from its spec. In a script, run the labeling under
+    `if __name__ == "__main__":`, so the workers don't start the run again when
+    they import the script.
 
 Code that an agent wrote is untrusted, so a judge must never run it in its own
 process. Run it in a [sandbox](sandboxes.md) instead. `tests_pass`, planned in
@@ -444,7 +450,9 @@ print(brief.spec().model_dump_json(indent=2))
       ]
     }
   },
-  "runtime": {}
+  "runtime": {
+    "run_in": "thread"
+  }
 }
 ```
 
