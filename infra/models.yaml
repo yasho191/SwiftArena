@@ -15,7 +15,7 @@ qwen-05b:
   engine: ollama
   context: 4096
   tokenizer: Qwen/Qwen2.5-0.5B-Instruct
-  baseline_tokens_per_s: 31.7  # lowest of four GuideLLM runs on ubuntu-latest, 2026-12-14 (31.7 to 41.9)
+  baseline_tokens_per_s: 23.6  # lowest of three AIPerf runs on ubuntu-latest, 2026-12-16 (23.6 to 25.4)
 
 qwen-7b:
   model: Qwen/Qwen2.5-7B-Instruct
