@@ -36,8 +36,8 @@ python -c "import swiftarena; print(swiftarena.__version__)"
 
 ## Optional extras
 
-The core install covers labeling with any model that LiteLLM reaches and the
-Docker sandbox. Extras add the SDKs that other connectors need.
+The core install covers model calls through LiteLLM and the Docker sandbox.
+Extras add what the other connectors and the tooling need.
 
 | Extra | Adds | Needed for |
 |---|---|---|
@@ -66,5 +66,5 @@ against scripted fakes.
 
 ## Next steps
 
-- [Quickstart](quickstart.md): score two responses offline, then with a local model.
+- [Quickstart](quickstart.md): run a check in a sandbox, offline and then on Docker.
 - [Model providers](../guides/providers.md): connect a hosted or self-hosted model.

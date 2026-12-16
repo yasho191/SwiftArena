@@ -3,33 +3,28 @@
 ![SwiftArena](https://github.com/yasho191/SwiftArena/blob/main/assets/swiftarena-logo.png?raw=true)
 
 <!-- --8<-- [start:intro] -->
-SwiftArena is an open-source, self-hostable reward layer for RL on LLM agents.
-A trainer optimizes whatever its reward gets wrong, so SwiftArena produces
-rewards and then checks them before a policy learns from them.
+SwiftArena is a self-hostable referee and platform for inference optimizations
+that AI agents propose. A coding agent proposes a change, such as a tuned
+kernel configuration or a serving flag, and the referee measures it against
+the unchanged baseline on the same hardware before it decides whether the
+change ships. SwiftArena is under construction. The
+[harness design](https://yasho191.github.io/SwiftArena/harness/) is the
+proposal, and its roadmap builds the referee one step at a time.
 
-What works today:
+What works today is the core that the referee builds on:
 
-- Rewards from code judges and LLM judges, through SwiftAnnotate
-  (`swiftarena.annotate`). Every record keeps the models, prompts, and settings
-  that produced it, and a crashed run resumes where it stopped.
-- Models through LiteLLM, hosted or self-hosted, such as OpenAI, Anthropic,
-  Gemini, vLLM, SGLang, or Ollama, with a Compose stack to serve open models on
-  your own GPU.
-- Untrusted code in sandboxes with no network, on Docker.
+- Model calls through `LiteLLMBackend`, to hosted or self-hosted models such as
+  OpenAI, Anthropic, Gemini, vLLM, SGLang, or Ollama. The provider table below
+  shows a contract run only where CI recorded one that passed.
+- Untrusted code in `DockerSandbox`, with no network, a read-only root, and
+  CPU, memory, and time limits, on a local Docker host or one you reach over
+  SSH.
+- Open models served with `ComposeTarget` on your own machine, published on
+  `127.0.0.1` only. A deploy passes three gates before anything calls it: an
+  anonymous request is refused, a keyed structured call works, and a GuideLLM
+  benchmark meets the entry's recorded baseline.
 
-What comes next, in the [roadmap](https://yasho191.github.io/SwiftArena/roadmap/):
-
-- Calibration of a judge against human labels, with confidence intervals.
-- Exploit probes that catch a judge rewarding padding, injected instructions,
-  or confident wrong answers.
-- Diffs between two reward runs, down to the component that changed and the
-  items it moved.
-- Reward functions for TRL and the `verifiers` library that record every reward
-  and refuse to start on a judge that hasn't passed its checks.
-
-SwiftArena doesn't train or run environments. TRL, verl, OpenRLHF, and
-`verifiers` do, on the rewards and datasets that SwiftArena produces. Text comes
-first. Prompt and response pairs work today, and agent trajectories come next.
+The referee's stages, campaigns, the scheduler, and the UI are not built yet.
 <!-- --8<-- [end:intro] -->
 
 ## Install
@@ -43,74 +38,53 @@ pip install "swiftarena @ git+https://github.com/yasho191/SwiftArena"
 ## Quickstart
 
 <!-- --8<-- [start:quickstart] -->
-This script uses SwiftAnnotate to score two responses with a rubric judge, and
-writes one record per response to `runs/quickstart`. `ScriptedBackend` stands in
-for the model, so the script runs offline and gives the same scores every time.
+This script runs a check on a candidate's code in a sandbox. It writes a
+solution and a test under `/workspace`, runs the test with no network, and
+prints the exit code and the output. `ScriptedSandbox` stands in for Docker, so
+the script runs offline and prints the same result every time.
 
 ```python
-from pathlib import Path
+import asyncio
 
-from swiftarena import Message, Completion
-from swiftarena.annotate import Labeler, RubricJudge, RunDirectory, label_dataset_sync
-from swiftarena.testing import ScriptedBackend
+from swiftarena import Job, Limits
+from swiftarena.testing import ScriptedResult, ScriptedSandbox
 
-items = [
-    Completion(
-        id="paris",
-        prompt=[Message.user("What is the capital of France?")],
-        completion="Paris.",
-    ),
-    Completion(
-        id="prime",
-        prompt=[Message.user("Name a prime number above 10.")],
-        completion="Nine.",
-    ),
-]
-backend = ScriptedBackend(
-    [
-        {"correct": {"reason": "Paris is the capital.", "score": 1.0}},
-        {"correct": {"reason": "Nine is below 10 and not prime.", "score": 0.0}},
-    ]
-)
-judge = RubricJudge(backend, {"correct": "The response answers the question correctly."})
+PYTHON = "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"
+files = {
+    "solution.py": b"def add(a, b):\n    return a + b\n",
+    "check.py": b"from solution import add\n\nassert add(2, 2) == 4\nprint('ok')\n",
+}
+job = Job(PYTHON, ["python", "check.py"], files=files, limits=Limits(timeout_s=30))
 
-summary = label_dataset_sync(Labeler(judge), items, RunDirectory("runs/quickstart"))
-
-print(summary.counts)
-print(Path("runs/quickstart/records.jsonl").read_text())
+sandbox = ScriptedSandbox([ScriptedResult(stdout="ok\n")])
+result = asyncio.run(sandbox.run(job))
+print(result.exit_code, result.stdout, result.timed_out)
 ```
 
-The output shows two `unvalidated` records, one per item. Each label is a
-`Score` whose `value` is the reward:
+The output shows that the check passed and finished before its deadline:
 
 ```text
-Counter({'unvalidated': 2})
-{"status":"unvalidated","item_id":"paris","label":{"value":1.0,"reason":"correct: Paris is the capital.","breakdown":{"correct":1.0}},...}
-{"status":"unvalidated","item_id":"prime","label":{"value":0.0,"reason":"correct: Nine is below 10 and not prime.","breakdown":{"correct":0.0}},...}
+0 b'ok\n' False
 ```
 
-Run the script again and it labels nothing, because both items already have a
-record.
+`ScriptedSandbox` runs nothing. It replays the `ScriptedResult` it was given,
+so a test of your own code can script a pass, a failure, or a timeout.
 
-### Use a real model
+### Run it on Docker
 
-To score with a local model, start [Ollama](https://ollama.com), run
-`ollama pull llama3.2`, and replace the `backend = ScriptedBackend(...)` statement
-with this backend:
+To run the check for real, start Docker and replace the
+`sandbox = ScriptedSandbox(...)` statement with this sandbox:
 
 ```python
-from swiftarena import LiteLLMBackend
+from swiftarena import DockerSandbox
 
-backend = LiteLLMBackend("ollama_chat/llama3.2", api_base="http://127.0.0.1:11434")
+sandbox = DockerSandbox()
 ```
 
-`ollama_chat/llama3.2` is a LiteLLM model string: LiteLLM's Ollama route and
-the model's tag. The backend calls Ollama at its default address and asks for
-JSON-schema structured output.
-
-Also change the run directory, for example to `runs/llama`. A run directory
-belongs to one labeler configuration, and a different backend is a different
-configuration, so reusing `runs/quickstart` raises `ResumeConflictError`.
+`DockerSandbox` runs the job in a fresh container with `--network none`, as a
+non-root user, and removes the container when the job ends. The first run
+pulls the image, which is pinned by digest, so every later run uses the same
+image.
 <!-- --8<-- [end:quickstart] -->
 
 ## Providers
@@ -139,11 +113,11 @@ from those runs:
 
 ## Learn more
 
-- [Architecture](https://yasho191.github.io/SwiftArena/architecture/): the system in diagrams.
-- [Design](https://yasho191.github.io/SwiftArena/design/): the interfaces, types, and decisions.
-- [Connectors](https://yasho191.github.io/SwiftArena/connectors/): add a backend, source, store, sandbox, or deploy target.
+- [Harness design](https://yasho191.github.io/SwiftArena/harness/): the referee and platform being built, and its roadmap.
+- [Architecture](https://yasho191.github.io/SwiftArena/architecture/): the core in diagrams.
+- [Design](https://yasho191.github.io/SwiftArena/design/): the core's interfaces, types, and decisions.
+- [Connectors](https://yasho191.github.io/SwiftArena/connectors/): add a backend, sandbox, or deploy target.
 - [API reference](https://yasho191.github.io/SwiftArena/reference/): generated from the code.
-- [Roadmap](https://yasho191.github.io/SwiftArena/roadmap/): what ships next, PR by PR.
 
 ## License
 

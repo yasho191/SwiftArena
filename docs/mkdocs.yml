@@ -134,8 +134,6 @@ nav:
       - Installation: getting-started/installation.md
       - Quickstart: getting-started/quickstart.md
   - Guides:
-      - Judges and rewards: guides/judges.md
-      - Labeling datasets: guides/datasets.md
       - Model providers: guides/providers.md
       - Sandboxes: guides/sandboxes.md
       - Serving open models: guides/serving.md

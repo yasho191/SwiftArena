@@ -43,13 +43,13 @@ returns its non-zero exit code. `command` must be a list of arguments. A single
 string raises `ValueError`.
 
 The exit code and the output come from the provider, never from a file the job
-wrote. The job still controls what it prints, so a judge that reads its output
+wrote. The job still controls what it prints, so code that reads its output
 must treat that output as untrusted.
 
 ## Pin the image by digest
 
 A sandbox refuses an image that isn't pinned by digest, because a tag can move
-between two runs, and a resumed run could then mix results from two
+between two runs, and two results from one spec could then come from two
 environments. The refusal is a `SandboxError`, which is not retried:
 
 ```python
@@ -166,8 +166,8 @@ reaches your code.
 
 ## Handle errors
 
-A sandbox raises two errors, and both are `ItemError`s, so a dataset run records
-the item as failed and moves on:
+A sandbox raises two errors. Both are `ItemError`s, so code that runs many jobs
+can record the failed job and go on:
 
 - `TransientSandboxError` may succeed on a retry: the provider is out of
   capacity, or the session was lost. `run` reruns the job under the sandbox's
@@ -177,7 +177,7 @@ the item as failed and moves on:
   the provider rejects, or a file path outside `/workspace`.
 
 A path must be relative and stay inside `/workspace`, so a bad file name that an
-agent chose fails its item instead of the run:
+agent chose fails its job with a `SandboxError`:
 
 ```python
 try:
@@ -197,9 +197,8 @@ rerun would leave a second session behind.
 ## Cap concurrent sessions
 
 `max_sessions`, 4 by default, caps how many sessions one sandbox has open at
-once in each event loop. Jobs past the cap wait for a slot. The cap is
-independent of a dataset run's concurrency, so it bounds cost however many
-items are in flight.
+once in each event loop. Jobs past the cap wait for a slot, so the cap bounds
+cost however many jobs your code starts at once.
 
 ```python
 capped = ScriptedSandbox([ScriptedResult(seconds=0.01)], max_sessions=2)
@@ -265,7 +264,6 @@ jobs on a host that holds nothing else you care about.
 
 ## Next steps
 
-- [Judges and rewards](judges.md): score what an agent wrote.
 - [Writing a connector](../connectors.md#sandbox): add a sandbox for another
   provider.
 - [Sandboxes](../design.md#sandboxes) in the design: the interface, the

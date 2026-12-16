@@ -2,8 +2,8 @@
 
 This survey reviews what the literature and tools say, through December 2026,
 about checking a reward before a trainer optimizes against it. It is written to
-decide how SwiftArena builds the [R-track](../roadmap.md#phase-1-reward-trust-r-track)
-described in the design's [Reward trust](../design.md#reward-trust) section:
+decide how SwiftArena builds the [R-track](https://github.com/yasho191/SwiftArena/blob/v0.2-rl/docs/src/roadmap.md#phase-1-reward-trust-r-track)
+described in the design's [Reward trust](https://github.com/yasho191/SwiftArena/blob/v0.2-rl/docs/src/design.md) section:
 judge combinators, trainer adapters, calibration against human gold sets,
 exploit probes, verifier divergence, run diffs and replay checks, and a trust
 policy that refuses untrusted judges.

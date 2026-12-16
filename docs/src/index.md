@@ -10,8 +10,9 @@ hide:
 
 ![SwiftArena](images/swiftarena-logo.png){ .hero-logo }
 
-**A reward layer for RL on LLM agents.** Rewards from code judges and LLM
-judges, on record and checked before your trainer optimizes against them.
+**A self-hostable referee for AI-proposed inference optimizations, under
+construction.** Today it ships the core: model calls through LiteLLM, a Docker
+sandbox with no network, and gated serving of open models.
 
 [Get started](getting-started/installation.md){ .md-button .md-button--primary }
 [Quickstart](getting-started/quickstart.md){ .md-button }
@@ -21,23 +22,14 @@ judges, on record and checked before your trainer optimizes against them.
 
 <div class="grid cards" markdown>
 
--   :material-scale-balance:{ .lg .middle } **Judges and rewards**
+-   :material-scale-balance:{ .lg .middle } **The referee, being built**
 
     ---
 
-    Score model outputs with code judges, rubric judges, and classifiers, and
-    mix them in one record.
+    Agents propose optimizations, and a referee measures each one against its
+    baseline on the same hardware. Read the design and its roadmap.
 
-    [:octicons-arrow-right-24: Judges and rewards](guides/judges.md)
-
--   :material-database-sync:{ .lg .middle } **Labeling datasets**
-
-    ---
-
-    Label millions of items with bounded concurrency. A crashed run resumes
-    where it stopped.
-
-    [:octicons-arrow-right-24: Labeling datasets](guides/datasets.md)
+    [:octicons-arrow-right-24: Harness design](harness.md)
 
 -   :material-api:{ .lg .middle } **Any model provider**
 
@@ -69,8 +61,8 @@ judges, on record and checked before your trainer optimizes against them.
 
     ---
 
-    A new backend, source, store, sandbox, or deploy target fills in a few
-    hooks and passes its family's contract suite.
+    A new backend, sandbox, or deploy target fills in a few hooks and passes
+    its family's contract suite.
 
     [:octicons-arrow-right-24: Writing a connector](connectors.md)
 
@@ -83,5 +75,5 @@ judges, on record and checked before your trainer optimizes against them.
 ## Where to go next
 
 - New here: [Installation](getting-started/installation.md), then the [Quickstart](getting-started/quickstart.md).
-- How it fits together: [Architecture](architecture.md) in diagrams, [Design](design.md) for the interfaces and decisions.
-- What ships next: the [Roadmap](roadmap.md), PR by PR.
+- Where it is going: the [Harness design](harness.md) and its [roadmap](harness.md#roadmap).
+- How the core fits together: [Architecture](architecture.md) in diagrams, [Design](design.md) for the interfaces and decisions.

@@ -1,14 +1,14 @@
 # Quickstart
 
-Score two responses with a rubric judge, offline first, then with a local
-model. You need SwiftArena [installed](installation.md).
+Run a check on a candidate's code in a sandbox, offline first, then on Docker.
+You need SwiftArena [installed](installation.md).
 
-## Score two responses
+## Run a check in a sandbox
 
 --8<-- "README.md:quickstart"
 
 ## Next steps
 
-- [Judges and rewards](../guides/judges.md): code judges, classifiers, and your own judges.
-- [Labeling datasets](../guides/datasets.md): sources, validators, retries, and resume.
+- [Sandboxes](../guides/sandboxes.md): limits, timeouts, warm sessions, and errors.
+- [Serving open models](../guides/serving.md): deploy vLLM or Ollama behind three gates.
 - [Model providers](../guides/providers.md): hosted APIs and custom endpoints.

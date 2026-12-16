@@ -42,10 +42,9 @@ pytest -m live tests/sandboxes
 
 ## Add a connector
 
-A backend, source, store, sandbox, or deploy target is one class that fills in
-its family's hooks, plus a test module that subclasses the family's contract
-suite. [Writing a connector](connectors.md) has a runnable skeleton for each
-family.
+A backend, sandbox, or deploy target is one class that fills in its family's
+hooks, plus a test module that subclasses the family's contract suite.
+[Writing a connector](connectors.md) has a runnable skeleton for each family.
 
 ## Keep the docs in sync
 
@@ -56,8 +55,8 @@ request. CI fails it otherwise:
   pytest, offline, in page order. Fence interface sketches as ```` ```pyi ````
   so they don't run.
 - `scripts/check_docs.py` fails when `design.md` names something the code
-  doesn't have, unless the name is marked planned, such as "(R.3)" or
-  "(Phase 2)".
+  doesn't have, unless the name is marked planned with a harness roadmap
+  step, such as "(H.1)".
 - The API reference is generated from docstrings, and every public name must
   appear on a reference page.
 
@@ -67,5 +66,6 @@ request. CI fails it otherwise:
 ## Plan before you build
 
 Larger changes start as a roadmap entry: the files, the change, the result, and
-its unit, live, and performance checks. See the [Roadmap](roadmap.md) for the
-format, and open an issue to discuss an entry before you write the code.
+its unit, live, and performance checks. See the
+[harness roadmap](harness.md#roadmap) for the format, and open an issue to
+discuss an entry before you write the code.

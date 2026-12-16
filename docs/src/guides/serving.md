@@ -331,13 +331,8 @@ set()
 
 ## Other targets
 
-`ComposeTarget` is the only deploy target today. `AwsTarget` (I.3), an EC2 GPU
-instance in a private subnet reached through an SSM port forward, and
-`ModalTarget` (I.4), vLLM on Modal behind proxy auth, are deferred until a user
-needs cloud serving that Compose on a GPU host doesn't cover. See
-[I.3 and I.4](../roadmap.md#i3-aws-i4-modal) in the roadmap. To serve
-somewhere else, write a deploy target as
-[Writing a connector](../connectors.md#deploy-target) shows.
+`ComposeTarget` is the only deploy target. To serve somewhere else, write a
+deploy target as [Writing a connector](../connectors.md#deploy-target) shows.
 
 ## Next steps
 

@@ -43,9 +43,9 @@ lists what was proved, not what is allowed.
 
 ## Make a call
 
-A judge calls its backend for you. To call one directly, pass `complete` the
-messages and a pydantic model for the reply. It returns an `Output`, whose
-`value` is the parsed reply and whose `usage` holds the tokens the call spent.
+To call a backend, pass `complete` the messages and a pydantic model for the
+reply. It returns an `Output`, whose `value` is the parsed reply and whose
+`usage` holds the tokens the call spent.
 
 This example passes `acompletion`, which takes the place of LiteLLM's
 `acompletion`. `ScriptedEngine.complete`, from `swiftarena.testing.serving`,
@@ -147,9 +147,8 @@ backend = LiteLLMBackend(
   LiteLLM's `drop_params` off: a dropped parameter would change the request
   without telling you. `params` can't override `model`, `messages`, or the
   fields that the strategy sets.
-- `params` is part of the spec, so changing it makes a new labeler
-  configuration, and a run directory from the old one raises
-  `ResumeConflictError`.
+- `params` is part of the spec, so changing it changes the spec's
+  fingerprint.
 - `timeout` is the limit in seconds for each request, 120 by default. A request
   that times out is retried.
 - `acompletion` replaces LiteLLM's `acompletion` for every call, as in the
@@ -167,8 +166,8 @@ The backend retries an error whose `retryable` is true:
 Anything else LiteLLM raises becomes `BackendError`, which is not retried: a
 rejected key, a bad request, a missing model, a prompt over the context window,
 or a parameter the provider doesn't take, because each fails the same way every
-time. All three are `ItemError`s, so a dataset run records the item as failed
-and moves on. An error's message never carries the key, even when a provider
+time. All three are `ItemError`s, so code that makes many calls can record the
+failed call and go on. An error's message never carries the key, even when a provider
 echoes it. [Errors](../design.md#errors) has the whole tree.
 
 The base class runs the retries, so `ScriptedBackend` from `swiftarena.testing`
@@ -203,8 +202,7 @@ After failed attempt `n`, the policy waits a random time between zero and
 attempts, a 1-second base, and a 30-second cap. `RetryPolicy(max_attempts=1)`
 turns retries off. LiteLLM's own retries, and the provider SDKs' under it, are
 off, so this is the only retry layer. `retry` and `timeout` are runtime
-settings, so changing them resumes a run directory instead of conflicting with
-it.
+settings, so changing them keeps the spec's fingerprint.
 
 ## Prove a model string
 
@@ -253,6 +251,5 @@ retries, parsing, and records, because the base class owns them.
 
 - [Serving open models](serving.md): deploy vLLM or Ollama and get an
   `Endpoint` for it.
-- [Judges and rewards](judges.md): pass a backend to a judge.
 - [Backends](../design.md#backends) in the design: the interface and its rules.
 - [API reference](../reference/backends.md): `Backend` and `LiteLLMBackend`.

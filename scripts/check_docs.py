@@ -10,9 +10,8 @@ A checked name exists when its first part is in `swiftarena.__all__` or
 is the key variable of a contract case in tests/contract/cases.yaml or of a serving engine, and
 each later part is an attribute or field of the part before it.
 
-A name that doesn't exist passes only when its line, or the nearest heading above it, carries a
-phase marker: "Phase 1" to "Phase 4", a track PR such as "M.1" or "R.3", or a track such as
-"S-track" or "R-track".
+A name that doesn't exist passes only when its line, or the nearest heading above it, names a
+step of the harness roadmap, such as "H.1".
 
 Run it from the repository root: `python scripts/check_docs.py`.
 """
@@ -38,7 +37,7 @@ CASES = ROOT / "tests" / "contract" / "cases.yaml"
 SPAN = re.compile(r"`([^`]+)`")
 NAME = re.compile(r"@?(?P<path>[A-Za-z_]\w*(?:\.\w+)*)(?:\(.*\))?")
 FILE = re.compile(r"\.(md|py|jsonl?|ya?ml|toml)$")
-PHASE_MARKER = re.compile(r"Phase [1-4]|\b[IMNSLPR]\.\d\b|\b[IMNSLPR]-track\b")
+PHASE_MARKER = re.compile(r"\bH\.\d+\b")
 
 
 def code_names() -> dict[str, object]:
@@ -110,7 +109,7 @@ def main() -> int:
     for problem in problems:
         print(problem)
     if problems:
-        print("Rename the name to match the code, or mark it planned, such as (Phase 1) or (I.1).")
+        print("Rename the name to match the code, or mark it planned, such as (H.1).")
         return 1
     print(f"{DESIGN.name}: every checked name exists in the code or is marked planned")
     return 0
