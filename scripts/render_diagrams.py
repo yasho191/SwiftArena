@@ -192,10 +192,11 @@ def architecture() -> Canvas:
         884,
         "SwiftArena architecture on AWS",
         "People and tools reach the control plane's API. The control plane holds the referee, "
-        "scheduler, leaderboard, and model gateway, with Amazon S3 and RDS for PostgreSQL. The "
-        "scheduler creates JobSets through Kueue on Amazon EKS: a model deployment and an "
-        "evaluator per engine stage. Evaluators upload reports to S3. The pools run on EC2 "
-        "instances with NVIDIA GPUs and on Trn2 instances, with Inferentia 2 later.",
+        "scheduler, leaderboard, and model gateway to Amazon Bedrock, with Amazon S3 and "
+        "DynamoDB. The scheduler creates JobSets through Kueue on Amazon EKS: a model "
+        "deployment and an evaluator per engine stage. Evaluators upload reports to S3. The "
+        "pools run on EC2 instances with NVIDIA GPUs and on Trn2 instances, with Inferentia 2 "
+        "later.",
     )
     three = columns(36, 1164, 3)
     four = columns(36, 1164, 4)
@@ -232,13 +233,13 @@ def architecture() -> Canvas:
             ("Referee", "two axes: accuracy and performance"),
             ("Scheduler", "tasks, budgets, leases, retries"),
             ("Leaderboard", "notebook, lineage, verified wins only"),
-            ("Model gateway", "LiteLLM proxy, Bedrock or keys"),
+            ("Model gateway", "Amazon Bedrock, metered per session"),
         ],
         strict=True,
     ):
         c.card(x, 244, w, 70, title, [line], tone="cp")
     c.store(four[0][0], 332, four[0][1], 72, "Amazon S3", "reports, traces, plugins")
-    c.store(four[2][0], 332, four[2][1], 72, "RDS for PostgreSQL", "campaigns, tasks, experiments")
+    c.store(four[2][0], 332, four[2][1], 72, "Amazon DynamoDB", "campaigns, tasks, sessions")
 
     sched_x = four[1][0] + four[1][1] / 2
     c.arrow((sched_x, 314), (sched_x, 448))
@@ -509,8 +510,8 @@ def deployment() -> Canvas:
         "SwiftArena on AWS",
         "People reach the API through an internal ALB. In one VPC with private subnets, Amazon "
         "EKS runs the control plane in swiftarena-system, Kueue and JobSet, and one namespace per "
-        "team, on EC2 node pools that Karpenter manages. Amazon S3, RDS for PostgreSQL, Amazon "
-        "SQS, ECR, Secrets Manager, and KMS stay private to the VPC. People and machines log in "
+        "team, on EC2 node pools that Karpenter manages. Amazon S3, DynamoDB, SQS, Bedrock, ECR, "
+        "Secrets Manager, and KMS stay private to the VPC. People and machines log in "
         "through Amazon Cognito or the owner's OIDC provider.",
     )
     c.card(36, 20, 220, 60, "People and machines", ["browser, CLI, API clients"])
@@ -539,7 +540,7 @@ def deployment() -> Canvas:
     c.card(ax, 258, aw, 60, "API and UI", ["FastAPI, presigns uploads"], tone="cp")
     c.card(bx, 258, bw, 60, "Scheduler", ["reconciler, reads SQS"], tone="cp")
     c.card(ax, 332, aw, 60, "Referee", ["verdicts on two axes"], tone="cp")
-    c.card(bx, 332, bw, 60, "Model gateway", ["LiteLLM proxy"], tone="cp")
+    c.card(bx, 332, bw, 60, "Model gateway", ["Bedrock, metered"], tone="cp")
     c.arrow((240, 176), (240, 256))
     c.arrow((ax + aw - 40, 256), (ax + aw - 40, 92), (1034, 92), (1034, 82))
     c.text(700, 86, "verify tokens", anchor="middle")
@@ -569,14 +570,15 @@ def deployment() -> Canvas:
 
     c.band(36, 540, 1128, 148, "AWS services  ·  private, through VPC endpoints", "neutral")
     services = [
-        ("Amazon S3", ["reports, traces, plugins", "Block Public Access, SSE-KMS"]),
-        ("RDS for PostgreSQL", ["campaign state", "encrypted, deletion protection"]),
-        ("Amazon SQS", ["S3 object-created events", "tell the scheduler"]),
+        ("Amazon S3", ["reports, plugins", "no public access"]),
+        ("Amazon DynamoDB", ["campaign state", "PITR, protected"]),
+        ("Amazon SQS", ["report events", "for the scheduler"]),
         ("Amazon ECR", ["images, pinned by digest"]),
-        ("Secrets Manager", ["provider keys, DB credentials"]),
-        ("AWS KMS", ["keys for S3 and RDS"]),
+        ("Amazon Bedrock", ["researcher models", "gateway role only"]),
+        ("Secrets Manager", ["OIDC client secret"]),
+        ("AWS KMS", ["keys for S3, DynamoDB"]),
     ]
-    for (x, w), (title, lines) in zip(columns(52, 1148, 6, gap=12), services, strict=True):
+    for (x, w), (title, lines) in zip(columns(52, 1148, 7, gap=12), services, strict=True):
         c.card(x, 574, w, 96, title, lines)
     return c
 
@@ -635,14 +637,14 @@ def scheduler() -> Canvas:
         1200,
         384,
         "Scheduler and workers",
-        "The scheduler reads tasks from Postgres, whose ids come from their inputs, and creates "
+        "The scheduler reads tasks from DynamoDB, whose ids come from their inputs, and creates "
         "a JobSet in the campaign's Kueue LocalQueue. Kueue admits it through the team's "
         "ClusterQueue onto a pool's ResourceFlavor: the dev, benchmark, or compile pool. Workers "
         "renew leases, and reports arrive as S3 events.",
     )
     rows = [56, 136, 216]
     c.band(20, 20, 300, 284, "Control plane", "cp")
-    c.store(36, rows[0], 268, 70, "Tasks in Postgres", "id from the input fingerprint")
+    c.store(36, rows[0], 268, 70, "Tasks in DynamoDB", "id from the input fingerprint")
     c.card(36, rows[2] - 20, 268, 70, "Scheduler", ["reconcile loop, leases"], tone="cp")
     c.arrow((170, rows[0] + 70), (170, rows[2] - 22))
 

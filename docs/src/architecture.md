@@ -4,11 +4,11 @@ SwiftArena is a harness for inference optimization research. AI researchers
 propose optimizations, the harness runs them as experiments on real hardware,
 a referee verifies each one on accuracy and performance, and verified wins move
 toward production. It runs on AWS as a control plane and a data plane: Amazon
-EKS for both, Amazon S3 for results and artifacts, and RDS for PostgreSQL for
-state.
+EKS for both, Amazon S3 for results and artifacts, DynamoDB for state, and
+Amazon Bedrock for the researchers' models.
 
 You bring the agents and what makes them good at the job: Claude Code or Codex,
-your models, and your own skills, subagents, hooks, and MCP servers as plugins.
+the Bedrock models they use, and your own skills, subagents, hooks, and MCP servers as plugins.
 The platform orchestrates the rest.
 
 The harness is being built. These diagrams show the target design, and the
@@ -21,7 +21,7 @@ for hardware, and blue for what you bring.
 
 The control plane decides what runs. The data plane runs it.
 
-![SwiftArena architecture on AWS. People and tools reach the control plane's API through an internal ALB. The control plane holds the referee, scheduler, leaderboard, and model gateway, with Amazon S3 and RDS for PostgreSQL. The scheduler creates JobSets through Kueue on Amazon EKS. The benchmark pool runs a model deployment and an evaluator per engine stage, and evaluators upload reports to S3. The dev pool runs researcher sessions with your agents and plugins. The pools run on EC2 P5, P6, and G6e instances with NVIDIA GPUs and on Trn2 instances, with Inferentia 2 later.](images/architecture.svg){ .arch-hero }
+![SwiftArena architecture on AWS. People and tools reach the control plane's API through an internal ALB. The control plane holds the referee, scheduler, leaderboard, and model gateway, with Amazon S3 and DynamoDB, and the model gateway reaches Amazon Bedrock. The scheduler creates JobSets through Kueue on Amazon EKS. The benchmark pool runs a model deployment and an evaluator per engine stage, and evaluators upload reports to S3. The dev pool runs researcher sessions with your agents and plugins. The pools run on EC2 P5, P6, and G6e instances with NVIDIA GPUs and on Trn2 instances, with Inferentia 2 later.](images/architecture.svg){ .arch-hero }
 
 !!! note "Notice"
 
@@ -32,8 +32,9 @@ The control plane decides what runs. The data plane runs it.
       takes requests only from its own evaluator, and has no egress.
     - A task is done when its report is in S3. Evaluators upload through a
       presigned URL for one key, so no data-plane pod holds AWS credentials.
-    - Researcher pods reach models only through the gateway, so provider keys
-      never enter a pod that runs agent code, and every token is metered.
+    - Researcher pods reach Amazon Bedrock only through the gateway, which
+      signs with its own role, so no pod that runs agent code holds an AWS
+      credential, and every token is metered from Bedrock's own counts.
     - One campaign can target several kinds of hardware. Each target is a
       connector, so Trainium 2, and later Inferentia 2, plug in the same way.
 
@@ -144,7 +145,7 @@ platform starts it on the right device, meters it, and judges what it submits.
       change on a real device before it submits.
     - The agent runs inside [Strands Box](https://github.com/strands-agents/box),
       behind a flag while Box is in preview. Box checks each command, network
-      request, and MCP tool call against a policy, and puts the gateway key into
+      request, and MCP tool call against a policy, and puts the session key into
       requests as they leave, so the agent never sees it. The flag stays off
       until Box is verified on x86-64 GPU nodes.
     - Every experiment records the plugin digests behind it, so the leaderboard
@@ -189,7 +190,7 @@ See [The referee](harness.md#referee) for each stage's protocol.
 The scheduler turns campaigns into tasks, and each task into a Kubernetes Job or
 a JobSet. Each one runs one task, and its report in S3 completes it.
 
-![Scheduler and workers. The scheduler reads tasks from Postgres, whose ids come from their inputs, and creates a JobSet in the campaign's Kueue LocalQueue. Kueue admits it through the team's ClusterQueue onto one pool's ResourceFlavor: dev, benchmark, or compile. Workers send heartbeats and lease renewals to the scheduler, and reports arrive as S3 events through SQS.](images/scheduler.svg){ .arch-hero }
+![Scheduler and workers. The scheduler reads tasks from DynamoDB, whose ids come from their inputs, and creates a JobSet in the campaign's Kueue LocalQueue. Kueue admits it through the team's ClusterQueue onto one pool's ResourceFlavor: dev, benchmark, or compile. Workers send heartbeats and lease renewals to the scheduler, and reports arrive as S3 events through SQS.](images/scheduler.svg){ .arch-hero }
 
 !!! note "Notice"
 
@@ -233,13 +234,14 @@ flowchart TB
 Terraform creates the AWS side, and one Helm chart installs the control plane
 on EKS.
 
-![SwiftArena on AWS. People reach the API through an internal ALB. In one VPC with private subnets, Amazon EKS runs the swiftarena-system namespace with the API and UI, scheduler, referee, and model gateway; Kueue and JobSet; and one namespace per team, on EC2 node pools that Karpenter manages. Amazon S3, RDS for PostgreSQL, Amazon SQS, ECR, Secrets Manager, and KMS stay private to the VPC. People and machines log in through Amazon Cognito or your own OIDC provider.](images/deployment.svg){ .arch-hero }
+![SwiftArena on AWS. People reach the API through an internal ALB. In one VPC with private subnets, Amazon EKS runs the swiftarena-system namespace with the API and UI, scheduler, referee, and model gateway; Kueue and JobSet; and one namespace per team, on EC2 node pools that Karpenter manages. Amazon S3, DynamoDB, Amazon SQS, Amazon Bedrock, ECR, Secrets Manager, and KMS stay private to the VPC. People and machines log in through Amazon Cognito or your own OIDC provider.](images/deployment.svg){ .arch-hero }
 
 !!! note "Notice"
 
     - Private by default. The ALB is internal, and it must list the CIDRs it
       admits. S3 blocks all public access and is reached through a VPC
-      endpoint. RDS sits in private subnets with deletion protection on.
+      endpoint. Only control-plane roles reach DynamoDB, through its gateway
+      endpoint, with deletion protection and point-in-time recovery on.
     - People log in through Amazon Cognito or your own OIDC provider. Worker
       pods prove who they are with pod-bound tokens. Control-plane components
       reach AWS through EKS Pod Identity, one least-privilege role each, and

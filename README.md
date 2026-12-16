@@ -14,9 +14,9 @@ It runs on AWS as two planes, on Amazon EKS:
 
 - **The control plane** holds campaigns, experiments, and the leaderboard. It
   has an API and a UI, a scheduler that dispatches work within each campaign's
-  budget, a referee that decides whether a result counts, and a metered model
-  gateway for the researchers. State lives in RDS for PostgreSQL, and every
-  report lands in Amazon S3.
+  budget, a referee that decides whether a result counts, and a model gateway
+  that meters the researchers' Amazon Bedrock calls. State lives in DynamoDB,
+  and every report lands in Amazon S3.
 - **The data plane** deploys each candidate as a model on EC2 GPU instances
   first, then Trainium 2, and an evaluator benchmarks it on the campaign's
   datasets. Every campaign selects its datasets, and generic optimizations get

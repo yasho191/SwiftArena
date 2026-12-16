@@ -72,8 +72,9 @@ verifies each one end to end, and moves verified wins toward production.
 
     ---
 
-    Researchers and probes reach hosted or self-hosted models through LiteLLM,
-    with each model string's contract run in CI. Ships today.
+    The core reaches hosted or self-hosted models through LiteLLM, with each
+    model string's contract run in CI. Ships today. Researchers in the harness
+    use Amazon Bedrock.
 
     [:octicons-arrow-right-24: Model providers](guides/providers.md)
 
