@@ -42,7 +42,6 @@ async def test_code_judge_returns_its_score_with_zero_usage() -> None:
 
     assert output == Output(Score(value=1.0, reason="2 words"))
     assert longer_than.deterministic
-    assert longer_than.name == "longer_than"
 
 
 async def test_options_reach_the_function_as_keyword_arguments() -> None:

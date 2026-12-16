@@ -29,13 +29,11 @@ class CodeJudge(Generic[ItemT]):
         function: Callable[..., Score],
         *,
         version: str,
-        name: str | None = None,
         run_in: RunIn = "thread",
         options: Mapping[str, JsonValue] | None = None,
     ) -> None:
         self.function = function
         self.version = version
-        self.name = name or function.__name__
         self.run_in = run_in
         self.options = dict(options or {})
         inspect.signature(function).bind(None, **self.options)
@@ -45,7 +43,6 @@ class CodeJudge(Generic[ItemT]):
         return CodeJudge(
             self.function,
             version=self.version,
-            name=self.name,
             run_in=self.run_in,
             options={**self.options, **options},
         )
@@ -73,12 +70,12 @@ class CodeJudge(Generic[ItemT]):
 
 
 def code_judge(
-    *, version: str, name: str | None = None, run_in: RunIn = "thread"
+    *, version: str, run_in: RunIn = "thread"
 ) -> Callable[[Callable[[ItemT], Score]], CodeJudge[ItemT]]:
     """Wrap a module-level function from item to `Score` in a `CodeJudge`."""
 
     def wrap(function: Callable[[ItemT], Score]) -> CodeJudge[ItemT]:
-        return CodeJudge(function, version=version, name=name, run_in=run_in)
+        return CodeJudge(function, version=version, run_in=run_in)
 
     return wrap
 

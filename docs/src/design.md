@@ -1138,9 +1138,8 @@ longer_than.with_options(words=200)    # options reach the function as keyword a
 ```
 
 - `code_judge` wraps a plain function in `CodeJudge`, with `deterministic = True`
-  and zero usage. `name` defaults to the function name. `version` is required and
-  goes into `spec()`. Bump it when the judge's logic changes, and the fingerprint
-  changes with it.
+  and zero usage. `version` is required and goes into `spec()`. Bump it when the
+  judge's logic changes, and the fingerprint changes with it.
 - Code runs off the event loop so it never stalls model calls. `run_in="thread"`
   (default) suits light checks. `run_in="process"` suits CPU-heavy checks and
   needs a module-level function. Process judges run in a shared spawn-based
