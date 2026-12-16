@@ -1,11 +1,9 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Literal
 
+from swiftarena.backends.litellm import StructuredOutput
 from swiftarena.components import ComponentSpec, spec_of
-
-StructuredOutput = Literal["json_schema", "json_object", "tool_call"]
 
 
 @dataclass(frozen=True)

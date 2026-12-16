@@ -15,7 +15,8 @@ from openai.types.chat.chat_completion_message_function_tool_call import (
 from pydantic import BaseModel, JsonValue
 
 from swiftarena.backends.base import Backend, strip_constraints
-from swiftarena.backends.providers import PROVIDERS, Provider, StructuredOutput
+from swiftarena.backends.litellm import StructuredOutput
+from swiftarena.backends.providers import PROVIDERS, Provider
 from swiftarena.components import ComponentSpec, spec_of
 from swiftarena.connectors import DEFAULT_RETRY, PerLoop, RetryPolicy
 from swiftarena.errors import BackendError, OutputParseError, TransientBackendError
