@@ -12,12 +12,11 @@ from typing import Any
 import httpx2
 import pytest
 
-from swiftarena.backends import Provider
-from swiftarena.serving import BenchError, ModelEntry, bench, key_headers
+from swiftarena.serving import BenchError, Endpoint, ModelEntry, bench, key_headers
 from swiftarena.serving.bench import CONCURRENCY, OUTPUT_TOKENS, REQUESTS
 
-LOCAL = Provider("scripted", "http://127.0.0.1:8000/v1", "SCRIPTED_API_KEY", "json_schema")
-KEYLESS = Provider("local", "http://127.0.0.1:11434/v1", None, "json_schema")
+LOCAL = Endpoint("openai/tiny:1b", "http://127.0.0.1:8000/v1", "SCRIPTED_API_KEY")
+KEYLESS = Endpoint("openai/tiny:1b", "http://127.0.0.1:11434/v1", None)
 TINY = ModelEntry(name="tiny", model="tiny:1b", engine="ollama", context=2048, tokenizer="org/tiny")
 REPO = ModelEntry(name="repo", model="org/repo", engine="vllm", gpu="L4", context=2048)
 RECORDED = Path(__file__).parent / "fixtures" / "guidellm_report.json"
@@ -83,7 +82,7 @@ async def test_the_key_reaches_guidellm_in_its_environment_and_nowhere_else(
     assert "scripted-secret" not in json.dumps(call["arguments"]) + call["scenario"]
 
 
-async def test_a_keyless_provider_gives_guidellm_no_key(guidellm: GuidellmCalls) -> None:
+async def test_a_keyless_endpoint_gives_guidellm_no_key(guidellm: GuidellmCalls) -> None:
     await bench(KEYLESS, TINY)
 
     assert guidellm()[0]["key"] is None
@@ -96,7 +95,7 @@ async def test_guidellm_runs_the_fixed_workload_on_the_entry(
     await bench(KEYLESS, model)
 
     spec = json.loads(guidellm()[0]["scenario"])["spec"]
-    assert (spec["backend"]["target"], spec["backend"]["model"]) == (KEYLESS.base_url, model.model)
+    assert (spec["backend"]["target"], spec["backend"]["model"]) == (KEYLESS.api_base, model.model)
     assert spec["tokenizer"]["model"] == tokenizer
     assert spec["profile"] == {"kind": "concurrent", "streams": CONCURRENCY}
     assert {"kind": "max_requests", "count": REQUESTS} in spec["constraints"]
@@ -153,11 +152,11 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def test_a_keyless_provider_sends_no_key_header() -> None:
+def test_a_keyless_endpoint_sends_no_key_header() -> None:
     assert key_headers(KEYLESS) == {}
 
 
-def test_a_provider_whose_key_variable_is_unset_is_an_error(
+def test_an_endpoint_whose_key_variable_is_unset_is_an_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("SCRIPTED_API_KEY", raising=False)
@@ -199,20 +198,20 @@ MOCK = ModelEntry(
 
 
 @pytest.fixture
-def keyed_mock(monkeypatch: pytest.MonkeyPatch) -> Iterator[Provider]:
+def keyed_mock(monkeypatch: pytest.MonkeyPatch) -> Iterator[Endpoint]:
     """GuideLLM's mock server on loopback, refusing any request without `MOCK_API_KEY`."""
     monkeypatch.setenv("MOCK_API_KEY", "mock-secret")
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     server = subprocess.Popen([sys.executable, "-c", KEYED_MOCK_SERVER, str(port)])
-    provider = Provider("mock", f"http://127.0.0.1:{port}/v1", "MOCK_API_KEY", "json_schema")
+    endpoint = Endpoint("openai/mock", f"http://127.0.0.1:{port}/v1", "MOCK_API_KEY")
     try:
         deadline = time.monotonic() + 60
-        while not _answers(f"{provider.base_url}/models"):
+        while not _answers(f"{endpoint.api_base}/models"):
             assert time.monotonic() < deadline, "the mock server did not start"
             time.sleep(0.5)
-        yield provider
+        yield endpoint
     finally:
         server.terminate()
         server.wait()
@@ -227,7 +226,7 @@ def _answers(url: str) -> bool:
 
 @pytest.mark.live
 async def test_a_live_bench_measures_the_rate_the_keyed_server_serves(
-    keyed_mock: Provider,
+    keyed_mock: Endpoint,
 ) -> None:
     result = await bench(keyed_mock, MOCK)
 
@@ -239,7 +238,7 @@ async def test_a_live_bench_measures_the_rate_the_keyed_server_serves(
 
 @pytest.mark.live
 async def test_a_live_bench_with_the_wrong_key_is_a_bench_error(
-    keyed_mock: Provider, monkeypatch: pytest.MonkeyPatch
+    keyed_mock: Endpoint, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("MOCK_API_KEY", "wrong-secret")
 

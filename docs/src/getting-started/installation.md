@@ -36,7 +36,7 @@ python -c "import swiftarena; print(swiftarena.__version__)"
 
 ## Optional extras
 
-The core install covers labeling with any OpenAI-compatible model and the
+The core install covers labeling with any model that LiteLLM reaches and the
 Docker sandbox. Extras add the SDKs that other connectors need.
 
 | Extra | Adds | Needed for |
@@ -59,7 +59,7 @@ Some connectors drive a tool that pip doesn't install:
 
 | Tool | Used by |
 |---|---|
-| [Ollama](https://ollama.com) | the `ollama` provider, for local models on a CPU or a Mac |
+| [Ollama](https://ollama.com) | `ollama_chat/` model strings and Ollama entries, for local models on a CPU or a Mac |
 | [Docker](https://docs.docker.com/engine/install/) with Compose | `DockerSandbox` and `ComposeTarget` |
 | A GPU host with the NVIDIA Container Toolkit | `ComposeTarget` with vLLM |
 

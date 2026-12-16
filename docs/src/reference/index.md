@@ -7,7 +7,7 @@ explains how the pieces fit together.
 | Page | Package | Holds |
 |---|---|---|
 | [Types, errors, and specs](types.md) | `swiftarena` | Items, messages, outputs, the error tree, component specs, retry policy |
-| [Backends](backends.md) | `swiftarena.backends` | `Backend`, `OpenAIBackend`, providers |
+| [Backends](backends.md) | `swiftarena.backends` | `Backend`, `LiteLLMBackend`, its strategies |
 | [Sources](sources.md) | `swiftarena.sources` | `ItemSource`, `JsonlSource` |
 | [Sandboxes](sandboxes.md) | `swiftarena.sandboxes` | `Sandbox` and the Docker, Modal, and Fargate sandboxes |
 | [Serving](serving.md) | `swiftarena.serving` | `DeployTarget`, `ComposeTarget`, the model registry, benchmarks |

@@ -1,9 +1,11 @@
 import asyncio
 import ipaddress
 import logging
+import os
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AsyncExitStack
+from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 from typing import Literal, Self
@@ -20,8 +22,7 @@ from pydantic import (
     model_validator,
 )
 
-from swiftarena.backends.openai import OpenAIBackend
-from swiftarena.backends.providers import Provider
+from swiftarena.backends.litellm import Completion, LiteLLMBackend
 from swiftarena.components import ComponentSpec
 from swiftarena.connectors import RetryPolicy
 from swiftarena.errors import BackendError, SwiftArenaError
@@ -95,7 +96,16 @@ def load_models(path: str | Path) -> Mapping[str, ModelEntry]:
     return MappingProxyType(entries)
 
 
-Bench = Callable[[Provider, ModelEntry], Awaitable[BenchResult]]
+@dataclass(frozen=True)
+class Endpoint:
+    """A served model as `LiteLLMBackend` calls it: the model string, base URL, and key variable."""
+
+    model: str
+    api_base: str
+    api_key_env: str | None
+
+
+Bench = Callable[[Endpoint, ModelEntry], Awaitable[BenchResult]]
 
 
 class DeployError(SwiftArenaError):
@@ -118,34 +128,38 @@ class DeployTarget(ABC):
         *,
         ready_timeout: float = 1800.0,
         http_client: httpx2.AsyncClient | None = None,
+        completion: Completion | None = None,
         bench: Bench = bench,
     ) -> None:
         self.ready_timeout = float(ready_timeout)
         self.http_client = http_client
+        self.completion = completion
         self.bench = bench
 
     def render(self, model: ModelEntry) -> Mapping[str, str]:
         """The files that serve `model`, by path; they name credentials and never hold one."""
         return MappingProxyType(dict(self._render(model)))
 
-    async def deploy(self, model: ModelEntry) -> Provider:
+    async def deploy(self, model: ModelEntry) -> Endpoint:
         """Serve `model`, pass the gates, and return its endpoint; any failure tears it down."""
         files = self.render(model)
         try:
             await self._apply(model, files)
-            provider = await self._endpoint(model)
+            endpoint = await self._endpoint(model)
+            if endpoint.api_key_env is not None and not os.environ.get(endpoint.api_key_env):
+                raise DeployError(f"set {endpoint.api_key_env} to the key the engine serves with")
             async with AsyncExitStack() as stack:
                 http = self.http_client
                 if http is None:
                     http = await stack.enter_async_context(httpx2.AsyncClient())
-                await _wait_until_listed(http, provider, model, self.ready_timeout)
-                await _refuses_anonymous(http, provider)
-                await _passes_contract(http, provider, model)
-                await _meets_baseline(self.bench, provider, model)
+                await _wait_until_listed(http, endpoint, model, self.ready_timeout)
+                await _refuses_anonymous(http, endpoint)
+                await _passes_contract(endpoint, self.completion)
+                await _meets_baseline(self.bench, endpoint, model)
         except BaseException:
             await self._destroy(model)
             raise
-        return provider
+        return endpoint
 
     async def teardown(self, model: ModelEntry) -> None:
         """Remove what this target created for `model`; with nothing deployed, do nothing."""
@@ -163,7 +177,7 @@ class DeployTarget(ABC):
         """Create or update what serves `model` from `files`, named so `_destroy` finds it."""
 
     @abstractmethod
-    async def _endpoint(self, model: ModelEntry) -> Provider:
+    async def _endpoint(self, model: ModelEntry) -> Endpoint:
         """Where `model` is served and which env var holds its key, read from what is running."""
 
     @abstractmethod
@@ -180,24 +194,24 @@ class _Models(BaseModel):
 
 
 async def _wait_until_listed(
-    http: httpx2.AsyncClient, provider: Provider, model: ModelEntry, timeout: float
+    http: httpx2.AsyncClient, endpoint: Endpoint, model: ModelEntry, timeout: float
 ) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
-    while not await _lists(http, provider, model):
+    while not await _lists(http, endpoint, model):
         remaining = deadline - loop.time()
         if remaining <= 0:
-            raise DeployError(f"{provider.base_url} did not list {model.model} in {timeout:g} s")
+            raise DeployError(f"{endpoint.api_base} did not list {model.model} in {timeout:g} s")
         await asyncio.sleep(min(_POLL_S, remaining))
 
 
-async def _lists(http: httpx2.AsyncClient, provider: Provider, model: ModelEntry) -> bool:
+async def _lists(http: httpx2.AsyncClient, endpoint: Endpoint, model: ModelEntry) -> bool:
     try:
-        response = await http.get(f"{provider.base_url}/models", headers=key_headers(provider))
+        response = await http.get(f"{endpoint.api_base}/models", headers=key_headers(endpoint))
     except httpx2.TransportError:
         return False
     if response.status_code in (401, 403):
-        raise DeployError(f"{provider.base_url} refused the key in {provider.api_key_env}")
+        raise DeployError(f"{endpoint.api_base} refused the key in {endpoint.api_key_env}")
     if response.status_code != 200:
         return False
     try:
@@ -207,18 +221,18 @@ async def _lists(http: httpx2.AsyncClient, provider: Provider, model: ModelEntry
     return model.model in {entry.id for entry in listed.data}
 
 
-async def _refuses_anonymous(http: httpx2.AsyncClient, provider: Provider) -> None:
-    if provider.api_key_env is None:
-        if not _is_loopback(provider.base_url):
+async def _refuses_anonymous(http: httpx2.AsyncClient, endpoint: Endpoint) -> None:
+    if endpoint.api_key_env is None:
+        if not _is_loopback(endpoint.api_base):
             raise GateError(
-                "anonymous", f"{provider.base_url} takes no key, so it must be on loopback"
+                "anonymous", f"{endpoint.api_base} takes no key, so it must be on loopback"
             )
         return
     probes = [
-        http.build_request("GET", f"{provider.base_url}/models"),
+        http.build_request("GET", f"{endpoint.api_base}/models"),
         http.build_request(
             "POST",
-            f"{provider.base_url}/chat/completions",
+            f"{endpoint.api_base}/chat/completions",
             json={"model": "any", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1},
         ),
     ]
@@ -240,8 +254,14 @@ def _is_loopback(url: str) -> bool:
         return False
 
 
-async def _passes_contract(http: httpx2.AsyncClient, provider: Provider, model: ModelEntry) -> None:
-    backend = OpenAIBackend(model.model, provider=provider, http_client=http, retry=_CONTRACT_RETRY)
+async def _passes_contract(endpoint: Endpoint, completion: Completion | None) -> None:
+    backend = LiteLLMBackend(
+        endpoint.model,
+        api_base=endpoint.api_base,
+        api_key_env=endpoint.api_key_env,
+        retry=_CONTRACT_RETRY,
+        completion=completion,
+    )
     try:
         output = await backend.complete(PROBE, ProbeReply)
     except BackendError as error:
@@ -250,9 +270,9 @@ async def _passes_contract(http: httpx2.AsyncClient, provider: Provider, model: 
         raise GateError("contract", "a structured call reported no output tokens")
 
 
-async def _meets_baseline(bench: Bench, provider: Provider, model: ModelEntry) -> None:
+async def _meets_baseline(bench: Bench, endpoint: Endpoint, model: ModelEntry) -> None:
     try:
-        result = await bench(provider, model)
+        result = await bench(endpoint, model)
     except BenchError as error:
         raise GateError("bench", str(error)) from error
     measured = result.output_tokens_per_s

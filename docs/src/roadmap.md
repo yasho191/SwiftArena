@@ -9,8 +9,8 @@ the judges, the labeler, and the trust checks on top of them. Text comes first:
 prompt and response pairs, then LLM agent trajectories.
 
 SwiftArena integrates with the ecosystem instead of rebuilding it. TRL, verl,
-and the `verifiers` library run environments and training, LiteLLM reaches the
-providers we don't connect natively, and vLLM and Ollama serve open models.
+and the `verifiers` library run environments and training, LiteLLM reaches
+every model provider, and vLLM and Ollama serve open models.
 [Design](design.md) defines the abstractions every PR below builds on.
 
 ## Landing order
@@ -27,7 +27,7 @@ providers we don't connect natively, and vLLM and Ollama serve open models.
 | 0.8 | `docs: README, site, and connector guide for the new API` | 0.7 |
 | I.1 | `feat(serving): DeployTarget, models.yaml, ComposeTarget` | 0.7 |
 | I.2 | `test(contract): provider contract suite in CI` | 0.3, I.1 |
-| N.1 | `feat(backends): LiteLLMBackend` | I.2 |
+| N.1 | `feat(backends): replace OpenAIBackend with LiteLLMBackend` | I.2 |
 | I.3 | `feat(serving): AwsTarget` | I.2 |
 | I.4 | `feat(serving): ModalTarget` | I.2 |
 | S.1 | `feat(sandboxes): Sandbox base, contract suite, DockerSandbox` | 0.7 |
@@ -87,6 +87,11 @@ so the second to merge resolves those small unions.
 - [x] Unit: retry counts per error type, `OutputParseError` on schema mismatch, `build(c.spec())` round-trips and contains no secret. Live: n/a. Perf: n/a.
 
 ### 0.3 OpenAIBackend
+
+Superseded by [N.1](#n1-replace-openaibackend-with-litellmbackend), which
+replaced `OpenAIBackend`, `Provider`, and `PROVIDERS` with `LiteLLMBackend`. The
+strategy table and the error mapping carried over.
+
 - [x] Files: `swiftarena/backends/{openai,providers}.py`, tests.
 - [x] Change: strategy table (`json_schema`, `json_object`, `tool_call`), `Provider`, `PROVIDERS` with `openai` only (others enter with I.2), error mapping.
 - [x] Result: one class reaches any OpenAI-compatible endpoint.
@@ -139,24 +144,24 @@ so the second to merge resolves those small unions.
 ### I.1 Deploy targets and the local stack
 - [x] Files: `swiftarena/serving/{__init__,base,compose,bench}.py`, `infra/models.yaml`, `infra/.env.example`, `swiftarena/testing/serving.py`, `swiftarena/testing/contracts/target.py`, `scripts/render_golden.py`, `.github/workflows/live.yml`, tests with golden rendered files.
 - [x] Change: `DeployTarget` with the render, apply, and gate template; `ModelEntry` read from `models.yaml`; `ComposeTarget` for vLLM (GPU) and Ollama (CPU/Mac); `ScriptedTarget` and the deploy target contract.
-- [x] Result: `ComposeTarget().deploy(model)` serves a registered model on `127.0.0.1`, with engine API keys from the environment or `.env`, and returns a `Provider`.
+- [x] Result: `ComposeTarget().deploy(model)` serves a registered model on `127.0.0.1`, with engine API keys from the environment or `.env`, and returns a `Provider` (an `Endpoint` since N.1).
 - [x] Unit: rendered compose files match the golden files; a target whose endpoint answers an anonymous request fails the gate and is torn down; each other gate failure, a failed apply, and a cancelled deploy are torn down too.
-- [x] Live: deploy, then the gates pass: anonymous refused (keyed) or loopback (Ollama), a keyed structured call through `OpenAIBackend`, the GuideLLM bench. `ss` shows only `127.0.0.1` listeners, and teardown leaves nothing behind. The `serving-compose` job runs it with Ollama; vLLM needs a GPU and is golden-tested only. The same job runs the keyed bench against GuideLLM's mock server behind key auth, so the key path runs even though Ollama is keyless.
+- [x] Live: deploy, then the gates pass: anonymous refused (keyed) or loopback (Ollama), a keyed structured call through `OpenAIBackend` (`LiteLLMBackend` since N.1), the GuideLLM bench. `ss` shows only `127.0.0.1` listeners, and teardown leaves nothing behind. The `serving-compose` job runs it with Ollama; vLLM needs a GPU and is golden-tested only. The same job runs the keyed bench against GuideLLM's mock server behind key auth, so the key path runs even though Ollama is keyless.
 - [x] Perf: GuideLLM's output tokens/s for the fixed `bench` workload, per model, recorded in `models.yaml`. Entries start without one: the first deploy logs the rate with its time to first token and inter-token latency, and the entry records the rate.
 
 ### I.2 Provider contract suite
 - [x] Files: `swiftarena/testing/contracts/backend.py`, `tests/contract/`, `.github/workflows/contract.yml`, `swiftarena/backends/providers.py`, `scripts/render_providers.py`.
-- [x] Change: `BackendContract`, whose `connector` takes a fault to inject, and the parametrized live runs. `PROVIDERS` gains `ollama` on `json_schema`. Hosted providers (Groq, Together, OpenRouter, Gemini) are candidates until their run passes.
+- [x] Change: `BackendContract`, whose `connector` takes a fault to inject, and the parametrized live runs. `PROVIDERS` gains `ollama` on `json_schema` (N.1 replaced `PROVIDERS` with the cases in `tests/contract/cases.yaml`). Hosted providers (Groq, Together, OpenRouter, Gemini) are candidates until their run passes.
 - [x] Result: the compatibility table in the README is generated from recorded passing runs.
 - [x] Unit: the suite passes offline on `OpenAIBackend` for each strategy, and on the connector guide's skeleton. A failed, incomplete, or unregistered case is never recorded, and `--check` fails on a stale table or run.
 - [ ] Live: Ollama in CI on every PR; hosted providers nightly with secrets. Record the first passing runs with `scripts/render_providers.py`.
 
-### N.1 LiteLLMBackend
-- [ ] Files: `swiftarena/backends/litellm.py`, the `litellm` extra and its mypy override, the `litellm_backend` entry in `BUILTINS`, contract entries, tests.
-- [ ] Change: `LiteLLMBackend(model)` calls LiteLLM's async completion. It asks for the output schema as a response format where LiteLLM reports that the model supports one, and otherwise uses JSON mode with the schema in the prompt. LiteLLM's errors map into the shared tree. One connector reaches Anthropic, Bedrock, Vertex, Azure, and the rest, so we write no native backends.
-- [ ] Result: any provider LiteLLM supports passes through the same retries, parsing, and records as `OpenAIBackend`.
-- [ ] Unit: `BackendContract` passes offline with LiteLLM's mock responses for each strategy; 429 retried, 401 not retried, bad JSON raises `OutputParseError`.
-- [ ] Live: the contract suite against Ollama through LiteLLM in CI, and hosted providers nightly with secrets. Bedrock uses the standard AWS credential chain with a least-privilege `bedrock:InvokeModel` policy.
+### N.1 Replace OpenAIBackend with LiteLLMBackend
+- [x] Files: `swiftarena/backends/litellm.py`, which replaces `openai.py` and `providers.py`; `Endpoint` in `swiftarena/serving/base.py`; `swiftarena/testing/serving.py`; `swiftarena/testing/contracts/`; `tests/contract/cases.yaml`; `scripts/render_providers.py`; `scripts/check_docs.py`; `.github/workflows/contract.yml`; `litellm` and `httpx2` as core dependencies in place of `openai`; the `litellm_backend` entry in `BUILTINS`; tests and docs.
+- [x] Change: `LiteLLMBackend(model, *, api_base, api_key_env, strategy)` implements `Backend` on LiteLLM's async completion, with 0.3's strategy table, and the strategy is named in the spec, not detected. `drop_params` stays off and LiteLLM makes no retries, so `RetryPolicy` is the only retry loop. LiteLLM's exceptions map into the shared tree. Keys are read by variable name at call time, and an echoed key is redacted from errors. `DeployTarget.deploy` returns an `Endpoint`, and its structured-call gate goes through `LiteLLMBackend`. `OpenAIBackend`, `Provider`, `PROVIDERS`, and the `openai` dependency are gone.
+- [x] Result: any provider LiteLLM supports passes through the same retries, parsing, and records. Provider compatibility is a list of model strings and the LiteLLM version each passed on.
+- [x] Unit: real LiteLLM against a loopback server checks the request body per strategy; 429 retried; 5xx, 408, 409, and a refused connection transient with no LiteLLM retries; other 4xx not retried; bad JSON raises `OutputParseError`; an unsupported parameter fails before any request; no key from the environment reaches a keyless server. `BackendContract` and `DeployTargetContract` pass offline through LiteLLM's mock response, for each strategy and on the connector guide's skeletons. A keyed deploy with its key variable unset raises `DeployError` and is torn down.
+- [ ] Live: the contract suite on both Ollama cases, deployed by `ComposeTarget`, in CI on every push, and the hosted cases nightly with secrets. The Ollama pass recorded against `OpenAIBackend` was dropped, so every case shows "not yet run" until CI records a pass on LiteLLM.
 - [ ] Perf: n/a, dominated by the provider.
 
 ### I.3 AWS, I.4 Modal
@@ -240,7 +245,7 @@ Domain packs are code judges in SwiftAnnotate. Math (`math_equivalent` via sympy
 
 Deferred until the R-track ships. Each modality adds one content part and its tasks. The core doesn't change.
 
-- **M.1 Images.** `ImagePart`, data-URL encoding in `OpenAIBackend`, and the v0.1 captioning and classification tasks ported. Live: caption and classify `tests/images/` through a local Ollama vision model.
+- **M.1 Images.** `ImagePart`, data-URL encoding in `LiteLLMBackend`, and the v0.1 captioning and classification tasks ported. Live: caption and classify `tests/images/` through a local Ollama vision model.
 - **M.2 Audio.** `AudioPart` and transcription and audio-QA judges.
 - **M.3 Video.** `VideoPart`, frame sampling, and video caption judges.
 

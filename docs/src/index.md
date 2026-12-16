@@ -43,8 +43,8 @@ judges, on record and checked before your trainer optimizes against them.
 
     ---
 
-    Hosted or self-hosted, through any OpenAI-compatible API, with providers
-    proven by contract runs in CI.
+    Hosted or self-hosted, through LiteLLM, with each model string's contract
+    run in CI and the LiteLLM version it passed on.
 
     [:octicons-arrow-right-24: Model providers](guides/providers.md)
 

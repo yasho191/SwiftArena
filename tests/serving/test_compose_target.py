@@ -12,9 +12,8 @@ import httpx2
 import pytest
 import yaml
 
-from swiftarena.backends import Provider
 from swiftarena.components import build
-from swiftarena.serving import DeployError, Engine, GateError, ModelEntry, load_models
+from swiftarena.serving import DeployError, Endpoint, Engine, GateError, ModelEntry, load_models
 from swiftarena.serving.compose import ENGINES, ComposeTarget
 from swiftarena.testing.contracts import DeployTargetContract
 from swiftarena.testing.contracts.target import MakeTarget
@@ -133,6 +132,7 @@ def serving(model: ModelEntry, engine: ScriptedEngine) -> ComposeTarget:
     engine.served.add(model.model)
     return ComposeTarget(
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(engine.answer)),
+        completion=engine.complete,
         bench=ScriptedBench(),
     )
 
@@ -147,10 +147,10 @@ async def test_a_deploy_drives_compose_on_the_entry_project_and_returns_its_port
     model = MODELS["qwen-05b"]
     target = serving(model, ScriptedEngine(api_key_env=None))
 
-    provider = await target.deploy(model)
+    endpoint = await target.deploy(model)
 
     calls = docker()
-    assert provider == Provider("ollama", "http://127.0.0.1:11434/v1", None, "json_schema")
+    assert endpoint == Endpoint("openai/qwen2.5:0.5b", "http://127.0.0.1:11434/v1", None)
     assert all(call["arguments"][:5] == project_arguments("qwen-05b") for call in calls)
     assert all(call["stdin"] == target.render(model)["compose.yaml"] for call in calls)
     assert ["ollama", "pull", "qwen2.5:0.5b"] in [call["arguments"][-3:] for call in calls]
@@ -233,9 +233,9 @@ def listening_addresses(port: int) -> list[str]:
 async def test_a_live_deploy_listens_on_loopback_only() -> None:
     model = MODELS["qwen-05b"]
     target = ComposeTarget()
-    provider = await target.deploy(model)
+    endpoint = await target.deploy(model)
     try:
-        port = urlsplit(provider.base_url).port
+        port = urlsplit(endpoint.api_base).port
         assert port is not None
         addresses = listening_addresses(port)
     finally:

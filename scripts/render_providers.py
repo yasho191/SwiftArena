@@ -1,8 +1,9 @@
-"""Render the README's provider table from `PROVIDERS` and the passing contract runs on record.
+"""Render the README's provider table from the contract cases and their passing runs on record.
 
-The table has a row per `PROVIDERS` entry. A row shows a contract run only when
-tests/contract/passed.json holds a passing run of exactly that entry, so the table never claims
-a run that didn't happen.
+The table has a row per case in tests/contract/cases.yaml: a LiteLLM model string and the other
+`LiteLLMBackend` arguments it runs with. A row shows a contract run only when
+tests/contract/passed.json holds a passing run of exactly that case, with the LiteLLM version it
+passed on, so the table never claims a run that didn't happen.
 
     python scripts/render_providers.py               rewrite the table in README.md
     python scripts/render_providers.py --check       fail when the table or a recorded run is stale
@@ -10,13 +11,14 @@ a run that didn't happen.
 
 `--record` reads the JUnit reports in DIR, which the contract workflow writes with
 `pytest -m live tests/contract --junitxml DIR/NAME.xml -o junit_family=xunit1`. A case passes when
-it ran every `BackendContract` test and none failed. Only a registered provider's pass is added,
-with the GitHub Actions run that passed it, so `--record` runs only in CI. To record a run, copy
+it ran every `BackendContract` test and none failed. Only a listed case's pass is added, with the
+GitHub Actions run that passed it, so `--record` runs only in CI. To record a run, copy
 `passed.json` from the workflow's `contract-results` artifact over tests/contract/passed.json, and
 run this script to rewrite the table.
 """
 
 import argparse
+import json
 import os
 import sys
 from collections import defaultdict
@@ -24,13 +26,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from xml.etree import ElementTree
 
-from pydantic import BaseModel, ConfigDict, TypeAdapter
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
-from swiftarena.backends import PROVIDERS, Provider
+from swiftarena.backends import StructuredOutput
 from swiftarena.testing.contracts import BackendContract
 
 ROOT = Path(__file__).parent.parent
 README = ROOT / "README.md"
+CASES = ROOT / "tests" / "contract" / "cases.yaml"
 PASSED = ROOT / "tests" / "contract" / "passed.json"
 START = "<!-- --8<-- [start:providers] -->\n"
 END = "<!-- --8<-- [end:providers] -->"
@@ -39,22 +43,40 @@ CONTRACT_TESTS = frozenset(name for name in dir(BackendContract) if name.startsw
 
 
 class Case(BaseModel):
-    """What a contract run called: the provider as it ran and the model."""
+    """A contract case: the arguments of one `LiteLLMBackend`, with its defaults filled in."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    provider: Provider
     model: str
+    api_base: str | None = None
+    api_key_env: str | None = None
+    strategy: StructuredOutput = "json_schema"
+    params: dict[str, JsonValue] = Field(default_factory=dict)
 
 
-class ContractRun(Case):
+class Recorded(BaseModel):
+    """A case as a contract run recorded it, with the LiteLLM version it ran on."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    case: Case
+    litellm: str
+
+
+class ContractRun(Recorded):
     """A case that passed every contract test, on `date`, in the GitHub Actions run at `run`."""
 
     date: str
     run: str
 
 
+GROUPS = TypeAdapter(dict[str, list[Case]])
 RUNS = TypeAdapter(list[ContractRun])
+
+
+def load_cases() -> list[Case]:
+    groups = GROUPS.validate_python(yaml.safe_load(CASES.read_text(encoding="utf-8")))
+    return [case for cases in groups.values() for case in cases]
 
 
 def load_runs() -> list[ContractRun]:
@@ -62,26 +84,27 @@ def load_runs() -> list[ContractRun]:
 
 
 def dump_runs(runs: list[ContractRun]) -> str:
-    ordered = sorted(runs, key=lambda run: run.provider.name)
+    ordered = sorted(runs, key=lambda run: run.case.model)
     return RUNS.dump_json(ordered, indent=2).decode() + "\n"
 
 
-def table(runs: list[ContractRun]) -> str:
+def table(cases: list[Case], runs: list[ContractRun]) -> str:
     rows = [
-        "| Provider | Base URL | Key variable | Structured output | Contract run |",
-        "|---|---|---|---|---|",
+        "| Model | API base | Key variable | Strategy | Params | Contract run |",
+        "|---|---|---|---|---|---|",
     ]
-    for name, provider in sorted(PROVIDERS.items()):
-        run = next((run for run in runs if run.provider == provider), None)
-        key = f"`{provider.api_key_env}`" if provider.api_key_env else "none"
+    for case in cases:
+        run = next((run for run in runs if run.case == case), None)
+        api_base = f"`{case.api_base}`" if case.api_base else "LiteLLM's default"
+        key = f"`{case.api_key_env}`" if case.api_key_env else "none"
+        params = f"`{json.dumps(case.params)}`" if case.params else "none"
         status = (
-            f"passed with `{run.model}` on {run.date} ([run]({run.run}))"
+            f"passed on LiteLLM {run.litellm} on {run.date} ([run]({run.run}))"
             if run
-            else "unverified: no passing run recorded"
+            else "not yet run"
         )
         rows.append(
-            f"| `{name}` | `{provider.base_url}` | {key} | `{provider.structured_output}` "
-            f"| {status} |"
+            f"| `{case.model}` | {api_base} | {key} | `{case.strategy}` | {params} | {status} |"
         )
     return "\n".join(rows) + "\n"
 
@@ -101,7 +124,7 @@ def outcome_of(testcase: ElementTree.Element) -> str:
     return "skipped" if "skipped" in tags else "passed"
 
 
-def passing_cases(reports: Path) -> list[Case]:
+def passing_runs(reports: Path) -> list[Recorded]:
     outcomes: defaultdict[str, list[tuple[str, str]]] = defaultdict(list)
     for report in sorted(reports.glob("*.xml")):
         for testcase in ElementTree.parse(report).iter("testcase"):
@@ -115,11 +138,11 @@ def passing_cases(reports: Path) -> list[Case]:
             test = testcase.get("name", "").partition("[")[0]
             outcomes[recorded[0]].append((test, outcome_of(testcase)))
     passing = []
-    for case, results in outcomes.items():
+    for recorded_run, results in outcomes.items():
         ran = {test for test, _ in results}
         seen = {outcome for _, outcome in results}
         if ran >= CONTRACT_TESTS and "failed" not in seen and "passed" in seen:
-            passing.append(Case.model_validate_json(case))
+            passing.append(Recorded.model_validate_json(recorded_run))
     return passing
 
 
@@ -133,29 +156,33 @@ def record(reports: Path) -> int:
     run_url = "{GITHUB_SERVER_URL}/{GITHUB_REPOSITORY}/actions/runs/{GITHUB_RUN_ID}".format_map(
         os.environ
     )
-    runs = {run.provider.name: run for run in load_runs()}
-    for case in passing_cases(reports):
-        name = case.provider.name
-        if PROVIDERS.get(name) != case.provider:
-            print(f"{name} passed on {case.model} but is not in PROVIDERS", file=sys.stderr)
+    cases = load_cases()
+    runs = {run.case.model_dump_json(): run for run in load_runs()}
+    for passed in passing_runs(reports):
+        model = passed.case.model
+        if passed.case not in cases:
+            print(f"{model} passed but matches no case in {CASES.name}", file=sys.stderr)
             continue
         date = datetime.now(UTC).date().isoformat()
-        runs[name] = ContractRun(provider=case.provider, model=case.model, date=date, run=run_url)
-        print(f"{name} passed on {case.model}", file=sys.stderr)
+        runs[passed.case.model_dump_json()] = ContractRun(
+            case=passed.case, litellm=passed.litellm, date=date, run=run_url
+        )
+        print(f"{model} passed on LiteLLM {passed.litellm}", file=sys.stderr)
     print(dump_runs(list(runs.values())), end="")
     return 0
 
 
 def check() -> int:
+    cases = load_cases()
     runs = load_runs()
     problems = [
-        f"{PASSED.name}: the {run.provider.name} run no longer matches its PROVIDERS entry; "
-        "remove it, and the next passing contract run records the entry again"
+        f"{PASSED.name}: the {run.case.model} run matches no case in {CASES.name}; remove it, "
+        "and the next passing contract run records the case again"
         for run in runs
-        if PROVIDERS.get(run.provider.name) != run.provider
+        if run.case not in cases
     ]
     readme = README.read_text(encoding="utf-8")
-    if with_table(readme, table(runs)) != readme:
+    if with_table(readme, table(cases, runs)) != readme:
         problems.append(f"{README.name}: the provider table is stale; run {Path(__file__).name}")
     for problem in problems:
         print(problem)
@@ -173,7 +200,7 @@ def main() -> int:
     if arguments.record:
         return record(arguments.record)
     readme = README.read_text(encoding="utf-8")
-    README.write_text(with_table(readme, table(load_runs())), encoding="utf-8")
+    README.write_text(with_table(readme, table(load_cases(), load_runs())), encoding="utf-8")
     print(f"rendered the provider table in {README.name}")
     return 0
 

@@ -1,8 +1,10 @@
 import json
 from pathlib import Path
+from typing import Any
 
-import httpx2
+import litellm
 import pytest
+from litellm import ModelResponse
 
 from swiftarena.annotate.annotators import RunContext, Score
 from swiftarena.annotate.errors import Undecidable
@@ -19,7 +21,7 @@ from swiftarena.annotate.tasks import (
     prompt_responses,
     regex_answer,
 )
-from swiftarena.backends import OpenAIBackend, Provider
+from swiftarena.backends import LiteLLMBackend
 from swiftarena.errors import OutputParseError
 from swiftarena.testing import ScriptedBackend
 from swiftarena.types import Message, PromptResponse
@@ -52,34 +54,17 @@ async def test_classifier_returns_a_label_from_the_set() -> None:
 
 
 async def test_classifier_sends_the_label_set_as_a_schema_enum() -> None:
-    bodies: list[dict[str, object]] = []
+    requests: list[dict[str, Any]] = []
 
-    def reply(request: httpx2.Request) -> httpx2.Response:
-        bodies.append(json.loads(request.content))
-        message = {"role": "assistant", "content": '{"label": "refusal"}'}
-        return httpx2.Response(
-            200,
-            json={
-                "id": "c",
-                "object": "chat.completion",
-                "created": 0,
-                "model": "m",
-                "choices": [{"index": 0, "finish_reason": "stop", "message": message}],
-            },
-        )
+    async def reply(**request: Any) -> ModelResponse:
+        requests.append(request)
+        return await litellm.acompletion(**request, mock_response='{"label": "refusal"}')
 
-    async with httpx2.AsyncClient(transport=httpx2.MockTransport(reply)) as client:
-        backend = OpenAIBackend(
-            "m",
-            provider=Provider("local", "http://inference.test/v1", None, "json_schema"),
-            http_client=client,
-        )
-        output = await TextClassifier(backend, LABELS).annotate(pair("No."), RunContext("p1"))
+    backend = LiteLLMBackend("openai/m", api_base="http://inference.test/v1", completion=reply)
+    output = await TextClassifier(backend, LABELS).annotate(pair("No."), RunContext("p1"))
 
     assert output.value.label == "refusal"
-    response_format = bodies[0]["response_format"]
-    assert isinstance(response_format, dict)
-    label_schema = response_format["json_schema"]["schema"]["properties"]["label"]
+    label_schema = requests[0]["response_format"]["json_schema"]["schema"]["properties"]["label"]
     assert label_schema["enum"] == LABELS
 
 

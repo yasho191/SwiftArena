@@ -1,11 +1,5 @@
 from swiftarena._version import __version__
-from swiftarena.backends import (
-    PROVIDERS,
-    Backend,
-    OpenAIBackend,
-    Provider,
-    StructuredOutput,
-)
+from swiftarena.backends import Backend, LiteLLMBackend, StructuredOutput
 from swiftarena.components import ComponentSpec, build
 from swiftarena.connectors import PerLoop, RetryPolicy
 from swiftarena.errors import (
@@ -32,6 +26,7 @@ from swiftarena.serving import (
     ComposeTarget,
     DeployError,
     DeployTarget,
+    Endpoint,
     GateError,
     ModelEntry,
     load_models,
@@ -48,7 +43,6 @@ from swiftarena.types import (
 )
 
 __all__ = [
-    "PROVIDERS",
     "Backend",
     "BackendError",
     "ComponentSpec",
@@ -56,6 +50,7 @@ __all__ = [
     "DeployError",
     "DeployTarget",
     "DockerSandbox",
+    "Endpoint",
     "FargateSandbox",
     "GateError",
     "Item",
@@ -66,16 +61,15 @@ __all__ = [
     "JsonDict",
     "JsonlSource",
     "Limits",
+    "LiteLLMBackend",
     "Message",
     "ModalSandbox",
     "ModelEntry",
-    "OpenAIBackend",
     "Output",
     "OutputCapture",
     "OutputParseError",
     "PerLoop",
     "PromptResponse",
-    "Provider",
     "RetryPolicy",
     "Row",
     "Sandbox",

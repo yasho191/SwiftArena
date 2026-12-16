@@ -7,8 +7,8 @@ as functions, so they are not checked. File names such as `README.md` are not na
 
 A checked name exists when its first part is in `swiftarena.__all__` or
 `swiftarena.annotate.__all__`, is a public attribute of a `swiftarena` module, is a builtin, or
-is the API-key variable of a registered provider or of a serving engine, and each later part is
-an attribute or field of the part before it.
+is the key variable of a contract case in tests/contract/cases.yaml or of a serving engine, and
+each later part is an attribute or field of the part before it.
 
 A name that doesn't exist passes only when its line, or the nearest heading above it, carries a
 phase marker: "Phase 1" to "Phase 4", a track PR such as "M.1" or "R.3", or a track such as
@@ -25,13 +25,16 @@ import re
 import sys
 from pathlib import Path
 
+import yaml
 from pydantic import BaseModel
 
 import swiftarena
 import swiftarena.annotate
 from swiftarena.serving.compose import ENGINES
 
-DESIGN = Path(__file__).parent.parent / "docs" / "src" / "design.md"
+ROOT = Path(__file__).parent.parent
+DESIGN = ROOT / "docs" / "src" / "design.md"
+CASES = ROOT / "tests" / "contract" / "cases.yaml"
 SPAN = re.compile(r"`([^`]+)`")
 NAME = re.compile(r"@?(?P<path>[A-Za-z_]\w*(?:\.\w+)*)(?:\(.*\))?")
 FILE = re.compile(r"\.(md|py|jsonl?|ya?ml|toml)$")
@@ -46,7 +49,9 @@ def code_names() -> dict[str, object]:
         names.update({name: value for name, value in vars(module).items() if name[0] != "_"})
     for package in (swiftarena, swiftarena.annotate):
         names.update({name: getattr(package, name) for name in package.__all__})
-    names.update({p.api_key_env: p for p in swiftarena.PROVIDERS.values() if p.api_key_env})
+    groups = yaml.safe_load(CASES.read_text(encoding="utf-8"))
+    cases = [case for group in groups.values() for case in group]
+    names.update({case["api_key_env"]: case for case in cases if case.get("api_key_env")})
     names.update({e.api_key_env: e for e in ENGINES.values() if e.api_key_env})
     names["swiftarena"] = swiftarena
     return names

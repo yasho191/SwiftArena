@@ -1,8 +1,8 @@
 # Serving open models
 
 `ComposeTarget` serves an open model with vLLM or Ollama in Docker Compose on
-your own machine. A deploy passes three gates before it returns a `Provider`
-that `OpenAIBackend` calls. This page covers describing the model, setting its
+your own machine. A deploy passes three gates before it returns an `Endpoint`
+that `LiteLLMBackend` calls. This page covers describing the model, setting its
 key, deploying, the gates, calling the model, and teardown.
 
 ## Before you start
@@ -115,7 +115,7 @@ needs no key. `infra/.env.example` names the keys, with no values:
 
 In a checkout, copy it to `.env`, which git ignores, and set `VLLM_API_KEY` to
 a long random value, such as the output of `openssl rand -hex 32`. Compose reads
-`.env` from the directory you deploy from, but the gates and `OpenAIBackend`
+`.env` from the directory you deploy from, but the gates and `LiteLLMBackend`
 read the key from the environment only, so export it too:
 
 ```bash
@@ -130,8 +130,9 @@ set -a; . ./.env; set +a
 
 ## Deploy
 
-`deploy` serves the entry, passes the gates, and returns the endpoint as a
-`Provider`:
+`deploy` serves the entry, passes the gates, and returns an `Endpoint`: the
+LiteLLM model string, the base URL, and the name of the key's environment
+variable, which are the arguments `LiteLLMBackend` takes:
 
 ```pyi
 import asyncio
@@ -139,12 +140,12 @@ import asyncio
 from swiftarena import ComposeTarget, load_models
 
 entry = load_models("infra/models.yaml")["qwen-05b"]
-provider = asyncio.run(ComposeTarget().deploy(entry))
-print(provider)
+endpoint = asyncio.run(ComposeTarget().deploy(entry))
+print(endpoint)
 ```
 
 ```text
-Provider(name='ollama', base_url='http://127.0.0.1:11434/v1', api_key_env=None, structured_output='json_schema')
+Endpoint(model='openai/qwen2.5:0.5b', api_base='http://127.0.0.1:11434/v1', api_key_env=None)
 ```
 
 `deploy` runs `docker compose up --detach --wait`, which waits for the engine's
@@ -155,9 +156,11 @@ The first deploy downloads the image and the weights, so it can take a while.
 Deploying an entry that is already running converges on it and returns the same
 endpoint.
 
-The `qwen-05b` deploy returns the same provider as `PROVIDERS["ollama"]`, so
-`provider="ollama"` reaches it too. The `qwen-7b` deploy returns
-`Provider(name='vllm', base_url='http://127.0.0.1:8000/v1', api_key_env='VLLM_API_KEY', structured_output='json_schema')`.
+The model string is `openai/` and the model's served id, at the engine's
+OpenAI-compatible `/v1` routes, because the gates and the bench call the same
+routes. The first `ollama` case of the provider contract suite is this
+endpoint. The `qwen-7b` deploy returns
+`Endpoint(model='openai/Qwen/Qwen2.5-7B-Instruct', api_base='http://127.0.0.1:8000/v1', api_key_env='VLLM_API_KEY')`.
 
 `ScriptedTarget`, from `swiftarena.testing.serving`, runs the same `deploy`
 template and gates against an in-memory engine, with a scripted bench. The
@@ -170,24 +173,24 @@ import asyncio
 from swiftarena.testing.serving import ScriptedTarget
 
 scripted = ScriptedTarget(api_key_env=None)
-provider = asyncio.run(scripted.deploy(entry))
-print(provider)
+endpoint = asyncio.run(scripted.deploy(entry))
+print(endpoint)
 ```
 
 ```text
-Provider(name='scripted', base_url='http://127.0.0.1:8000/v1', api_key_env=None, structured_output='json_schema')
+Endpoint(model='openai/qwen2.5:0.5b', api_base='http://127.0.0.1:8000/v1', api_key_env=None)
 ```
 
 ## Pass the deploy gates
 
 Once the endpoint lists the model, `deploy` runs three gates in order:
 
-1. **An anonymous request is refused.** When the provider names a key variable,
+1. **An anonymous request is refused.** When the endpoint names a key variable,
    an unkeyed `GET /models` and an unkeyed `POST /chat/completions` must both
    get a 401 or a 403. An engine without key auth, such as Ollama, passes only
    when the endpoint's host is a loopback IP address. `localhost` fails,
    because a hosts file can point it anywhere.
-2. **A keyed structured call works.** One call through `OpenAIBackend` must
+2. **A keyed structured call works.** One call through `LiteLLMBackend` must
    return a reply that fits a small schema, and report its output tokens.
 3. **The benchmark meets the baseline.** GuideLLM runs a fixed workload against
    the endpoint. The gate fails below 80% of the entry's
@@ -251,20 +254,24 @@ own baselines in your own file.
 
 ## Call the model
 
-Pass the returned provider to `OpenAIBackend`, with the entry's `model` as the
-model id:
+Pass the endpoint's fields to `LiteLLMBackend`:
 
 ```python
 from pydantic import BaseModel
 
-from swiftarena import Message, OpenAIBackend
+from swiftarena import LiteLLMBackend, Message
 
 
 class Answer(BaseModel):
     answer: int
 
 
-backend = OpenAIBackend(entry.model, provider=provider, http_client=scripted.http_client)
+backend = LiteLLMBackend(
+    endpoint.model,
+    api_base=endpoint.api_base,
+    api_key_env=endpoint.api_key_env,
+    completion=scripted.completion,
+)
 output = asyncio.run(backend.complete([Message.user("What is 2 + 2?")], Answer))
 print(output.value)
 ```
@@ -273,11 +280,10 @@ print(output.value)
 answer=4
 ```
 
-`http_client` routes the call to the scripted engine. Against a real deploy,
-leave it out: `OpenAIBackend(entry.model, provider=provider)`. On a vLLM deploy,
-the backend reads the key from `VLLM_API_KEY`, and its spec records the base URL
-and the variable's name, never the key. [Model providers](providers.md) covers
-the backend's other settings.
+`completion` routes the call to the scripted engine. Against a real deploy,
+leave it out. On a vLLM deploy, the backend reads the key from `VLLM_API_KEY`
+on each call, and its spec records the base URL and the variable's name, never
+the key. [Model providers](providers.md) covers the backend's other settings.
 
 ## Reach the model from another machine
 
@@ -288,7 +294,7 @@ deploy on port 8000 from your laptop, forward a local port over SSH:
 ssh -N -L 8000:127.0.0.1:8000 gpu-host
 ```
 
-On your laptop, call the provider that the deploy returned, at
+On your laptop, call the endpoint that the deploy returned, at
 `http://127.0.0.1:8000/v1`, with the same `VLLM_API_KEY` exported.
 
 !!! warning "Keep the port on loopback"

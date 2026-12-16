@@ -13,7 +13,7 @@ from swiftarena.annotate.tasks import (
     prompt_responses,
     regex_answer,
 )
-from swiftarena.backends import OpenAIBackend, Provider
+from swiftarena.backends import LiteLLMBackend
 from swiftarena.components import BUILTINS, Component, ComponentSpec, build, import_path, resolve
 from swiftarena.connectors import RetryPolicy
 from swiftarena.sandboxes import FargateSandbox
@@ -45,32 +45,34 @@ def nonempty(item: PromptResponse, *, minimum: int = 1) -> Score:
     return Score(value=float(len(item.response) >= minimum), reason="length")
 
 
-LOCAL = Provider("vllm-local", "http://127.0.0.1:8000/v1", None, "json_object")
+LOCAL = "http://127.0.0.1:8000/v1"
 
 BUILT_INS: list[Component] = [
     RetryPolicy(max_attempts=2, base_delay=0.5, max_delay=4),
-    LOCAL,
-    OpenAIBackend(
-        "qwen",
-        provider=LOCAL,
+    LiteLLMBackend(
+        "hosted_vllm/qwen",
+        api_base=LOCAL,
+        strategy="json_object",
         params={"temperature": 0.2},
         timeout=30,
         retry=RetryPolicy(max_attempts=2),
     ),
-    OpenAIBackend("qwen", provider=LOCAL, base_url="http://127.0.0.1:9000/v1"),
+    LiteLLMBackend("openai/qwen", api_base="http://127.0.0.1:9000/v1", api_key_env="VLLM_API_KEY"),
     nonempty.with_options(minimum=10),
     Tagger(ScriptedBackend([{"topic": "tides"}]), instructions="Name the topic in one word."),
     Labeler(
-        Tagger(OpenAIBackend("qwen", provider=LOCAL)),
+        Tagger(LiteLLMBackend("hosted_vllm/qwen", api_base=LOCAL)),
         TopicCheck(ScriptedBackend([{"value": 1, "reason": "ok"}])),
         threshold=0.7,
         max_attempts=2,
     ),
     Labeler(nonempty),
-    TextClassifier(OpenAIBackend("qwen", provider=LOCAL), ["yes", "no"]),
-    ClassificationValidator(OpenAIBackend("qwen", provider=LOCAL), instructions="Be strict."),
+    TextClassifier(LiteLLMBackend("hosted_vllm/qwen", api_base=LOCAL), ["yes", "no"]),
+    ClassificationValidator(
+        LiteLLMBackend("hosted_vllm/qwen", api_base=LOCAL), instructions="Be strict."
+    ),
     RubricJudge(
-        OpenAIBackend("qwen", provider=LOCAL),
+        LiteLLMBackend("hosted_vllm/qwen", api_base=LOCAL),
         {"accuracy": "Correct.", "tone": "Polite."},
         weights={"accuracy": 2},
     ),
@@ -141,17 +143,20 @@ def test_fingerprint_leaves_out_runtime_at_every_level() -> None:
     assert spec(1) != spec(2)
 
 
-def tagged(backend: OpenAIBackend | ScriptedBackend) -> Labeler[PromptResponse, Topic]:
+def tagged(backend: LiteLLMBackend | ScriptedBackend) -> Labeler[PromptResponse, Topic]:
     return Labeler(Tagger(backend))
 
 
 @pytest.mark.parametrize(
     ("before", "after"),
     [
-        (OpenAIBackend("qwen", provider=LOCAL), OpenAIBackend("qwen", provider=LOCAL, timeout=5)),
         (
-            OpenAIBackend("qwen", provider=LOCAL),
-            OpenAIBackend("qwen", provider=LOCAL, retry=RetryPolicy(max_attempts=1)),
+            LiteLLMBackend("hosted_vllm/qwen", api_base=LOCAL),
+            LiteLLMBackend("hosted_vllm/qwen", api_base=LOCAL, timeout=5),
+        ),
+        (
+            LiteLLMBackend("hosted_vllm/qwen", api_base=LOCAL),
+            LiteLLMBackend("hosted_vllm/qwen", api_base=LOCAL, retry=RetryPolicy(max_attempts=1)),
         ),
         (ScriptedBackend([{"topic": "tides"}]), ScriptedBackend([{"topic": "tides"}], latency=2)),
         (
@@ -159,10 +164,10 @@ def tagged(backend: OpenAIBackend | ScriptedBackend) -> Labeler[PromptResponse, 
             ScriptedBackend([{"topic": "tides"}], retry=RetryPolicy(max_attempts=1)),
         ),
     ],
-    ids=["timeout", "openai-retry", "latency", "scripted-retry"],
+    ids=["timeout", "litellm-retry", "latency", "scripted-retry"],
 )
 def test_runtime_settings_keep_the_fingerprint(
-    before: OpenAIBackend | ScriptedBackend, after: OpenAIBackend | ScriptedBackend
+    before: LiteLLMBackend | ScriptedBackend, after: LiteLLMBackend | ScriptedBackend
 ) -> None:
     assert after.spec() != before.spec()
     assert after.spec().fingerprint() == before.spec().fingerprint()
@@ -170,6 +175,8 @@ def test_runtime_settings_keep_the_fingerprint(
 
 
 def test_a_changed_model_changes_the_fingerprint() -> None:
-    qwen = tagged(OpenAIBackend("qwen", provider=LOCAL))
+    qwen = tagged(LiteLLMBackend("hosted_vllm/qwen", api_base=LOCAL))
 
-    assert tagged(OpenAIBackend("llama", provider=LOCAL)).fingerprint != qwen.fingerprint
+    assert (
+        tagged(LiteLLMBackend("hosted_vllm/llama", api_base=LOCAL)).fingerprint != qwen.fingerprint
+    )

@@ -27,14 +27,15 @@ jobs:
           cache: pip
       - run: pip install -e ".[dev]"
       - run: docker version && docker compose version
-      - name: Ollama, deployed by ComposeTarget on 127.0.0.1, on every run
+      - name: The ollama cases on qwen-05b, deployed by ComposeTarget on 127.0.0.1, on every run
         run: >-
           pytest -m live tests/contract -k TestOllama -v -rs
           --junitxml contract-results/ollama.xml -o junit_family=xunit1
-      - name: Hosted providers whose secret is set, nightly and on manual runs
+      - name: The hosted cases whose secret is set, nightly and on manual runs
         if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           TOGETHER_API_KEY: ${{ secrets.TOGETHER_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
@@ -42,7 +43,7 @@ jobs:
         run: >-
           pytest -m live tests/contract -k TestHosted -v -rs
           --junitxml contract-results/hosted.xml -o junit_family=xunit1
-      - name: Record each registered provider that passed, with this run
+      - name: Record each listed case that passed, with its LiteLLM version and this run
         if: ${{ !cancelled() }}
         run: |
           mkdir -p contract-results
