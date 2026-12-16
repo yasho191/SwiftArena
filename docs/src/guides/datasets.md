@@ -156,24 +156,16 @@ one of four:
 
 [Labeler](../design.md#labeler) in the design lists each record's fields.
 
-`LabelRecord` is the union of the four record types, so pydantic reads a line
-into the right one. A rerun can append a second record for an item, after a
-failure, so keep the last record for each id:
+`read_records` returns the latest record for each item id, as one of the four
+record types. A rerun can append a second record for an item after a failure,
+and the later record wins. It doesn't claim the directory or create anything, so
+it can read a run that is still writing. Like `label_dataset_sync`, it starts an
+event loop; in code that already runs one, `await store.latest()`:
 
 ```python
-from pydantic import TypeAdapter
+from swiftarena.annotate import Failed, Score, read_records
 
-from swiftarena.annotate import Failed, LabelRecord, Score
-
-parse_record = TypeAdapter(LabelRecord).validate_json
-
-
-def latest_records(run: str) -> dict[str, LabelRecord]:
-    lines = Path(run, "records.jsonl").read_text().splitlines()
-    return {record.item_id: record for record in map(parse_record, lines)}
-
-
-records = latest_records("runs/math")
+records = read_records(RunDirectory("runs/math"))
 rewards = {
     item_id: Score.model_validate(record.label).value
     for item_id, record in records.items()
@@ -280,7 +272,7 @@ Path("data.jsonl").write_text("".join(item.model_dump_json() + "\n" for item in 
 summary = label_dataset_sync(labeler, source, RunDirectory("runs/math"))
 
 print(summary)
-print(latest_records("runs/math")["sub"].label)
+print(read_records(RunDirectory("runs/math"))["sub"].label)
 ```
 
 ```text

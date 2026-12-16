@@ -21,7 +21,7 @@ from swiftarena.annotate.labeler import (
     Unvalidated,
 )
 from swiftarena.annotate.runner import RunSummary, label_dataset, label_dataset_sync
-from swiftarena.annotate.stores import RecordStore, RunDirectory, StoreHeader
+from swiftarena.annotate.stores import RecordStore, RunDirectory, StoreHeader, read_records
 from swiftarena.annotate.tasks import (
     Classification,
     ClassificationValidator,
@@ -70,5 +70,6 @@ __all__ = [
     "label_dataset",
     "label_dataset_sync",
     "prompt_responses",
+    "read_records",
     "regex_answer",
 ]

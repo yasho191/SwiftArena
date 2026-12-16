@@ -37,9 +37,11 @@ class RunDirectory(RecordStore):
         self._appender = self.records_file.open("ab")
 
     async def _records(self) -> AsyncIterator[LabelRecord]:
-        with self.records_file.open(encoding="utf-8") as lines:
+        with self.records_file.open("rb") as lines:
             for line in lines:
-                yield LABEL_RECORD.validate_json(line)
+                # A last line without its newline is a record that a writer hasn't finished.
+                if line.endswith(b"\n"):
+                    yield LABEL_RECORD.validate_json(line)
 
     async def _append(self, record: LabelRecord) -> None:
         self._appender.write(LABEL_RECORD.dump_json(record) + b"\n")

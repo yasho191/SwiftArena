@@ -1383,14 +1383,17 @@ class StoreHeader(BaseModel):        # labeler.json
 class RecordStore(ABC):
     async def open(self, fingerprint: str, spec: ComponentSpec) -> StoreHeader: ...   # template: claim, compare, then _open
     def existing(self) -> AsyncIterator[LabelRecord]: ...      # in append order
+    async def latest(self) -> dict[str, LabelRecord]: ...      # the latest record per item id, without claiming or opening
     async def append(self, record: LabelRecord) -> None: ...   # durable when it returns
     async def close(self) -> None: ...
     def spec(self) -> ComponentSpec: ...                       # abstract
     async def _claim(self, header: StoreHeader) -> StoreHeader: ...   # hook: store the header if none exists; return the stored one
-    def _records(self) -> AsyncIterator[LabelRecord]: ...      # hook
+    def _records(self) -> AsyncIterator[LabelRecord]: ...      # hook: works without _open and changes nothing
     async def _append(self, record: LabelRecord) -> None: ...  # hook
     async def _open(self) -> None: ...                         # optional hook: runs only after a successful claim
     async def _close(self) -> None: ...                        # optional hook: runs only after _open
+
+def read_records(store: RecordStore) -> dict[str, LabelRecord]   # store.latest() for code with no event loop
 ```
 
 - **One conflict rule for every store.** `open` builds the header, calls
@@ -1404,6 +1407,11 @@ class RecordStore(ABC):
   `_claim` holds nothing open when it returns, so a store needs no cleanup after
   a conflict.
 - `label_dataset` calls `close()` when the run ends, even on error.
+- **Reading.** `latest()` and `read_records(store)` read records without the
+  labeler: they call `_records` on a store that need not be open, so they claim
+  nothing, create nothing, and can read while a run appends. `RunDirectory`'s
+  `_records` skips a last line that has no newline yet, since a writer hasn't
+  finished it, and raises `FileNotFoundError` when the path holds no run.
 - **Two implementations.** `RunDirectory(path)`, and `MemoryStore()` in
   `swiftarena.annotate.testing`. A `MemoryStore` is reopened by opening the
   same object again. Both stores pass the store contract. The platform adds a
