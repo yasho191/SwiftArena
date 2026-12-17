@@ -293,7 +293,6 @@ class EvaluatorRules(BaseModel):              # one version of the evaluators' r
     evals: dict[str, str]                     # AIPerf benchmark to Hugging Face dataset; commits pinned in H.4
 
 class Workload(BaseModel):                    # the shape of every request; the goal decides the load
-    name: str                                 # "chat-1k-256"
     input_tokens: int                         # every prompt's length, --isl
     output_tokens: int                        # every response's length, --osl
     seed: int = 0                             # --random-seed, the same prompts for both sides
@@ -2098,7 +2097,7 @@ team: inference
 name: llama8b-chat
 model: {repo: meta-llama/Llama-3.1-8B-Instruct, revision: <commit>}
 goal: {kind: latency, slos: {ttft_p99_ms: 500, itl_p99_ms: 50}}
-workload: {name: chat-1k-256, input_tokens: 1024, output_tokens: 256}
+workload: {input_tokens: 1024, output_tokens: 256}
 hardware: {accelerator: H100, instance: p5.48xlarge, accelerators: 1, usd_per_hour: "6.88"}
 engine: {kind: vllm, image: "vllm/vllm-openai:v0.35.0@sha256:<digest>"}
 researchers:

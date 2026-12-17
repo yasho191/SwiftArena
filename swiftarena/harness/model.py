@@ -243,7 +243,6 @@ class Workload(_Record):
     `seed`, so both sides get the same ones.
     """
 
-    name: _Name
     input_tokens: PositiveInt
     output_tokens: PositiveInt
     seed: NonNegativeInt = 0

@@ -888,11 +888,6 @@
             "title": "Input Tokens",
             "type": "integer"
           },
-          "name": {
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-            "title": "Name",
-            "type": "string"
-          },
           "output_tokens": {
             "exclusiveMinimum": 0.0,
             "title": "Output Tokens",
@@ -918,7 +913,6 @@
           }
         },
         "required": [
-          "name",
           "input_tokens",
           "output_tokens"
         ],

@@ -85,7 +85,6 @@ def records(campaign: Campaign) -> list[BaseModel]:
         campaign,
         AccuracyEval(dataset=GSM8K, benchmark="gsm8k", split=split),
         Workload(
-            name="short-chat",
             input_tokens=128,
             output_tokens=256,
             requests_per_point=500,
@@ -275,7 +274,6 @@ def test_a_failing_report_names_its_rule(campaign: Campaign) -> None:
 @pytest.mark.parametrize("field", ["input_tokens", "output_tokens"])
 def test_a_workloads_lengths_are_positive(field: str) -> None:
     fields: dict[str, Any] = {
-        "name": "w",
         "input_tokens": 1,
         "output_tokens": 1,
     }
@@ -283,10 +281,9 @@ def test_a_workloads_lengths_are_positive(field: str) -> None:
         Workload.model_validate({**fields, field: 0})
 
 
-@pytest.mark.parametrize("field", ["request_rate", "concurrency", "dataset", "duration_s"])
+@pytest.mark.parametrize("field", ["request_rate", "concurrency", "dataset", "duration_s", "name"])
 def test_a_workload_is_only_the_shape_of_its_requests(field: str) -> None:
     fields: dict[str, Any] = {
-        "name": "w",
         "input_tokens": 1,
         "output_tokens": 1,
     }
@@ -364,7 +361,7 @@ def test_a_sweep_defaults_to_doubling_levels() -> None:
 
 def test_a_load_point_has_enough_requests_for_a_p99() -> None:
     with pytest.raises(ValidationError, match="requests_per_point"):
-        Workload(name="w", input_tokens=1, output_tokens=1, requests_per_point=99)
+        Workload(input_tokens=1, output_tokens=1, requests_per_point=99)
 
 
 def test_a_throughput_goal_names_nothing_but_its_kind() -> None:
