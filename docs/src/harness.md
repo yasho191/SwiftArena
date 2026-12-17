@@ -195,8 +195,8 @@ none. Version `"1"` runs these:
 
 The workload has no default: every campaign names its input and output
 lengths, and how many requests each load point measures. The load comes from
-the goal: a concurrency sweep for latency SLOs, or one request rate for a
-throughput SLO ([e2e](#e2e)). AIPerf generates
+the goal: a concurrency sweep, read against the SLOs of a latency goal or for
+the peak of a throughput goal ([e2e](#e2e)). AIPerf generates
 the prompts, sampled from a Shakespeare corpus to the input length
 ([synthetic data](https://github.com/ai-dynamo/aiperf/blob/main/docs/tutorials/synthetic-dataset.md)),
 with `--isl` and `--osl` and no spread, so every request has exactly those
@@ -272,19 +272,18 @@ class AccuracyEval(BaseModel):                # one eval, as the evaluators run 
     benchmark: str                            # the AIPerf benchmark, such as "gsm8k", "mmlu_pro", or "math_500"
     split: Split | None = None                # set when the campaign starts
 
-class LatencySlos(BaseModel):                 # keep latency within these; serve as much as possible
+class LatencyGoal(BaseModel):                 # online serving: keep latency within these; serve as much as possible
     kind: Literal["latency"]
     slos: dict[LatencyMetric, float]          # at least one, in ms, such as {"ttft_p99_ms": 500, "itl_p99_ms": 50}
     concurrencies: list[int] = [1, 2, 4, 8, 16, 32, 64, 128, 256]   # the sweep's levels, rising
-    # measured: capacity, the throughput where the first SLO breaks; ranked by $ per 1M output tokens
+    # measured: capacity, the throughput where the first SLO breaks
 
-class ThroughputSlo(BaseModel):               # serve this rate; make one latency as low as possible
+class ThroughputGoal(BaseModel):              # offline or batch serving: as many output tokens per second as possible
     kind: Literal["throughput"]
-    request_rate: float                       # the SLO: complete at least 99% of it, and fail none
-    minimize: LatencyMetric
-    # measured: that latency at that rate; ranked by it, lowest first
+    concurrencies: list[int] = [1, 2, 4, 8, 16, 32, 64, 128, 256]   # the sweep's levels, rising
+    # measured: the peak output tokens per second across the sweep; latency doesn't count
 
-Goal = LatencySlos | ThroughputSlo            # the campaign's goal is only its SLO, chosen by `kind`
+Goal = LatencyGoal | ThroughputGoal           # the campaign's goal, chosen by `kind`; both rank by $ per 1M output tokens
 
 class EvaluatorRules(BaseModel):              # one version of the evaluators' rulebook; RULES holds them by version
     version: str                              # "1"
@@ -480,10 +479,9 @@ class LeaderboardEntry(BaseModel):            # generated; nobody writes one
     campaign: CampaignId
     experiment: ExperimentId
     researcher: ResearcherId | None
-    gain: Interval                            # relative improvement over the baseline
-    score: Interval                           # ranks the board, lowest first: $ per 1M output tokens, or the minimized latency
-    score_unit: Literal["usd_per_million_tokens", "ms"]
-    capacity_rps: Interval | None = None      # for latency SLOs
+    gain: Interval                            # relative improvement in throughput over the baseline
+    output_tokens_per_s: Interval             # capacity within the SLOs, or the peak for a throughput goal
+    usd_per_million_tokens: Interval          # hardware.usd_per_hour over that throughput; ranks the board, lowest first
     accuracy: dict[str, Interval]             # per eval: candidate minus baseline, on the held-out split
     confirmed_on: Literal["second device", "same device"]
     rank: int
@@ -560,7 +558,7 @@ asks the scheduler for pods, and turns their reports into verdicts, because
 |---|---|---|
 | Op | `correctness`: values against a float64 reference on hidden inputs | `micro`: interleaved timing at the trace's shapes |
 | Engine | `integration`: greedy tokens and top-k logprobs against the baseline engine on held-out prompts, alone and in mixed batches, and a quick screen of each eval | none |
-| Serving | `e2e`: every accuracy eval on its held-out split, and fidelity probes inside the replay | `e2e`: the load test the goal's SLO asks for, on the campaign's workload: capacity under latency SLOs, or the minimized latency at a throughput SLO |
+| Serving | `e2e`: every accuracy eval on its held-out split, and fidelity probes inside the replay | `e2e`: a concurrency sweep on the campaign's workload: capacity within a latency goal's SLOs, or a throughput goal's peak output tokens per second |
 | Repeat | `confirm`: the evals again, on a second device | `confirm`: the replay again, on a second device |
 
 Every eval follows the rulebook of the campaign's evaluator version, the same for every campaign under it:
@@ -704,10 +702,14 @@ campaign's accuracy evals on their held-out splits, then load-tests the side
 on the workload with AIPerf, against the candidate engine and the baseline
 engine in turn. Every load point runs the workload's `warmup_requests`, which
 no measurement uses, then its `requests_per_point`, so each percentile rests on
-as many requests at every load. What a turn measures follows the goal's SLO:
+as many requests at every load. Every turn sweeps the goal's `concurrencies`,
+the requests kept in flight, lowest first, and records throughput and every
+latency metric at each level. What it reads off the sweep follows the goal:
 
-- **Latency SLOs: a concurrency sweep.** The evaluator runs every level in `concurrencies`, the requests kept in flight, lowest first, and records throughput and every latency metric at each. Capacity is the throughput at which the first SLO breaks, interpolated between the last level that meets every SLO and the first that doesn't, so it moves continuously, not in the grid's doubling steps. A sweep whose lowest level breaks an SLO, or whose highest meets them all, can't place the knee: the baseline's check fails it before any candidate runs, and the campaign needs another grid. The whole throughput-latency curve goes in the report, for both sides.
-- **A throughput SLO: one run at the rate.** The evaluator sends `request_rate`, at Poisson arrivals, and measures `minimize`. A side that completes fewer than 99% of the offered requests, or fails any, hasn't kept up, and fails with rule `e2e.throughput_missed` whatever its latency.
+- **A latency goal: capacity within the SLOs.** Capacity is the throughput at which the first SLO breaks, interpolated between the last level that meets every SLO and the first that doesn't, so it moves continuously, not in the grid's doubling steps. A sweep whose lowest level breaks an SLO, or whose highest meets them all, can't place the knee: the baseline's check fails it before any candidate runs, and the campaign needs another grid. The whole throughput-latency curve goes in the report, for both sides.
+- **A throughput goal: the peak.** Throughput is the highest output tokens per second at any level, whatever the latency there. A sweep whose highest level is still its peak may not have found it: the baseline's check fails it before any candidate runs, and the campaign needs higher levels. Any request that fails, at any level, fails the side.
+
+Both goals rank by cost per 1M output tokens: `hardware.usd_per_hour` over the throughput the turn read off.
 
 AIPerf writes one line per request to
 `profile_export.jsonl`, with its time to first token, inter-token latency,
@@ -2242,7 +2244,7 @@ before the platform layers.
 
 ### C.1 The campaign API contract
 - [x] Files: `swiftarena/api/{app,auth,errors}.py`, `swiftarena/api/models/{common,campaigns}.py`, `swiftarena/api/routes/campaigns.py`, `swiftarena/api/services/campaigns.py`, `docs/src/reference/openapi.json`, tests. The task routes moved from `swiftarena/harness/api/` to `swiftarena/api/` first, with no change in behaviour.
-- [x] Change: one workload and one target per campaign; typed `Target`, `Engine`, and `Researcher`; a `team`; one `plugin`; `evaluator` in place of `protocol`; a goal of SLOs and a minimum effect, measured as capacity, the highest request rate meeting every SLO, and ranked by cost per 1M output tokens at the target's `usd_per_hour`; a workload of fixed input and output lengths; researchers as a list, each scoped by its instructions and capped in USD; device hours for the campaign; a `paused` state. The campaign routes over a `CampaignService`, with `MemoryCampaignService`, problem details for every error, `ETag` and `If-Match`, `Idempotency-Key`, cursor paging, and an auth dependency that refuses every request until a verifier is configured.
+- [x] Change: the campaign definition: a `team`; a Hugging Face `model`; a `goal`, either latency SLOs, where capacity within them is measured, or throughput, where the peak is; one `workload` of fixed input and output lengths; `hardware`, an accelerator type on an EC2 instance with its price per hour; a baseline `engine` that is only a kind and a pinned image; `researchers` as a list, each scoped by its instructions and capped in USD; one `plugin`; and a `budget` of device hours. `evaluator` in place of `protocol`, with the minimum effect, the evals, and the accuracy margin in its rulebook. A `paused` state. The campaign routes over a `CampaignService`, with `MemoryCampaignService`, problem details for every error, `ETag` and `If-Match`, `Idempotency-Key`, cursor paging, and an auth dependency that refuses every request until a verifier is configured.
 - [x] Result: the contract is fixed and committed, and later steps build storage behind `CampaignService` without changing a route.
 - [x] Unit: every route and every error, through `httpx2`'s ASGI transport. The committed `openapi.json` matches the app, and every error response in it is a problem. Live: n/a. Perf: n/a.
 

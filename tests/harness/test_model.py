@@ -36,7 +36,7 @@ from swiftarena.harness import (
     InProgress,
     Interval,
     KernelCandidate,
-    LatencySlos,
+    LatencyGoal,
     LeaderboardEntry,
     NoiseBar,
     PatchCandidate,
@@ -46,7 +46,7 @@ from swiftarena.harness import (
     Session,
     Split,
     StageReport,
-    ThroughputSlo,
+    ThroughputGoal,
     Workload,
     candidate_fingerprint,
 )
@@ -151,9 +151,8 @@ def records(campaign: Campaign) -> list[BaseModel]:
             experiment=EXP_3,
             researcher=CONFIGS,
             gain=Interval(estimate=0.05, low=0.03, high=0.07),
-            score=Interval(estimate=0.59, low=0.58, high=0.60),
-            score_unit="usd_per_million_tokens",
-            capacity_rps=Interval(estimate=12.6, low=12.4, high=12.8),
+            output_tokens_per_s=Interval(estimate=3226, low=3175, high=3277),
+            usd_per_million_tokens=Interval(estimate=0.59, low=0.58, high=0.60),
             accuracy={"gsm8k": Interval(estimate=0.0, low=0.0, high=0.0)},
             confirmed_on="same device",
             rank=1,
@@ -334,16 +333,16 @@ def test_a_model_repo_names_its_owner(campaign: Campaign) -> None:
     [
         {"kind": "latency", "slos": {}},
         {"kind": "latency", "slos": {"tokens_per_s": 10}},
+        {"kind": "throughput", "request_rate": 8},
         {"kind": "throughput", "minimize": "ttft_p99_ms"},
-        {"kind": "throughput", "request_rate": 8, "minimize": "tokens_per_s"},
-        {"kind": "throughput", "request_rate": 8, "minimize": "ttft_p99_ms", "slos": {}},
+        {"kind": "throughput", "slos": {"ttft_p99_ms": 500}},
         {"kind": "both"},
         {"slos": {"ttft_p99_ms": 500}},
     ],
-    ids=["no-slo", "not-latency", "no-rate", "not-a-latency", "mixed", "unknown-kind", "no-kind"],
+    ids=["no-slo", "not-latency", "rate", "minimize", "slos", "unknown-kind", "no-kind"],
 )
 def test_a_goal_is_scoped_to_latency_or_throughput(slo: dict[str, Any]) -> None:
-    with pytest.raises(ValidationError, match=r"kind|slos|request_rate|minimize"):
+    with pytest.raises(ValidationError, match=r"kind|slos|request_rate|minimize|Extra inputs"):
         GOAL.validate_python(slo)
 
 
@@ -352,11 +351,13 @@ def test_a_goal_is_scoped_to_latency_or_throughput(slo: dict[str, Any]) -> None:
 )
 def test_a_sweep_has_rising_concurrency_levels(levels: list[int]) -> None:
     with pytest.raises(ValidationError, match="concurrencies"):
-        LatencySlos(kind="latency", slos={"ttft_p99_ms": 500}, concurrencies=levels)
+        LatencyGoal(kind="latency", slos={"ttft_p99_ms": 500}, concurrencies=levels)
+    with pytest.raises(ValidationError, match="concurrencies"):
+        ThroughputGoal(kind="throughput", concurrencies=levels)
 
 
 def test_a_sweep_defaults_to_doubling_levels() -> None:
-    slo = LatencySlos(kind="latency", slos={"ttft_p99_ms": 500})
+    slo = LatencyGoal(kind="latency", slos={"ttft_p99_ms": 500})
 
     assert slo.concurrencies == [1, 2, 4, 8, 16, 32, 64, 128, 256]
 
@@ -366,10 +367,11 @@ def test_a_load_point_has_enough_requests_for_a_p99() -> None:
         Workload(name="w", input_tokens=1, output_tokens=1, requests_per_point=99)
 
 
-def test_a_throughput_goal_minimizes_one_latency_at_its_rate() -> None:
-    goal = GOAL.validate_python({"kind": "throughput", "request_rate": 8, "minimize": "itl_p99_ms"})
+def test_a_throughput_goal_names_nothing_but_its_kind() -> None:
+    goal = GOAL.validate_python({"kind": "throughput"})
 
-    assert goal == ThroughputSlo(kind="throughput", request_rate=8, minimize="itl_p99_ms")
+    assert goal == ThroughputGoal(kind="throughput")
+    assert goal.concurrencies == [1, 2, 4, 8, 16, 32, 64, 128, 256]
 
 
 def test_the_current_evaluator_version_has_a_rulebook() -> None:

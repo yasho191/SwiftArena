@@ -7,7 +7,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from types import MappingProxyType
-from typing import Annotated, ClassVar, Literal, NewType, Self
+from typing import Annotated, Literal, NewType, Self
 
 from pydantic import (
     AfterValidator,
@@ -147,49 +147,56 @@ class AccuracyEval(_Record):
 
 
 DEFAULT_CONCURRENCIES = (1, 2, 4, 8, 16, 32, 64, 128, 256)
+_Concurrencies = Annotated[list[PositiveInt], Field(min_length=2)]
 
 
-class LatencySlos(_Record):
-    """Keep latency within these, and serve as much traffic as possible.
+def _default_levels() -> list[int]:
+    return list(DEFAULT_CONCURRENCIES)
+
+
+def _rising(levels: list[int]) -> list[int]:
+    if levels != sorted(set(levels)):
+        raise ValueError("list each level once, lowest first")
+    return levels
+
+
+class LatencyGoal(_Record):
+    """Online serving: keep latency within these SLOs, and serve as much traffic as possible.
 
     Each turn sweeps `concurrencies`, the requests kept in flight, for both sides. Capacity is
     the throughput at which the first SLO breaks, interpolated between the last level that
-    meets every SLO and the first that doesn't. On the campaign's hardware, a higher capacity
-    is a lower cost per token, so results rank by cost per 1M output tokens.
+    meets every SLO and the first that doesn't.
     """
 
     kind: Literal["latency"]
     slos: dict[LatencyMetric, PositiveFloat] = Field(min_length=1)
-    concurrencies: list[PositiveInt] = Field(default=list(DEFAULT_CONCURRENCIES), min_length=2)
+    concurrencies: _Concurrencies = Field(default_factory=_default_levels)
 
     @field_validator("concurrencies")
     @classmethod
-    def _rising(cls, levels: list[int]) -> list[int]:
-        if levels != sorted(set(levels)):
-            raise ValueError("list each level once, lowest first")
-        return levels
+    def _levels_rise(cls, levels: list[int]) -> list[int]:
+        return _rising(levels)
 
 
-class ThroughputSlo(_Record):
-    """Serve this request rate, and make one latency as low as possible.
+class ThroughputGoal(_Record):
+    """Offline or batch serving: serve as many output tokens per second as possible, whatever
+    the latency.
 
-    The evaluators measure `minimize` at `request_rate`, and results rank by it. The cost per
-    token is fixed by the rate and the hardware, so it doesn't rank.
+    Each turn sweeps `concurrencies` for both sides, and throughput is the highest output
+    tokens per second at any level, which a single fixed concurrency could miss.
     """
 
     kind: Literal["throughput"]
-    request_rate: PositiveFloat
-    minimize: LatencyMetric
+    concurrencies: _Concurrencies = Field(default_factory=_default_levels)
 
-    # The rate is the SLO: a side that completes fewer than this share of the offered requests,
-    # or fails any, hasn't kept up, whatever its latency.
-    KEEP_UP: ClassVar[float] = 0.99
-
-
-Slo = Annotated[LatencySlos | ThroughputSlo, Field(discriminator="kind")]
+    @field_validator("concurrencies")
+    @classmethod
+    def _levels_rise(cls, levels: list[int]) -> list[int]:
+        return _rising(levels)
 
 
-Goal = Slo
+# Both kinds rank by cost per 1M output tokens on the campaign's hardware.
+Goal = Annotated[LatencyGoal | ThroughputGoal, Field(discriminator="kind")]
 
 
 class EvaluatorRules(_Record):
@@ -398,8 +405,8 @@ class Campaign(CampaignDefinition):
 
 
 class NoiseBar(_Record):
-    """The baseline's measured quantity against itself on one device, from A/A runs: its
-    capacity for latency SLOs, or its minimized latency for a throughput SLO."""
+    """The baseline's throughput against itself on one device, from A/A runs: its capacity
+    within the SLOs for a latency goal, or its peak for a throughput goal."""
 
     device_uuid: _Text
     value: NonNegativeFloat
@@ -620,19 +627,19 @@ class Interval(_Record):
 
 
 class LeaderboardEntry(_Record):
-    """One verified result; results rank by `score`, lowest first. Nobody writes one by hand.
+    """One verified result; results rank by `usd_per_million_tokens`, lowest first.
 
-    `score` is the cost per 1M output tokens for latency SLOs, or the minimized latency in ms
-    for a throughput SLO. `gain` is the relative improvement over the baseline.
+    `gain` is the relative improvement in throughput over the baseline: capacity within the
+    SLOs for a latency goal, peak throughput for a throughput goal. Generated from reports;
+    nobody writes one by hand.
     """
 
     campaign: _CampaignId
     experiment: _ExperimentId
     researcher: _ResearcherId | None
     gain: Interval
-    score: Interval
-    score_unit: Literal["usd_per_million_tokens", "ms"]
-    capacity_rps: Interval | None = None
+    output_tokens_per_s: Interval
+    usd_per_million_tokens: Interval
     accuracy: dict[str, Interval]
     confirmed_on: Literal["second device", "same device"]
     rank: PositiveInt

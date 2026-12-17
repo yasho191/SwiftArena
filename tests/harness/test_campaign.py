@@ -19,7 +19,7 @@ from swiftarena.harness import (
     ExperimentId,
     Finished,
     InProgress,
-    LatencySlos,
+    LatencyGoal,
     ResearcherId,
     load_campaign,
     new_campaign_id,
@@ -48,7 +48,7 @@ def write_campaign(tmp_path: Path, **overrides: Any) -> Path:
 
 def test_the_worked_example_parses_into_typed_records(campaign: Campaign) -> None:
     assert campaign.name == "llama8b-chat"
-    assert campaign.goal == LatencySlos(kind="latency", slos={"ttft_p99_ms": 500, "itl_p99_ms": 50})
+    assert campaign.goal == LatencyGoal(kind="latency", slos={"ttft_p99_ms": 500, "itl_p99_ms": 50})
     assert (campaign.workload.input_tokens, campaign.workload.output_tokens) == (1024, 256)
     assert campaign.hardware.usd_per_hour == Decimal("6.88")
     assert campaign.engine.kind == "vllm"
@@ -91,8 +91,8 @@ def test_campaign_ids_sort_by_creation_time(monkeypatch: pytest.MonkeyPatch) -> 
         ({"goal__slos": {}}, "goal.latency.slos"),
         ({"goal__slos": {"throughput": 1}}, "goal.latency.slos.throughput"),
         (
-            {"goal": {"kind": "throughput", "minimize": "ttft_p99_ms"}},
-            "goal.throughput.request_rate",
+            {"goal": {"kind": "throughput", "slos": {"ttft_p99_ms": 500}}},
+            "goal.throughput.slos",
         ),
         ({"model__revision": "main"}, "model.revision"),
         ({"workload__input_tokens": 0}, "workload.input_tokens"),

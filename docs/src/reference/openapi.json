@@ -57,17 +57,17 @@
           "goal": {
             "discriminator": {
               "mapping": {
-                "latency": "#/components/schemas/LatencySlos",
-                "throughput": "#/components/schemas/ThroughputSlo"
+                "latency": "#/components/schemas/LatencyGoal",
+                "throughput": "#/components/schemas/ThroughputGoal"
               },
               "propertyName": "kind"
             },
             "oneOf": [
               {
-                "$ref": "#/components/schemas/LatencySlos"
+                "$ref": "#/components/schemas/LatencyGoal"
               },
               {
-                "$ref": "#/components/schemas/ThroughputSlo"
+                "$ref": "#/components/schemas/ThroughputGoal"
               }
             ],
             "title": "Goal"
@@ -190,17 +190,17 @@
           "goal": {
             "discriminator": {
               "mapping": {
-                "latency": "#/components/schemas/LatencySlos",
-                "throughput": "#/components/schemas/ThroughputSlo"
+                "latency": "#/components/schemas/LatencyGoal",
+                "throughput": "#/components/schemas/ThroughputGoal"
               },
               "propertyName": "kind"
             },
             "oneOf": [
               {
-                "$ref": "#/components/schemas/LatencySlos"
+                "$ref": "#/components/schemas/LatencyGoal"
               },
               {
-                "$ref": "#/components/schemas/ThroughputSlo"
+                "$ref": "#/components/schemas/ThroughputGoal"
               }
             ],
             "title": "Goal"
@@ -365,17 +365,17 @@
               {
                 "discriminator": {
                   "mapping": {
-                    "latency": "#/components/schemas/LatencySlos",
-                    "throughput": "#/components/schemas/ThroughputSlo"
+                    "latency": "#/components/schemas/LatencyGoal",
+                    "throughput": "#/components/schemas/ThroughputGoal"
                   },
                   "propertyName": "kind"
                 },
                 "oneOf": [
                   {
-                    "$ref": "#/components/schemas/LatencySlos"
+                    "$ref": "#/components/schemas/LatencyGoal"
                   },
                   {
-                    "$ref": "#/components/schemas/ThroughputSlo"
+                    "$ref": "#/components/schemas/ThroughputGoal"
                   }
                 ]
               },
@@ -612,22 +612,11 @@
         "title": "Hardware",
         "type": "object"
       },
-      "LatencySlos": {
+      "LatencyGoal": {
         "additionalProperties": false,
-        "description": "Keep latency within these, and serve as much traffic as possible.\n\nEach turn sweeps `concurrencies`, the requests kept in flight, for both sides. Capacity is\nthe throughput at which the first SLO breaks, interpolated between the last level that\nmeets every SLO and the first that doesn't. On the campaign's hardware, a higher capacity\nis a lower cost per token, so results rank by cost per 1M output tokens.",
+        "description": "Online serving: keep latency within these SLOs, and serve as much traffic as possible.\n\nEach turn sweeps `concurrencies`, the requests kept in flight, for both sides. Capacity is\nthe throughput at which the first SLO breaks, interpolated between the last level that\nmeets every SLO and the first that doesn't.",
         "properties": {
           "concurrencies": {
-            "default": [
-              1,
-              2,
-              4,
-              8,
-              16,
-              32,
-              64,
-              128,
-              256
-            ],
             "items": {
               "exclusiveMinimum": 0.0,
               "type": "integer"
@@ -664,7 +653,7 @@
           "kind",
           "slos"
         ],
-        "title": "LatencySlos",
+        "title": "LatencyGoal",
         "type": "object"
       },
       "ModelRef": {
@@ -865,38 +854,29 @@
         "title": "Researcher",
         "type": "object"
       },
-      "ThroughputSlo": {
+      "ThroughputGoal": {
         "additionalProperties": false,
-        "description": "Serve this request rate, and make one latency as low as possible.\n\nThe evaluators measure `minimize` at `request_rate`, and results rank by it. The cost per\ntoken is fixed by the rate and the hardware, so it doesn't rank.",
+        "description": "Offline or batch serving: serve as many output tokens per second as possible, whatever\nthe latency.\n\nEach turn sweeps `concurrencies` for both sides, and throughput is the highest output\ntokens per second at any level, which a single fixed concurrency could miss.",
         "properties": {
+          "concurrencies": {
+            "items": {
+              "exclusiveMinimum": 0.0,
+              "type": "integer"
+            },
+            "minItems": 2,
+            "title": "Concurrencies",
+            "type": "array"
+          },
           "kind": {
             "const": "throughput",
             "title": "Kind",
             "type": "string"
-          },
-          "minimize": {
-            "enum": [
-              "ttft_p50_ms",
-              "ttft_p99_ms",
-              "itl_p50_ms",
-              "itl_p99_ms",
-              "latency_p99_ms"
-            ],
-            "title": "Minimize",
-            "type": "string"
-          },
-          "request_rate": {
-            "exclusiveMinimum": 0.0,
-            "title": "Request Rate",
-            "type": "number"
           }
         },
         "required": [
-          "kind",
-          "request_rate",
-          "minimize"
+          "kind"
         ],
-        "title": "ThroughputSlo",
+        "title": "ThroughputGoal",
         "type": "object"
       },
       "Workload": {
