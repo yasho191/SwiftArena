@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: pip install ".[dev,docs]"
+      - run: pip install ".[dev,docs,harness]"
       - run: mkdocs build --strict -f docs/mkdocs.yml
       - run: python scripts/check_docs.py
       - run: python scripts/render_diagrams.py --check
@@ -44,5 +44,5 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install ".[docs]"
+      - run: pip install ".[docs,harness]"
       - run: mkdocs gh-deploy --force -f docs/mkdocs.yml
