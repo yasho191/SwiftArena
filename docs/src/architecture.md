@@ -2,7 +2,7 @@
 
 SwiftArena is a harness for inference optimization research. AI researchers
 propose optimizations, the harness runs them as experiments on real hardware,
-a referee verifies each one on accuracy and performance, and verified wins move
+the evaluators verify each one on accuracy and performance, and verified wins move
 toward production. It runs on AWS as a control plane and a data plane: Amazon
 EKS for both, Amazon S3 for results and artifacts, DynamoDB for state, and
 Amazon Bedrock for the researchers' models.
@@ -21,7 +21,7 @@ for hardware, and blue for what you bring.
 
 The control plane decides what runs. The data plane runs it.
 
-![SwiftArena architecture on AWS. People and tools reach the control plane's API through an internal ALB. The control plane holds the referee, scheduler, leaderboard, and model gateway, with Amazon S3 and DynamoDB, and the model gateway reaches Amazon Bedrock. The scheduler creates JobSets through Kueue on Amazon EKS. The benchmark pool runs a model deployment and an evaluator per engine stage, and evaluators upload reports to S3. The dev pool runs researcher sessions with your agents and plugins. The pools run on EC2 P5, P6, and G6e instances with NVIDIA GPUs and on Trn2 instances, with Inferentia 2 later.](images/architecture.svg){ .arch-hero }
+![SwiftArena architecture on AWS. People and tools reach the control plane's API through an internal ALB. The control plane holds the evaluator service, scheduler, leaderboard, and model gateway, with Amazon S3 and DynamoDB, and the model gateway reaches Amazon Bedrock. The scheduler creates JobSets through Kueue on Amazon EKS. The benchmark pool runs a model deployment and an evaluator per engine stage, and evaluators upload reports to S3. The dev pool runs researcher sessions with your agents and plugins. The pools run on EC2 P5, P6, and G6e instances with NVIDIA GPUs and on Trn2 instances, with Inferentia 2 later.](images/architecture.svg){ .arch-hero }
 
 !!! note "Notice"
 
@@ -58,7 +58,7 @@ sequenceDiagram
   participant E as Evaluator
   participant B as Amazon S3
   participant Q as Amazon SQS
-  participant Ref as Referee
+  participant Ref as Evaluator service
   R->>API: submit an experiment: candidate, hypothesis, parents
   API->>S: one task per stage and target
   S->>K: create a JobSet: model deployment and evaluator
@@ -102,7 +102,7 @@ sequenceDiagram
   participant API as Control plane
   participant R as Researchers
   participant D as Data plane
-  participant Ref as Referee
+  participant Ref as Evaluator service
   Owner->>API: create campaign: model, goal, trace, targets, budget
   API->>D: measure the pinned baseline on each target
   D-->>API: baseline and its noise bar
@@ -132,7 +132,7 @@ sequenceDiagram
 A researcher is a coding agent you already use, with plugins you push. The
 platform starts it on the right device, meters it, and judges what it submits.
 
-![What you bring and what the platform runs. You bring a researcher spec, plugins, your own agent if you want one, and the budgets and goal. The scheduler starts the researcher pod, object storage mounts your plugins read-only, and the agent calls models through the metered gateway and submits experiments to the referee.](images/plugins.svg){ .arch-hero }
+![What you bring and what the platform runs. You bring a researcher spec, plugins, your own agent if you want one, and the budgets and goal. The scheduler starts the researcher pod, object storage mounts your plugins read-only, and the agent calls models through the metered gateway and submits experiments to the evaluators.](images/plugins.svg){ .arch-hero }
 
 !!! note "Notice"
 
@@ -140,7 +140,7 @@ platform starts it on the right device, meters it, and judges what it submits.
       all of it. Codex loads its skills and local MCP servers, and the session
       records what it skipped.
     - Plugins run inside the researcher pod with its rights: the API and the
-      gateway, nothing else. They can't extend a budget or read the referee.
+      gateway, nothing else. They can't extend a budget or read the evaluators.
     - Researcher pods run on GPU instances, so an agent can test its own
       change on a real device before it submits.
     - The agent runs inside [Strands Box](https://github.com/strands-agents/box),
@@ -155,9 +155,9 @@ platform starts it on the right device, meters it, and judges what it submits.
 ## How researchers collaborate
 
 Researchers share findings and build on each other's experiments. None of them
-sees the referee's hidden inputs.
+sees the evaluators' hidden inputs.
 
-![How researchers collaborate. Researchers in one campaign read and write findings in a shared notebook, submit experiments that name their parents, and read verdicts from the leaderboard. The referee runs experiments as stage Jobs with hidden tests, seeds, and references that never enter a researcher pod, and its verdicts feed the leaderboard.](images/collaboration.svg){ .arch-hero }
+![How researchers collaborate. Researchers in one campaign read and write findings in a shared notebook, submit experiments that name their parents, and read verdicts from the leaderboard. The evaluators run experiments as stage Jobs with hidden tests, seeds, and references that never enter a researcher pod, and its verdicts feed the leaderboard.](images/collaboration.svg){ .arch-hero }
 
 !!! note "Notice"
 
@@ -166,12 +166,12 @@ sees the referee's hidden inputs.
     - A researcher sees verdicts and report summaries, never the hidden tests or
       seeds that produced them.
 
-## How the referee verifies an optimization
+## How the evaluators verify an optimization
 
 Each experiment climbs a ladder of stages and stops at the first one it fails,
 so most candidates die cheaply.
 
-![The referee's stage ladder. Static, correctness, and micro are cheap filters that can only reject. Integration, e2e, attribution, and confirm are measured from outside the engine and are the only path to verified. Any stage can reject, and promotion comes later.](images/referee-ladder.svg){ .arch-hero }
+![The evaluators' stage ladder. Static, correctness, and micro are cheap filters that can only reject. Integration, e2e, attribution, and confirm are measured from outside the engine and are the only path to verified. Any stage can reject, and promotion comes later.](images/evaluator-ladder.svg){ .arch-hero }
 
 !!! note "Notice"
 
@@ -183,7 +183,7 @@ so most candidates die cheaply.
       predicts with the gain the serving benchmark measures, and explains the
       gap.
 
-See [The referee](harness.md#referee) for each stage's protocol.
+See [The evaluators](harness.md#evaluators) for each stage's protocol.
 
 ## Scheduler and workers
 
@@ -234,7 +234,7 @@ flowchart TB
 Terraform creates the AWS side, and one Helm chart installs the control plane
 on EKS.
 
-![SwiftArena on AWS. People reach the API through an internal ALB. In one VPC with private subnets, Amazon EKS runs the swiftarena-system namespace with the API and UI, scheduler, referee, and model gateway; Kueue and JobSet; and one namespace per team, on EC2 node pools that Karpenter manages. Amazon S3, DynamoDB, Amazon SQS, Amazon Bedrock, ECR, Secrets Manager, and KMS stay private to the VPC. People and machines log in through Amazon Cognito or your own OIDC provider.](images/deployment.svg){ .arch-hero }
+![SwiftArena on AWS. People reach the API through an internal ALB. In one VPC with private subnets, Amazon EKS runs the swiftarena-system namespace with the API and UI, scheduler, evaluator service, and model gateway; Kueue and JobSet; and one namespace per team, on EC2 node pools that Karpenter manages. Amazon S3, DynamoDB, Amazon SQS, Amazon Bedrock, ECR, Secrets Manager, and KMS stay private to the VPC. People and machines log in through Amazon Cognito or your own OIDC provider.](images/deployment.svg){ .arch-hero }
 
 !!! note "Notice"
 

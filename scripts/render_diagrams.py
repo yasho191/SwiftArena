@@ -191,7 +191,7 @@ def architecture() -> Canvas:
         1200,
         884,
         "SwiftArena architecture on AWS",
-        "People and tools reach the control plane's API. The control plane holds the referee, "
+        "People and tools reach the control plane's API. The control plane holds the evaluators, "
         "scheduler, leaderboard, and model gateway to Amazon Bedrock, with Amazon S3 and "
         "DynamoDB. The scheduler creates JobSets through Kueue on Amazon EKS: a model "
         "deployment and an evaluator per engine stage. Evaluators upload reports to S3. The "
@@ -230,7 +230,7 @@ def architecture() -> Canvas:
     for (x, w), (title, line) in zip(
         four,
         [
-            ("Referee", "two axes: accuracy and performance"),
+            ("Evaluator service", "two axes: accuracy and performance"),
             ("Scheduler", "tasks, budgets, leases, retries"),
             ("Leaderboard", "notebook, lineage, verified wins only"),
             ("Model gateway", "Amazon Bedrock, metered per session"),
@@ -326,7 +326,7 @@ def plugins() -> Canvas:
         "You bring a researcher spec, plugins, and optionally your own agent. The scheduler starts "
         "the researcher pod from the spec, and object storage mounts the pushed plugins read-only. "
         "The agent in the pod calls models through the metered gateway and submits experiments to "
-        "the referee.",
+        "the evaluators.",
     )
     four = columns(36, 1164, 4)
     c.band(20, 20, 1160, 120, "You bring", "you")
@@ -364,7 +364,7 @@ def plugins() -> Canvas:
     c.card(x1, 212, w1, 70, "Scheduler", ["devices, budgets, deadlines"], tone="cp")
     c.store(x2, 212, w2, 72, "Amazon S3", "plugins, pinned by digest")
     c.card(x3, 212, w3, 70, "Model gateway", ["key per session, metered"], tone="cp")
-    c.card(x4, 212, w4, 70, "Referee and leaderboard", ["verdicts, reports, lineage"], tone="cp")
+    c.card(x4, 212, w4, 70, "Evaluators and leaderboard", ["verdicts, reports, lineage"], tone="cp")
 
     c.arrow((x1 + w1 - 60, 122), (x1 + w1 - 60, 210))
     c.arrow((x2 + w2 / 2, 122), (x2 + w2 / 2, 210))
@@ -400,11 +400,11 @@ def plugins() -> Canvas:
     return c
 
 
-def referee_ladder() -> Canvas:
+def evaluator_ladder() -> Canvas:
     c = Canvas(
         1200,
         372,
-        "The referee's stage ladder",
+        "The evaluators' stage ladder",
         "A submitted experiment runs static, correctness, and micro, which can reject but never "
         "accept, then integration, e2e, attribution, and confirm, which are measured from outside "
         "the engine. Any stage can reject it. A candidate that passes confirm is verified, and "
@@ -539,7 +539,7 @@ def deployment() -> Canvas:
     (ax, aw), (bx, bw) = columns(68, 584, 2, gap=16)
     c.card(ax, 258, aw, 60, "API and UI", ["FastAPI, presigns uploads"], tone="cp")
     c.card(bx, 258, bw, 60, "Scheduler", ["reconciler, reads SQS"], tone="cp")
-    c.card(ax, 332, aw, 60, "Referee", ["verdicts on two axes"], tone="cp")
+    c.card(ax, 332, aw, 60, "Evaluator service", ["verdicts on two axes"], tone="cp")
     c.card(bx, 332, bw, 60, "Model gateway", ["Bedrock, metered"], tone="cp")
     c.arrow((240, 176), (240, 256))
     c.arrow((ax + aw - 40, 256), (ax + aw - 40, 92), (1034, 92), (1034, 82))
@@ -589,7 +589,7 @@ def collaboration() -> Canvas:
         324,
         "How researchers collaborate",
         "Researchers in one campaign read and write findings in a shared notebook, submit "
-        "experiments that name their parents, and read the leaderboard. The referee runs the "
+        "experiments that name their parents, and read the leaderboard. The evaluators run the "
         "experiments with hidden tests, seeds, and references that no researcher sees, and its "
         "verdicts feed the leaderboard.",
     )
@@ -613,8 +613,8 @@ def collaboration() -> Canvas:
 
     bad = TONES["bad"]
     c.rect(940, 20, 240, 284, fill=bad.band_fill, stroke=bad.card_stroke, radius=14, dashed=True)
-    c.text(956, 42, "REFEREE ONLY", size=11, weight=700, fill=bad.label, spacing=1.2)
-    c.card(956, rows[1], 208, 64, "Referee", ["hidden tests, seeds,", "references"], tone="bad")
+    c.text(956, 42, "EVALUATORS ONLY", size=11, weight=700, fill=bad.label, spacing=1.2)
+    c.card(956, rows[1], 208, 64, "Evaluators", ["hidden tests, seeds,", "references"], tone="bad")
     c.text(1084, 262, "never enters a", anchor="middle")
     c.text(1084, 280, "researcher pod", anchor="middle")
 
@@ -694,7 +694,7 @@ DIAGRAMS: dict[str, Callable[[], Canvas]] = {
     "plugins.svg": plugins,
     "collaboration.svg": collaboration,
     "scheduler.svg": scheduler,
-    "referee-ladder.svg": referee_ladder,
+    "evaluator-ladder.svg": evaluator_ladder,
     "deployment.svg": deployment,
 }
 

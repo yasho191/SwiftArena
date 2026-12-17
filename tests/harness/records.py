@@ -8,11 +8,13 @@ from swiftarena.harness import (
     ConfigChange,
     Digest,
     ExperimentId,
+    ReportKey,
     ResearcherId,
     SessionId,
     TargetName,
     TaskId,
 )
+from swiftarena.harness.executors import Container, TaskSpec
 
 CAMPAIGN_FILE = Path(__file__).parent / "fixtures" / "campaign.yaml"
 NOW = datetime(2026, 12, 17, 9, 30, tzinfo=UTC)
@@ -38,3 +40,66 @@ def artifact(seed: str = "a", audience: Audience = "campaign") -> ArtifactRef:
 
 def flag_change(**flags: int) -> ConfigCandidate:
     return ConfigCandidate(kind="config", config=ConfigChange(flags=dict(flags)))
+
+
+IMAGE = "registry.example/swiftarena/engine@sha256:" + "cd" * 32
+EVALUATOR_IMAGE = "registry.example/swiftarena/evaluator@sha256:" + "ef" * 32
+
+
+def report_key(stage: str = "aa", epoch: int = 1) -> ReportKey:
+    return ReportKey.model_validate(
+        {
+            "campaign": "cmp-01JF0000000000000000000000",
+            "experiment": "campaign",
+            "target": TARGET,
+            "stage": stage,
+            "task": TASK,
+            "epoch": epoch,
+        }
+    )
+
+
+def engine_task(**changes: object) -> TaskSpec:
+    task = TaskSpec(
+        key=report_key(),
+        kind="aa",
+        attempt=1,
+        pods={
+            "engine": Container(
+                image=IMAGE, command=["worker", "run", "--role", "engine"], devices=1
+            ),
+            "evaluator": Container(
+                image=EVALUATOR_IMAGE, command=["worker", "run", "--role", "evaluator"]
+            ),
+        },
+        deadline_s=600,
+    )
+    return task.model_copy(update=changes) if changes else task
+
+
+def kernel_task() -> TaskSpec:
+    return TaskSpec(
+        key=report_key("kernel"),
+        kind="kernel",
+        attempt=1,
+        pods={
+            "kernel": Container(
+                image=IMAGE, command=["worker", "run", "--role", "runner"], devices=1
+            )
+        },
+        deadline_s=600,
+    )
+
+
+def golden_tasks() -> dict[str, TaskSpec]:
+    """The tasks whose DockerExecutor manifests are golden files."""
+    engine = engine_task()
+    pods = dict(engine.pods)
+    pods["engine"] = pods["engine"].model_copy(
+        update={
+            "data": {"/data/model": "weights/qwen3-0.6b"},
+            "shm_mb": 8192,
+            "env": {"HF_HUB_OFFLINE": "1"},
+        }
+    )
+    return {"aa": engine.model_copy(update={"pods": pods}), "kernel": kernel_task()}

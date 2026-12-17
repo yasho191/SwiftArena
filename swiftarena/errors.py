@@ -37,3 +37,19 @@ class TransientTaskError(TaskError):
 
 class CampaignError(SwiftArenaError):
     """A campaign file, revision, or submission breaks a rule; the message names the field."""
+
+
+class ArtifactError(SwiftArenaError):
+    """An artifact store refused an object: too large, a bad key, or bytes failing their digest."""
+
+
+class ArtifactExistsError(ArtifactError):
+    """A create-only key already holds an object; an uploader that wrote it treats this as done."""
+
+
+class MissingArtifactError(ArtifactError):
+    """No object is stored under the key or digest."""
+
+
+class ManifestError(TaskError):
+    """A rendered manifest breaks a pod-class rule, so nothing of the task was created."""

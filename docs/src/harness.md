@@ -1,8 +1,8 @@
 # Harness design
 
 !!! warning "Status: approved, being built"
-    This page is SwiftArena's new direction, and the owner approved it. H.0 and
-    H.1 are done. Nothing after H.1 is built yet. Outside facts link to pages
+    This page is SwiftArena's new direction, and the owner approved it. H.0, H.1,
+    and H.2 are done. Nothing after H.2 is built yet. Outside facts link to pages
     opened on 2026-12-15 and 2026-12-16. A claim marked "unverified" was not
     checked against a source. Numbers in the [worked example](#worked-example)
     are illustrative, not measured.
@@ -11,7 +11,7 @@ SwiftArena is a self-hostable harness for inference optimization research. AI
 researchers propose optimizations, the harness runs them as experiments on real
 hardware, and verified wins move toward production. It runs on Amazon EKS as a
 control plane and a data plane. The control plane is the API and UI, the
-scheduler, the referee service, the model gateway, and the stores: one
+scheduler, the evaluator service, the model gateway, and the stores: one
 DynamoDB table and one S3 bucket. Models come from Amazon Bedrock. The data plane is researcher sessions and stage
 pods on EC2 GPU and Trainium nodes. The first releases run on AWS only. Other
 clouds and on-premises clusters come later, behind the same connector families.
@@ -24,9 +24,9 @@ completes the stage ([lifecycle](#lifecycle)).
 
 The harness has four parts that work together: campaigns that
 fix what is being optimized, researchers that propose changes, a scheduler and
-workers that run experiments on real hardware, and a referee that decides what
-counts. The referee is built first, because every other part depends on
-trusting its verdicts.
+workers that run experiments on real hardware, and the evaluators, which decide what
+counts. The evaluators are built first, because every other part depends on
+trusting their verdicts.
 
 The [RL stack gap study](research/rl-stack-gaps.md) records why the owner chose
 this direction, and its
@@ -36,14 +36,14 @@ design reuses.
 
 ## Summary
 
-1. **The referee comes first, as a command.** `swiftarena gate run` judges one candidate on one NVIDIA machine. It is validated on three open vLLM "[Perf]" pull requests before any scheduler, Kueue, UI, or Helm work starts.
-2. **The referee runs a ladder of stages with early exit:** `static`, `correctness`, `micro`, `integration`, `e2e`, `attribution`, and `confirm`. `promotion` comes later. A stage whose measurement the candidate can tamper with can reject a candidate, but it can never accept one.
+1. **The evaluators come first, as a command.** `swiftarena gate run` judges one candidate on one NVIDIA machine. It is validated on three open vLLM "[Perf]" pull requests before any scheduler, Kueue, UI, or Helm work starts.
+2. **The evaluators run a ladder of stages with early exit:** `static`, `correctness`, `micro`, `integration`, `e2e`, `attribution`, and `confirm`. `promotion` comes later. A stage whose measurement the candidate can tamper with can reject a candidate, but it can never accept one.
 3. **Every task ends by writing one report object to S3.** For an engine stage, a trusted evaluator pod measures the model deployment and uploads its report through a presigned URL that the API issues for exactly that key. An S3 event reaches the scheduler through SQS, and listing finds any event that goes missing. Pods that run candidate code have no egress and hold no credentials ([results in S3](#results)).
-4. **The referee measures two axes, accuracy and performance, on datasets each campaign selects.** It runs as benchmark pods, verifies only when both axes pass, and ships default datasets for generic optimizations ([datasets](#datasets), [two axes](#two-axes)).
+4. **The evaluators measure two axes, accuracy and performance, on datasets each campaign selects.** It runs as benchmark pods, verifies only when both axes pass, and ships default datasets for generic optimizations ([datasets](#datasets), [two axes](#two-axes)).
 5. **Baseline and candidate alternate on the same device, in one model deployment, on a tainted benchmark node.** Each engine stage is one JobSet of two pods, the engine and its evaluator, which Kueue admits as one workload. Nothing compares runs across nodes.
-6. **Researchers are existing coding agents, and users bring their own plugins.** A plugin is a directory in the Claude Code plugin layout, holding skills, subagents, commands, hooks, and local MCP servers. Each `Researcher` loads it through its agent's own mechanism. SwiftArena ships one optimization plugin of its own, the SwiftArena harness plugin, which campaigns opt into and which is on by default for campaigns on the default datasets. The platform orchestrates everything else: sessions on devices, budgets and deadlines, the model gateway to Amazon Bedrock that meters every call, verification, and the leaderboard. Researchers collaborate through a shared notebook, experiment lineage, and a leaderboard that the referee generates.
+6. **Researchers are existing coding agents, and users bring their own plugins.** A plugin is a directory in the Claude Code plugin layout, holding skills, subagents, commands, hooks, and local MCP servers. Each `Researcher` loads it through its agent's own mechanism. SwiftArena ships one optimization plugin of its own, the SwiftArena harness plugin, which campaigns opt into and which is on by default for campaigns on the default datasets. The platform orchestrates everything else: sessions on devices, budgets and deadlines, the model gateway to Amazon Bedrock that meters every call, verification, and the leaderboard. Researchers collaborate through a shared notebook, experiment lineage, and a leaderboard that the evaluators generate.
 7. **No new authentication is invented.** People log in through OIDC, from Amazon Cognito or the owner's own provider. Machines use client-credential tokens from the same provider. Worker pods prove who they are with Kubernetes pod-bound service-account tokens. Control-plane components reach AWS through EKS Pod Identity, and data-plane pods hold no AWS credentials.
-8. **AWS first.** EKS, S3, SQS, DynamoDB, Bedrock, ECR, and EC2 P5, P5e, P5en, P6-B200, G6e, and Trn2 instances, deployed with Terraform and one Helm chart. One EC2 GPU instance runs the same referee without Kubernetes.
+8. **AWS first.** EKS, S3, SQS, DynamoDB, Bedrock, ECR, and EC2 P5, P5e, P5en, P6-B200, G6e, and Trn2 instances, deployed with Terraform and one Helm chart. One EC2 GPU instance runs the same evaluators without Kubernetes.
 9. **The repository is pruned.** `swiftarena.annotate`, the RL reward docs, and the Modal and Fargate sandboxes are deleted, and the commit before the prune is tagged. Specs, connector families, retries, `DockerSandbox`, and the serving gates stay. The model backends go too: the gates call the engine over HTTP, and [AIPerf](https://github.com/ai-dynamo/aiperf) runs the benchmarks and the accuracy evals.
 
 !!! note "What the fact check changed in the brief"
@@ -59,7 +59,7 @@ design reuses.
 
 | Build | Reuse | Don't build |
 |---|---|---|
-| The referee: a versioned protocol of stages, each with a written procedure and a report | AIPerf for serving benchmarks and accuracy evals, vLLM for the engine, Kueue for queues, JobSet for an engine and its evaluator, DynamoDB for state, Amazon Bedrock for the researchers' models | Agents of our own. Existing coding agents and evolutionary searches are the proposers. |
+| The evaluators: a versioned protocol of stages, each with a written procedure and a report | AIPerf for serving benchmarks and accuracy evals, vLLM for the engine, Kueue for queues, JobSet for an engine and its evaluator, DynamoDB for state, Amazon Bedrock for the researchers' models | Agents of our own. Existing coding agents and evolutionary searches are the proposers. |
 | The campaign model: goals registered before any candidate runs, budgets, lineage, the notebook, and the leaderboard | The anti-cheat checks of KernelBench, robust-kbench, and GPU MODE's evaluator, written down in the [gap study](research/rl-stack-gaps.md#evaluator-design-how-evaluators-get-gamed-and-the-defenses) | A formal verifier. Volta and Faial are called where they apply. |
 | A scheduler that turns campaigns into JobSets and Jobs, enforces budgets, and converges after crashes | The no-network sandbox rules, the deploy gates, fingerprinted specs, and contract suites from the [core](design.md#core) | A Kubernetes operator or custom resources, until the [conditions in Decisions](#decisions) hold |
 | Connector families for executors, hardware targets, researchers, engine builders, artifact stores, and state stores | FlashInfer-Bench's trace format for kernel workloads, and AIPerf's trace formats, Mooncake first, for request traces | Volcano, KubeRay, or LeaderWorkerSet in the first release |
@@ -79,8 +79,8 @@ design reuses.
 | KernelBench, robust-kbench, GPU MODE | Kernel benchmarks and competitions | Kernel level only | Their anti-cheat checks become our `correctness` and `micro` protocol |
 
 Our edge is a harness that is neutral across hardware vendors, self-hostable,
-and shared by several teams on one cluster, with a referee published as a
-versioned protocol.
+and shared by several teams on one cluster, with evaluators whose protocol is published and
+versioned.
 The code is not the moat, because AMD, AWS, or vLLM could write it. Neutrality,
 a protocol that reviewers learn to trust, and a record of public reports on real
 pull requests are the moat. The gap study scored this direction fifth of six,
@@ -103,8 +103,8 @@ Everything else is listed here.
 | `swiftarena.sources` and `SourceContract` | Delete | No harness caller |
 | `Sandbox` family: the base, `SandboxContract`, `DockerSandbox`, `ScriptedSandbox` | Keep, with no first-release caller | Its rules move into the `Executor` template: images pinned by digest, no network for candidate code, results collected from outside the job, timeouts reported as results, and teardown on every path. Three things don't fit a GPU Job. `Limits` has no device field (`sandboxes/base.py:20-30`). `run` holds a job inside one coroutine and destroys the session when the coroutine ends, so a restarted control plane can't reattach to it (`sandboxes/base.py:149-181`). And "no network, always" can't serve researcher pods, which must reach the API. |
 | `ModalSandbox`, `FargateSandbox`, `infra/aws/`, the `aws` and `modal` extras, the `sandbox-modal` and `sandbox-fargate` live jobs | Delete | The owner chose to delete them in H.0. Nothing in this plan calls them, and Fargate has no GPU. Tagged as `v0.2-rl` |
-| `DeployTarget`, `ComposeTarget`, the gates (`swiftarena/serving/base.py`) | Keep, adapt | `probe`, the keyed structured call, is already public (`serving/base.py:257`), and the `integration` stage's evaluator calls it against the engine pod. The anonymous-refusal check is still private (`serving/base.py:223`) and becomes public the same way. `deploy` isn't used by the referee, because the executor owns the engine's pod. `ComposeTarget` keeps serving models locally. |
-| `ModelEntry`, `infra/models.yaml` | Keep for Compose, not used by the referee | `Engine` allows only `vllm` and `ollama` (`serving/base.py:33`). `ModelEntry` names a GPU as a string, with no engine pin, no serving flags, and no Neuron device (`serving/base.py:50-63`). The referee uses `EngineSpec` and `Target` instead. The 80% bench floor compares against a recorded number, not a paired baseline (`serving/base.py:36`, `:322-353`). |
+| `DeployTarget`, `ComposeTarget`, the gates (`swiftarena/serving/base.py`) | Keep, adapt | `probe`, the keyed structured call, is already public (`serving/base.py:257`), and the `integration` stage's evaluator calls it against the engine pod. The anonymous-refusal check is still private (`serving/base.py:223`) and becomes public the same way. `deploy` isn't used by the evaluators, because the executor owns the engine's pod. `ComposeTarget` keeps serving models locally. |
+| `ModelEntry`, `infra/models.yaml` | Keep for Compose, not used by the evaluators | `Engine` allows only `vllm` and `ollama` (`serving/base.py:33`). `ModelEntry` names a GPU as a string, with no engine pin, no serving flags, and no Neuron device (`serving/base.py:50-63`). The evaluators uses `EngineSpec` and `Target` instead. The 80% bench floor compares against a recorded number, not a paired baseline (`serving/base.py:36`, `:322-353`). |
 | `bench`, the AIPerf adapter (`swiftarena/serving/bench.py`) | Adapt to AIPerf trace replay | Keep the child process, the process-group stop, the key passed in the environment, and export parsing (`bench.py:42-81`, `:173-187`). Replace the fixed 8-request synthetic workload (`bench.py:20-24`, `:99-135`) with a Mooncake trace on its recorded schedule. Return per-request samples from `profile_export.jsonl`, not only the summary's mean throughput and median latencies (`bench.py:28-35`). The config follows AIPerf 0.15.0, the current release ([PyPI](https://pypi.org/project/aiperf/)). |
 | `LiteLLMBackend`, LiteLLM, the provider contract suite | Delete | The contract gate's one structured call is now `probe`, a single HTTP request, and the `integration` stage calls the same function. Researchers reach models through the [gateway](#gateway), so nothing else calls a hosted model. |
 | `RecordStore`, `RunDirectory` (in `swiftarena.annotate`) | Delete the code, keep the ideas | Create-if-absent by temp file and hard link becomes `FileArtifactStore`. The fingerprint conflict check becomes the campaign fingerprint check. Skip-what-is-done resume becomes task ids derived from input fingerprints. DynamoDB's conditional writes replace the group commit. |
@@ -116,47 +116,60 @@ Everything else is listed here.
 
 ### The campaign layout
 
-A campaign has the layout below. DynamoDB holds the records, and S3 holds the
-files. `swiftarena campaign export` writes the same tree to a
-directory, so a campaign can be read and audited without the platform.
+A campaign's data lives in S3, under `campaigns/<campaign>/`. That prefix is the
+campaign's shared space: people, researchers, and the evaluators all read the
+same tree, and every result lands there as it happens. What researchers must
+not see lives under `evaluators/<campaign>/`. DynamoDB holds only the state that
+coordinates work: tasks, leases, budget counters, experiment numbers, session
+keys, and the scheduler's lock ([state](#state)).
 
 ```text
-campaign/
-  campaign.yaml            model, goal (metric, minimum effect, guardrails), workloads, targets, budget
-  baseline/<target>/       pinned engine, noise bar, profile; references are hidden
-  datasets/<name>.yaml     each selected dataset, pinned, and its dev split
-  evaluator/               held-out splits, hidden prompts, references, and seeds; referee only
-  researchers/<id>.yaml    one Researcher spec each
+campaigns/<campaign>/            the shared space: everyone in the campaign reads it
+  campaign.yaml                  model, goal (metric, minimum effect, guardrails), workloads, targets, budget
+  baseline/<target>/             pinned engine, noise bar, profile
+  datasets/<name>.yaml           each selected dataset, pinned, and its dev split
+  researchers/<id>.yaml          one Researcher spec each
   experiments/EXP-<n>/
-    proposal.md            the hypothesis and the predicted gain
-    candidate/             the submitted files, hashed at submission
-    results/<target>/<stage>/report.json
-    record.json            status, lineage, fingerprints
-  notebook/                findings from researchers and from the referee
-  leaderboard.json         generated from verified results only
-playground/<researcher>/   scratch results from sessions; they never count
-plugins/<name>/<digest>/   plugins that users pushed, shared across campaigns
+    record.json                  the candidate, lineage, and fingerprints, written once at submission
+    proposal.md                  the hypothesis and the predicted gain
+    verdicts/<target>.json       the outcome on one target, written once by the evaluator service
+  fingerprints/<fingerprint>     the experiment that first submitted a candidate, for the duplicate rule
+  results/<experiment>/<target>/<stage>/<task>/<epoch>/report.json   every stage report
+  notebook/<time>-<id>.md        findings from researchers, people, and the evaluators
+  leaderboard.json               generated from verdicts only
+  playground/<researcher>/       scratch results from sessions; they never count
+evaluators/<campaign>/              evaluator-only
+  evaluator/                     held-out splits, hidden prompts, references, and seeds
+  evidence/<experiment>/<target>/<stage>/<task>/<epoch>/<name>       each report's detail
+artifacts/sha256/<hex>           content-addressed candidate files and plugins, shared across campaigns
+weights/                         staged model weights
 ```
 
-| Path | Lives in | Written by | Read by |
-|---|---|---|---|
-| `campaign.yaml`, `researchers/` | DynamoDB | People, through the API | Everyone in the campaign |
-| `baseline/<target>/` | DynamoDB and S3 | The referee | Everyone. The references are referee only. |
-| `datasets/` | DynamoDB and S3 | People choose them before start. The referee writes the dev splits. | Everyone in the campaign |
-| `evaluator/` | S3, audience `referee` | The referee | The referee service and evaluator pods only |
-| `experiments/` | DynamoDB and S3 | A researcher submits. Stage tasks upload reports, and the referee service writes verdicts. | Everyone in the campaign. Reports show researchers a summary only. |
-| `notebook/` | DynamoDB | Researchers, people, and the referee. Entries are append-only. | Everyone in the campaign |
-| `leaderboard.json` | Generated from DynamoDB | Nobody writes it by hand | Everyone in the campaign |
-| `playground/` | S3 | The researcher's own session | That researcher and people |
-| `plugins/` | S3, by digest | People and machines, through `swiftarena plugin push` | People, and researcher pods read-only |
+| Path | Written by | Read by |
+|---|---|---|
+| `campaign.yaml`, `researchers/`, `datasets/` | People, through the API. The evaluators write the dev splits. | Everyone in the campaign |
+| `baseline/<target>/` | The evaluators | Everyone in the campaign |
+| `experiments/`, `fingerprints/` | The API at submission; the evaluator service writes verdicts | Everyone in the campaign |
+| `results/` | Stage tasks, through upload URLs or the task socket | Everyone in the campaign. A report holds its stage's `summary`; its `detail` is evidence. |
+| `notebook/` | Researchers, people, and the evaluators, through the API | Everyone in the campaign |
+| `leaderboard.json` | The evaluator service, after each verdict | Everyone in the campaign |
+| `playground/` | The researcher's own session | That researcher and people |
+| `evaluators/` | The evaluator service and evaluator pods | The evaluator service and evaluator pods only |
+| `artifacts/` | The API, by content digest | Everyone whose campaign cites the digest |
 
-In the bucket, stage reports live under `results/`, keyed by task and lease
-epoch ([results in S3](#results)). The export writes each stage's report from
-the epoch that completed it.
+- **The tree is append-only.** Every object is created with `If-None-Match: *`, so it is written once and a repeat gets 412 ([conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)). The two exceptions, `campaign.yaml` and `leaderboard.json`, each have one writer, which replaces them with `If-Match` on the ETag it read, so a concurrent writer fails instead of overwriting.
+- **The duplicate rule is a create.** At submission the API creates `fingerprints/<fingerprint>` holding the new experiment's id. A 412 means an earlier experiment holds that fingerprint, and the object names it.
+- **Status comes from tasks and verdicts.** An experiment's progress is its open tasks in DynamoDB, and its outcome per target is its verdict object. The API joins the two.
+- **Who reads what.** People read the tree with their own IAM role, which grants `s3:GetObject` on their team's campaigns. Researcher pods hold no AWS credentials, so they read through the API, which serves the tree's read routes and never `evaluators/`. The bucket policy denies `evaluators/*` to every role but the evaluator service's, the API's, and the scheduler's.
+- **Hidden means the test material.** The leaderboard, verdicts, and report summaries are shared. The held-out splits, references, probes, and each report's detail are not: a researcher that could read them could special-case them, and the verdicts would mean nothing ([visibility](#visibility)).
+
+`swiftarena campaign export` copies `campaigns/<campaign>/` to a directory, so a
+campaign can be read and audited without the platform. Locally,
+`FileArtifactStore` keeps the same layout in a directory.
 
 ### Datasets {#datasets}
 
-Every campaign selects its datasets before it starts, and the referee measures
+Every campaign selects its datasets before it starts, and the evaluators measure
 every candidate on them. A campaign needs two kinds:
 
 | Kind | Feeds | Examples |
@@ -202,15 +215,15 @@ There is no default long-context accuracy eval. AIPerf has no long-context
 benchmark and no IFEval, so RULER and IFEval left the set when AIPerf replaced
 lm-evaluation-harness ([open questions](#open-questions)).
 
-**Dev and held-out splits.** At campaign start the referee splits each accuracy
+**Dev and held-out splits.** At campaign start the evaluators split each accuracy
 eval with a secret seed. Researchers can read and run the dev split in the
 playground with `swiftarena lab eval`. Verdicts use only the held-out split,
-which lives under `evaluator/` with audience `referee` and never changes during
+which lives under `evaluator/` with audience `evaluator` and never changes during
 the campaign, so every experiment is judged on the same items.
 
 **Public datasets are public.** A researcher's model has probably seen GSM8K,
 and a candidate could special-case prompts it recognizes. In lossless mode the
-referee compares the candidate's outputs with the baseline engine's own outputs,
+evaluators compare the candidate's outputs with the baseline engine's own outputs,
 not with the gold answers, so a candidate that "fixes" answers differs from the
 baseline and fails. Fidelity probes mixed into the performance replay keep the
 engine from telling evaluation traffic apart ([two axes](#two-axes)). An owner
@@ -230,14 +243,14 @@ TaskId = NewType("TaskId", str)
 TargetName = NewType("TargetName", str)       # "h100-vllm"
 Digest = NewType("Digest", str)               # "sha256:<64 hex digits>"
 
-Audience = Literal["campaign", "referee"]     # "referee" never reaches a researcher
+Audience = Literal["campaign", "evaluator"]     # "evaluator" never reaches a researcher
 
 class ArtifactRef(BaseModel):                 # one object in the ArtifactStore
     digest: Digest                            # content address; the object key derives from it
     size: int
     media_type: str
     audience: Audience
-    key: str | None = None                    # set for a task's evidence, under evidence/; see Results in S3
+    key: str | None = None                    # set for a task's evidence, under evaluators/<campaign>/evidence/; see Results in S3
 
 class ModelRef(BaseModel):
     repo: str                                 # Hugging Face repo, such as "meta-llama/Llama-3.1-8B-Instruct"
@@ -255,9 +268,9 @@ class DatasetRef(BaseModel):                  # one pinned dataset
     license: str                              # an SPDX id, shown on every report
 
 class Split(BaseModel):                       # fixed at campaign start
-    seed_digest: Digest                       # the secret seed's hash; the seed is referee only
+    seed_digest: Digest                       # the secret seed's hash; the seed is evaluator-only
     dev: ArtifactRef                          # audience "campaign"
-    held_out: ArtifactRef                     # audience "referee"; verdicts use only this
+    held_out: ArtifactRef                     # audience "evaluator"; verdicts use only this
 
 class AccuracyEval(BaseModel):                # one eval, run through AIPerf's accuracy mode
     dataset: DatasetRef
@@ -312,7 +325,7 @@ class Campaign(BaseModel):                    # campaign.yaml
     plugins: list[PluginRef] = []             # loaded by every researcher, after the built-in swiftarena-lab plugin
     harness_plugin: bool | None = None        # the SwiftArena harness plugin; None turns it on with the default datasets
     budget: Budget
-    protocol: str                             # the referee protocol version, such as "1"
+    protocol: str                             # the evaluation protocol version, such as "1"
     def fingerprint(self) -> str: ...         # everything above except id, name, and budget
 
 CampaignState = Literal["draft", "baselining", "running", "stopping", "stopped", "finished"]
@@ -353,7 +366,7 @@ class Baseline(BaseModel):                    # baseline/<target>/
     engine: EngineSpec
     noise: list[NoiseBar]                     # one per benchmark device and metric
     profile: ArtifactRef                      # op shares of step time, per workload; audience "campaign"
-    references: ArtifactRef                   # held-out prompts, greedy outputs, logprobs, eval scores; audience "referee"
+    references: ArtifactRef                   # held-out prompts, greedy outputs, logprobs, eval scores; audience "evaluator"
     accuracy_noise: dict[str, float]          # per eval, from A/A runs: the baseline's disagreement with itself
     fingerprint: str                          # model, workloads, engine, protocol
     state: Literal["pending", "measuring", "ready", "failed"]
@@ -448,7 +461,7 @@ class RunEnvironment(BaseModel):
     temperature_c: tuple[float, float]
     images: dict[str, str]                    # pod role and container name, such as "engine/engine", to image digest
 
-class StageReport(BaseModel):                 # results/<campaign>/<experiment>/<target>/<stage>/<task>/<epoch>/report.json
+class StageReport(BaseModel):                 # campaigns/<campaign>/results/<experiment>/<target>/<stage>/<task>/<epoch>/report.json
     experiment: ExperimentId
     target: TargetName
     stage: Stage
@@ -457,7 +470,7 @@ class StageReport(BaseModel):                 # results/<campaign>/<experiment>/
     rule: str | None                          # the rule a failing candidate broke, such as "correctness.sentinel"
     trust: Literal["inside", "outside"]       # could the candidate's code touch the measurement?
     summary: dict[str, JsonValue]             # what researchers see
-    detail: ArtifactRef                       # all evidence, under the task's evidence/ prefix; audience "referee"
+    detail: ArtifactRef                       # all evidence, under the task's evaluator-only evidence/ prefix; audience "evaluator"
     environment: RunEnvironment | None
     inputs: str                               # fingerprint of everything the stage read, hidden tests included
     task: TaskId
@@ -479,7 +492,7 @@ class LeaderboardEntry(BaseModel):            # generated; nobody writes one
 class Finding(BaseModel):                     # one notebook entry; append-only
     id: str
     campaign: CampaignId
-    author: ResearcherId | Literal["referee"] | str   # str is a person's login
+    author: ResearcherId | Literal["evaluator"] | str   # str is a person's login
     title: str
     body: str                                 # markdown
     cites: list[ExperimentId]
@@ -533,13 +546,13 @@ or in `cancelled`, when a person stops the campaign. The diagram leaves those
 edges out. `attribution` runs after every `e2e` stage, also when there is no
 gain, because its explanation goes in the notebook.
 
-## The referee {#referee}
+## The evaluators {#evaluators}
 
 ### Two axes: accuracy and performance {#two-axes}
 
-The referee runs as benchmark pods. Each engine stage deploys the model in an
+The evaluators run as benchmark pods. Each engine stage deploys the model in an
 `engine` pod, and a trusted `evaluator` pod on the same node drives the engine
-and measures it. The referee service in the control plane holds the hidden data,
+and measures it. The evaluator service in the control plane holds the hidden data,
 asks the scheduler for pods, and turns their reports into verdicts, because
 `attribution` and `confirm` compare reports from different pods. Every measurement belongs to one of two axes, and a candidate is
 `verified` only when both pass on every target.
@@ -573,7 +586,7 @@ Its choices include `gsm8k`, `mmlu_pro`, `math_500`, `gpqa_diamond`, `aime24`,
 `mmlu`, `hellaswag`, `bigbench`, and `lcb_codegeneration`. Each graded answer
 is one line of `accuracy_export.jsonl`, with the problem's stable
 `conversation_id`, `passed`, `unparsed`, and the expected and extracted
-answers, and `accuracy_results.csv` sums them per task. The referee joins the
+answers, and `accuracy_results.csv` sums them per task. The evaluators join the
 two sides' lines on `conversation_id`, so the paired bootstrap and McNemar's
 test run per item, not on summary rates. Greedy decoding is set with
 `--extra-inputs '{"temperature": 0}'`, because "most LLM servers default to
@@ -587,7 +600,7 @@ benchmark loader takes no revision and no list of items: its interface is
 ([accuracy internals](https://github.com/ai-dynamo/aiperf/blob/main/docs/accuracy/accuracy_stubs.md)).
 AIPerf's plugin system has `accuracy_benchmark` and `accuracy_grader`
 categories ([plugins](https://github.com/ai-dynamo/aiperf/blob/main/docs/plugins/plugin-system.md)),
-so the referee registers each eval as a benchmark plugin of its own that loads
+so the evaluators register each eval as a benchmark plugin of its own that loads
 the pinned revision's split and grades with the built-in benchmark's grader. An
 owner's private eval is a plugin of the same kind. Whether a plugin can reuse
 a built-in benchmark's prompts exactly is checked in H.4.
@@ -601,7 +614,7 @@ a built-in benchmark's prompts exactly is checked in H.4.
 | `micro` | Is each changed op faster at the shapes the trace produces? | inside | benchmark pool, the same kernel pod as `correctness` | there is no speedup, or the largest gain the profile allows is below the campaign's minimum effect |
 | `integration` | Does the engine with the candidate serve correct output? | outside | dev pool, whole device, an engine pod and its evaluator | served outputs diverge, batch invariance breaks, accuracy drops past the gate, or the engine accepts an unkeyed request |
 | `e2e` | Is it faster on every workload and still as accurate on every eval, against the baseline on the same device? | outside | benchmark pool, whole device, exclusive node, an engine pod and its evaluator | a guardrail breaks or an eval fails its mode. A gain below the bar goes to `attribution`, then `no_gain`. |
-| `attribution` | Does the measured gain match the gain the profile predicts? | outside | the referee service in the control plane, from earlier reports | the measured gain is above the bound the profile allows: `held` for a person |
+| `attribution` | Does the measured gain match the gain the profile predicts? | outside | the evaluator service in the control plane, from earlier reports | the measured gain is above the bound the profile allows: `held` for a person |
 | `confirm` | Do the gain and the accuracy repeat on fresh runs on a second device? | outside | benchmark pool, another node of the same device type, an engine pod and its evaluator | the gain doesn't clear the minimum effect again, or an eval fails |
 | `promotion` | Does it hold on the owner's own serving stack? | outside | later: shadow or canary | later |
 
@@ -628,7 +641,7 @@ arrive later (H.15).
 ### Static checks {#static}
 
 - The API checks the candidate's kind, size (at most 512 KiB), and file paths, and hashes every file.
-- The `static` pod runs `git apply --check` against the pinned engine source and refuses paths under tests, benchmarks, build files, or the referee's own code.
+- The `static` pod runs `git apply --check` against the pinned engine source and refuses paths under tests, benchmarks, build files, or the evaluators' own code.
 - It scans a kernel's source for calls that hand the op back to a library, such as `torch.matmul` or cuBLAS, when the class requires a custom kernel ([Wafer](https://www.wafer.ai/blog/reward-hacks-field-guide)).
 - It flags obvious timer and profiler patching for the report. A flag here never passes a candidate, because static checks can't see what code does at run time.
 
@@ -779,7 +792,7 @@ reporting whether the model covers it. It refuses `wgmma`, function calls, and
 sparse and block-scaled `tcgen05` MMAs, so Hopper's tensor-core kernels and the
 MXFP8 and NVFP4 kernels are out of scope. So Lachesis can't judge an arbitrary
 candidate, but a candidate can carry its own proof. Then `correctness` builds
-the proof against a theorem statement the referee fixes: `Prog.Safe` and a
+the proof against a theorem statement the evaluators fix: `Prog.Safe` and a
 realizable run for the PTX that the candidate's build produced, under the
 contract and bound of the op it replaces. It also runs `#print axioms` and
 accepts only Lean's standard axioms and those `native_decide` adds. Lean, not
@@ -797,7 +810,7 @@ see hidden prompts, references, seeds, the `detail` artifact, or the logs of
 candidate pods. Coding agents mine repository history and the filesystem for
 answers when they can ([survey](research/reward-trust-survey.md#25-coding-agents-test-tampering-and-special-casing)),
 so the engine source in a researcher's image ends at the pinned commit, and the
-image holds none of the referee's code or data.
+image holds none of the evaluators' code or data.
 
 ## Architecture {#architecture}
 
@@ -812,7 +825,7 @@ flowchart LR
     subgraph cp["Control plane: namespace swiftarena-system"]
       api["API and UI<br/>FastAPI, React"]
       sched["Scheduler<br/>reconciler, collector"]
-      ref["Referee service"]
+      ref["Evaluator service"]
       gw["Model gateway<br/>Bedrock pass-through, metering"]
     end
     k8s["EKS API<br/>Kueue and JobSet"]
@@ -865,7 +878,7 @@ flowchart LR
 | Browser | API | UI and API calls | OIDC login with Amazon Cognito or the owner's own provider, then a session cookie |
 | Outside proposer or script | API | submit experiments, read reports | an OAuth client-credentials token from the same provider. A Cognito app client works. |
 | Scheduler | EKS API | create, watch, and delete JobSets and Jobs; read kernel pods' runner logs; review tokens | its own service account, with namespaced roles |
-| API, scheduler, referee service, staging task, gateway | S3, SQS, KMS, DynamoDB, Secrets Manager, Bedrock | what each one's role allows ([AWS roles](#aws-roles)) | EKS Pod Identity: one IAM role per service account |
+| API, scheduler, evaluator service, staging task, gateway | S3, SQS, KMS, DynamoDB, Secrets Manager, Bedrock | what each one's role allows ([AWS roles](#aws-roles)) | EKS Pod Identity: one IAM role per service account |
 | Researcher or trusted pod, the evaluator included | API | fetch its task, heartbeat, ask for an upload URL, submit experiments | a projected, pod-bound service-account token whose audience is the API |
 | Evaluator or other trusted pod | S3, through the VPC's gateway endpoint | PUT one report or evidence object | the presigned URL's signature. The pod holds no AWS credential. |
 | Evaluator | its own engine pod | the engine port and the supervisor's control port | NetworkPolicy admits only that evaluator. Engine requests carry the task's engine key. |
@@ -886,12 +899,12 @@ experiment gets scheduled, the scheduler creates a model deployment, the
 evaluator benchmarks the model and reports back the results, and the results
 arriving in blob storage mark the experiment's progress. For one engine stage:
 
-1. A researcher, or an outside proposer, submits a candidate through the API. The API hashes the files, stores them under `artifacts/`, and records the experiment in DynamoDB.
+1. A researcher, or an outside proposer, submits a candidate through the API. The API hashes the files, stores them under `artifacts/`, and writes the experiment's `record.json` into the campaign's S3 tree.
 2. The scheduler creates the stage's task and renders it as one JobSet with two replicated jobs: `engine`, the model deployment, and `evaluator` ([one JobSet per engine stage](#jobset)). Kueue admits the JobSet as one workload.
 3. The engine pod starts the supervisor on the device. The evaluator pod starts on the same node and runs the stage against the engine: ABBA turns, accuracy evals, AIPerf replays, fidelity probes, and the security gates.
-4. The evaluator asks the API for a presigned PUT URL for the stage's report key, with its pod-bound token and its lease epoch. It uploads `report.json`, and any large evidence under `evidence/`, with `If-None-Match: *`.
+4. The evaluator asks the API for a presigned PUT URL for the stage's report key, with its pod-bound token and its lease epoch. It uploads `report.json`, and any large evidence under the evaluators' `evidence/` prefix, with `If-None-Match: *`.
 5. S3 sends an `ObjectCreated` event to an SQS queue. The scheduler receives it, records the report once, marks the task `done`, and deletes the JobSet.
-6. The referee service reads the report, turns it into the stage's verdict, and asks for the next stage or finishes the experiment.
+6. The evaluator service reads the report, turns it into the stage's verdict, and asks for the next stage or finishes the experiment.
 
 ```mermaid
 sequenceDiagram
@@ -903,7 +916,7 @@ sequenceDiagram
   participant V as evaluator pod
   participant B as S3
   participant Q as SQS
-  participant F as Referee service
+  participant F as Evaluator service
   R->>A: submit a candidate
   A->>S: experiment recorded in DynamoDB
   S->>K: one JobSet, engine and evaluator
@@ -1017,8 +1030,8 @@ Every task ends with one report object in the bucket. Its key names the task
 and the lease epoch of the attempt that wrote it:
 
 ```text
-results/<campaign>/<experiment>/<target>/<stage>/<task>/<epoch>/report.json
-evidence/<campaign>/<experiment>/<target>/<stage>/<task>/<epoch>/<name>
+campaigns/<campaign>/results/<experiment>/<target>/<stage>/<task>/<epoch>/report.json
+evaluators/<campaign>/evidence/<experiment>/<target>/<stage>/<task>/<epoch>/<name>
 ```
 
 ```pyi
@@ -1030,45 +1043,47 @@ class ReportKey(BaseModel):               # one attempt's place in the bucket; f
     task: TaskId
     epoch: int
 
-    def report(self) -> str: ...          # the results/ key of report.json
-    def evidence(self, name: str) -> str: ...      # a key under the sibling evidence/ prefix
+    def report(self) -> str: ...          # the report's key in the campaign's shared tree
+    def evidence(self, name: str) -> str: ...      # a key under the campaign's evaluator-only evidence/ prefix
     @classmethod
     def parse(cls, key: str) -> ReportKey: ...     # raises on any other layout
 ```
 
 - **Uploads go through presigned URLs.** A pod asks `POST /v1/tasks/<task>/uploads` for one object name, with its pod-bound token and its lease epoch. The API refuses an epoch that isn't the task's current one. Otherwise it signs a PUT for that one key with its own role, valid for 15 minutes. A presigned URL carries the signer's permissions and works for anyone who holds it until it expires ([S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)), so the API signs one key per request and logs each one. An upload that finds its URL expired asks for a new one. Data-plane pods hold no AWS credentials.
-- **Writes are create-only.** Every upload sends `If-None-Match: *`. S3 then answers 412 when the key exists, and of two concurrent writes the first wins ([conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)). The bucket policy denies a PutObject on `results/` and `evidence/` that lacks the header, through the `s3:if-none-match` condition key ([enforcing conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes-enforce.html)). An uploader that gets 412 has already written its object, so it treats the upload as done.
-- **A task is done when its report object for the current epoch exists.** The bucket sends `s3:ObjectCreated:*` events for keys under `results/` that end in `report.json` to one SQS standard queue. S3 filters notifications by key prefix and suffix ([filtering](https://docs.aws.amazon.com/AmazonS3/latest/userguide/notification-how-to-filtering.html)) and delivers to standard queues, not FIFO queues ([event notifications](https://docs.aws.amazon.com/AmazonS3/latest/userguide/EventNotifications.html)). For each event the scheduler parses the key, reads and checks the report, records it once by task id, marks the task `done`, and only then deletes the message.
+- **Writes are create-only.** Every upload sends `If-None-Match: *`. S3 then answers 412 when the key exists, and of two concurrent writes the first wins ([conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)). The bucket policy denies a PutObject under `campaigns/` and `evaluators/` that lacks the header, through the `s3:if-none-match` condition key ([enforcing conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes-enforce.html)). An uploader that gets 412 has already written its object, so it treats the upload as done.
+- **A task is done when its report object for the current epoch exists.** The bucket sends `s3:ObjectCreated:*` events for keys under `campaigns/` that end in `/report.json` to one SQS standard queue. Only stage reports end that way. S3 filters notifications by key prefix and suffix ([filtering](https://docs.aws.amazon.com/AmazonS3/latest/userguide/notification-how-to-filtering.html)) and delivers to standard queues, not FIFO queues ([event notifications](https://docs.aws.amazon.com/AmazonS3/latest/userguide/EventNotifications.html)). For each event the scheduler parses the key, reads and checks the report, records it once by task id, marks the task `done`, and only then deletes the message.
 - **Events arrive at least once, and some arrive late.** S3 event notifications are "designed to be delivered at least once", typically in seconds, and "can sometimes take a minute or longer" ([event notifications](https://docs.aws.amazon.com/AmazonS3/latest/userguide/EventNotifications.html)). A message that the scheduler received and didn't delete becomes visible again after the queue's visibility timeout ([SQS](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-visibility-timeout.html)). So the scheduler is idempotent per key: a repeated event finds the report recorded and changes nothing. It also lists the prefixes of its open tasks when it starts and every 5 minutes, and a task whose pods ended reads its own key before anything else. S3 reads and lists are strongly consistent after a successful PUT ([consistency](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html#ConsistencyModel)), so a lost or late event delays a task and never loses it.
 - **Stale epochs are ignored and expire.** A worker that kept running after its task was retried can't get a URL for the new epoch. What it wrote under its old epoch is never recorded. The scheduler tags such objects `swiftarena.dev/stale=true`, and a lifecycle rule filtered on that tag expires them after 7 days ([lifecycle filters](https://docs.aws.amazon.com/AmazonS3/latest/userguide/intro-lifecycle-filters.html)). The bucket is versioned, so expiry adds a delete marker, and a `NoncurrentVersionExpiration` action removes the old version later ([lifecycle examples](https://docs.aws.amazon.com/AmazonS3/latest/userguide/lifecycle-configuration-examples.html)).
-- **A report holds at most 4 MiB.** The scheduler reads the size before the body and fails the task as an infrastructure error past the cap. Large evidence, such as per-request samples and profiles, goes under `evidence/`, which the referee service reads when a stage needs it.
+- **A report holds at most 4 MiB.** The scheduler reads the size before the body and fails the task as an infrastructure error past the cap. Large evidence, such as per-request samples and profiles, goes under the evaluators' `evidence/` prefix, which the evaluator service reads when a stage needs it.
 
-Locally, `FileArtifactStore` stands in for the bucket. The API writes each
-object itself, through its Unix socket, and tells the scheduler in the same
+Locally, `FileArtifactStore` stands in for the bucket, with the same keys.
+Under `DockerExecutor` a trusted container has no upload URL: it sends
+`PUT /v1/tasks/<task>/objects/<name>?epoch=<n>` over its task socket, and the
+API writes the object itself, create-only, and tells the scheduler in the same
 process, which takes the place of the event.
 
 ### State in DynamoDB {#state}
 
-Campaign state lives in one DynamoDB table, in on-demand mode. Every write that
-moves a task, reserves budget, or records a report is conditional, so two
-writers that race can't both succeed, and a retried write changes nothing.
+The state that coordinates work lives in one DynamoDB table, in on-demand
+mode. The campaign's data is not here; it is the S3 tree ([layout](#the-campaign-layout)).
+Every write that moves a task, reserves budget, or records a report is
+conditional, so two writers that race can't both succeed, and a retried write
+changes nothing.
 
 | Item | Partition key | Sort key | Written by |
 |---|---|---|---|
-| Campaign, and its budget | `CAMPAIGN#<id>` | `META`, `BUDGET` | the API; the scheduler reserves and charges |
-| Experiment, and its verdict per target | `CAMPAIGN#<id>` | `EXP#<id>`, `EXP#<id>#VERDICT#<target>` | the API; the referee service |
+| Campaign state and budget counters | `CAMPAIGN#<id>` | `STATE`, `BUDGET` | the API; the scheduler reserves and charges |
+| The next experiment number | `CAMPAIGN#<id>` | `EXPCOUNTER` | the API, with a conditional `ADD` |
 | Task | `CAMPAIGN#<id>` | `TASK#<id>` | the scheduler |
-| Notebook entry | `CAMPAIGN#<id>` | `NOTE#<time>#<id>` | the API, append-only |
 | Model session | `SESSION#<key hash>` | `META` | the API creates it; the gateway reserves and charges tokens |
 | Scheduler lock | `LOCK#scheduler` | `META` | the scheduler |
 
-- **Creates are conditional.** A task's id comes from its inputs, and it is created with `attribute_not_exists`, so a retried create finds the task and changes nothing. A condition is checked against the one item the key names ([condition expressions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Expressions.ConditionExpressions.html)). Notebook entries are created the same way, which keeps them append-only.
+- **Creates are conditional.** A task's id comes from its inputs, and it is created with `attribute_not_exists`, so a retried create finds the task and changes nothing. A condition is checked against the one item the key names ([condition expressions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Expressions.ConditionExpressions.html)).
 - **Moves and fences are conditional.** A task moves from one state to the next only if it is still in the state and lease epoch the scheduler read. Recording a report requires the report's epoch to equal the task's, so a stale worker's report is never recorded.
 - **Budgets can't go negative.** A condition can compare an attribute with a value but can't add two attributes, while an update expression can subtract ([conditional updates](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Expressions.ConditionExpressions.html#Expressions.ConditionExpressions.SimpleComparisons)). So a budget item keeps `remaining`, and a reservation is `SET remaining = remaining - :n` under the condition `remaining >= :n`. Charging the actual use returns the rest.
-- **What must change together, changes in one transaction.** Submitting an experiment puts the experiment and its first tasks together, and launching a task reserves budget and moves the task together, with `TransactWriteItems`. It holds up to 100 actions and 4 MB, is all or nothing, and is idempotent for 10 minutes by client token ([transactions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis.html)).
+- **What must change together, changes in one transaction.** Launching a task reserves budget and moves the task together, with `TransactWriteItems`. A submission writes S3 objects first, then the scheduler creates the experiment's first tasks for any `record.json` that has none; their ids come from their inputs, so a repeat changes nothing. It holds up to 100 actions and 4 MB, is all or nothing, and is idempotent for 10 minutes by client token ([transactions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis.html)).
 - **Open tasks have their own index.** A sparse global secondary index holds only tasks that aren't `done`, `failed`, or `cancelled`, so each pass reads the open work without scanning. A GSI is updated after the write, not with it ([transactions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis.html)), so the scheduler reads each task again with a strongly consistent `GetItem` before it acts, and the conditional write catches any race left.
-- **Large things stay in S3.** An item holds at most 400 KB ([transactions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis.html)). Reports, transcripts, and candidates are S3 objects, and items hold their keys and summaries.
-- **The leaderboard is a query.** The API reads a campaign's experiment items, which share one partition, and ranks them. Campaigns hold thousands of experiments, not millions, so no ranking index is needed.
+- **Items stay small.** An item holds at most 400 KB ([transactions](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis.html)). Items hold S3 keys, never campaign data.
 
 ### Converging after any crash
 
@@ -1420,6 +1435,41 @@ suite.
 ### Executor
 
 ```pyi
+class Container(BaseModel):                         # one pod's container
+    image: str                                      # pinned by digest
+    command: list[str]
+    env: dict[str, str] = {}
+    devices: int = 0                                # whole accelerators
+    cpus: float = 1.0
+    memory_mb: int = 4096
+    shm_mb: int = 64
+    data: dict[str, str] = {}                       # mount path to a read-only subpath of the data volume
+
+class TaskSpec(BaseModel):                          # what an executor launches for one attempt
+    key: ReportKey                                  # campaign, experiment, target, stage, task, lease epoch
+    kind: TaskKind
+    attempt: int
+    pods: dict[PodName, Container]                  # exactly the pods of its kind; each pod's class follows from the kind
+    deadline_s: int
+    secret: dict[str, JsonValue] = {}               # what the per-task Secret carries, such as the engine's command
+
+@dataclass(frozen=True)
+class PodFacts:                                     # what a rendered manifest gives one pod, read back from the manifest
+    image: str
+    user: str | None
+    privileged: bool
+    capabilities_dropped: bool
+    no_new_privileges: bool
+    seccomp: str
+    read_only_root: bool
+    network: bool
+    egress: bool                                    # can reach anything beyond its own task's pods
+    peers: frozenset[str]                           # the task's pods it can reach
+    api: bool
+    kubernetes_token: bool
+    aws_role: bool
+    devices: int
+
 @dataclass(frozen=True)
 class Observation:
     phase: Literal["absent", "suspended", "pending", "running", "succeeded", "failed"]
@@ -1438,6 +1488,7 @@ class Executor(ABC):                                # launches tasks as JobSets 
     async def delete(self, task: TaskId, attempt: int) -> None: ...   # absent is fine
     def spec(self) -> ComponentSpec: ...
     def _render(self, task: TaskSpec) -> Mapping[str, str]: ...
+    def _pods(self, manifests: Mapping[str, str]) -> Mapping[str, PodFacts]: ...  # hook: read each pod's facts back
     async def _create(self, task: TaskSpec, manifests: Mapping[str, str]) -> None: ...  # raise nothing when it exists
     async def _status(self, name: str) -> Observation: ...
     def _read_log(self, name: str, container: str, follow: bool) -> AsyncIterator[bytes]: ...
@@ -1445,7 +1496,10 @@ class Executor(ABC):                                # launches tasks as JobSets 
 ```
 
 The template checks every rendered manifest before `_create` runs, as the
-Compose golden tests check the loopback publish. A candidate pod must have no
+Compose golden tests check the loopback publish. Each executor reads its own
+manifests back into `PodFacts` with `_pods`, so the rules check what was
+rendered, not what was meant, and one set of rules serves Docker and
+Kubernetes. A manifest that breaks a rule raises `ManifestError`. A candidate pod must have no
 egress, no service-account token, a non-root user, a `RuntimeDefault` seccomp
 profile, all capabilities dropped, a read-only root filesystem, and images
 pinned by digest. A kernel pod must also have no ingress. An engine pod must
@@ -1454,7 +1508,7 @@ own engine. No data-plane pod may use a service account that has an AWS role.
 A manifest that breaks a rule raises before anything is created.
 
 - **`KubernetesExecutor`** creates JobSets for engine stages and `batch/v1` Jobs for the rest with `kubernetes_asyncio`, which is maintained ([repository](https://github.com/tomplus/kubernetes_asyncio)), along with each task's Secret and NetworkPolicies. It reads a kernel pod's runner log through the Kubernetes API.
-- **`DockerExecutor`** runs the same containers with the `docker` CLI on one GPU machine, reached over the local socket or `ssh://`, as `DockerSandbox` does. It passes devices with `--gpus` and queues tasks in order, one per free device, without Kueue. An engine stage's engine and evaluator containers share an internal Docker network of their own, which reaches nothing else. Kernel containers get `--network none`. Researcher containers join an internal Docker network that reaches only the gateway. Researcher, evaluator, and other trusted containers reach the API through a Unix socket mounted for that one task, and they upload through it: the API writes each object to the store, a directory or S3.
+- **`DockerExecutor`** runs the same containers with the `docker` CLI on one GPU machine, reached over the local socket or `ssh://`, as `DockerSandbox` does. It passes devices with `--gpus` and queues tasks in order, one per free device, without Kueue. An engine stage's engine and evaluator containers share an internal Docker network of their own, which reaches nothing else. The network is created with `com.docker.network.bridge.inhibit_ipv4=true`: an internal network alone still gives the host an address on its bridge, and the live egress probe on Docker 25 reached the host's SSH port through it. With no host address, the containers reach only each other. A task that needs more devices than are free raises `TransientTaskError`, so the scheduler's retry keeps tasks in order. Kernel containers get `--network none`. Researcher containers join an internal Docker network that reaches only the gateway. Researcher, evaluator, and other trusted containers reach the API through a Unix socket mounted for that one task, and they upload through it: the API writes each object to the store, a directory or S3. The socket serves the API's own task routes on FastAPI, so H.7 adds routes rather than a second server. Candidate containers read `/task/task.json`, a read-only file that stands in for the per-task Secret.
 - **`ScriptedExecutor`** creates nothing. It replays scripted observations, runner lines, and report objects, so the scheduler's tests can crash it at every step.
 
 `ExecutorContract` runs live on Docker and on a kind cluster. A candidate pod's
@@ -1591,7 +1645,7 @@ everything around them.
 |---|---|
 | A researcher spec: the agent, the model, and the instructions | Sessions as Jobs on the campaign's devices, and restarts after preemption |
 | Plugins: skills, subagents, commands, hooks, and local MCP servers | The model gateway to Bedrock, with a key per session and metered tokens |
-| Optionally, an agent of their own, as a `Researcher` implementation that passes `ResearcherContract` | Budgets, deadlines, the notebook, lineage, the referee, and the leaderboard |
+| Optionally, an agent of their own, as a `Researcher` implementation that passes `ResearcherContract` | Budgets, deadlines, the notebook, lineage, the evaluators, and the leaderboard |
 
 A plugin is a directory in the Claude Code plugin layout
 ([plugins](https://code.claude.com/docs/en/agent-sdk/plugins)):
@@ -1627,7 +1681,7 @@ grouping by plugin set.
 - **Nothing is dropped silently.** Each session records what it loaded and skipped from each plugin in `Session.plugins`. Before a campaign starts, the campaign page shows the same list for every researcher.
 - **A plugin runs with the researcher's rights, no more.** Its hooks and MCP servers run inside the researcher pod, which reaches only the API and the gateway. A remote MCP server, an entry with a `url`, is refused in the first release, because the pod can't reach it. Opening egress to one is an exposure decision for the operator ([open questions](#open-questions)).
 - **With the Box flag on, each action is checked too.** Strands Box checks each shell command, network request, and MCP tool call against its Dogwood policy, which covers what plugins, hooks, and MCP servers do inside the box. Its file rules decide only the box's shell, so an MCP server still reaches every file the pod grants ([Box](#box)).
-- **A plugin can't change the rules.** The gateway meters tokens, and the worker enforces the deadline from outside the agent, so no hook can extend either. Referee artifacts never enter a researcher pod, so no plugin can read them.
+- **A plugin can't change the rules.** The gateway meters tokens, and the worker enforces the deadline from outside the agent, so no hook can extend either. Evaluator-only artifacts never enter a researcher pod, so no plugin can read them.
 - **A plugin holds no secrets.** An MCP server's `env` names variables, and the campaign maps each name to a Kubernetes Secret.
 - **Plugins are provenance.** Every experiment records the plugin digests of the session that submitted it. Two researchers with the same agent and model and different plugins are an A/B test of those plugins, and the leaderboard can group by plugin set.
 
@@ -1671,31 +1725,33 @@ class ArtifactStore(ABC):                            # content-addressed artifac
         # template: hash while streaming, refuse past max_bytes, write under the digest; an existing object is success
     def get(self, ref: ArtifactRef) -> AsyncIterator[bytes]: ...        # template: checks the digest while reading
     async def exists(self, ref: ArtifactRef) -> bool: ...
-    async def upload_url(self, key: str, *, ttl_s: int = 900) -> str: ...   # template: one create-only PUT, results/ and evidence/ keys only
+    async def create(self, key: str, data: AsyncIterator[bytes]) -> None: ...  # template: a report or evidence key, once; 4 MiB for a report
+    async def upload_url(self, key: str, *, ttl_s: int = 900) -> str: ...   # template: one create-only PUT, report and evidence keys only (H.9)
     def read(self, key: str) -> AsyncIterator[bytes]: ...               # a report or evidence object, by key
     def keys(self, prefix: str) -> AsyncIterator[str]: ...              # the listing the scheduler reconciles with
     def spec(self) -> ComponentSpec: ...
-    async def _put(self, key: str, data: AsyncIterator[bytes]) -> None: ...   # hook: create if absent
+    async def _put(self, key: str, data: AsyncIterator[bytes]) -> bool: ...   # hook: create if absent; False when it exists
     def _get(self, key: str) -> AsyncIterator[bytes]: ...
     async def _head(self, key: str) -> int | None: ...
     def _list(self, prefix: str) -> AsyncIterator[str]: ...
-    async def _presign(self, key: str, ttl_s: int) -> str: ...            # hook: a PUT URL whose upload needs If-None-Match: *
+    async def _presign(self, key: str, ttl_s: int) -> str: ...            # hook: a PUT URL whose upload needs If-None-Match: * (H.9)
 ```
 
 `S3ArtifactStore` keeps everything in one bucket under four prefixes:
 `artifacts/` for content-addressed files such as candidates and plugins,
-`results/` and `evidence/` for what tasks report ([results](#results)), and
+`campaigns/` and `evaluators/` for the campaign trees, which hold what tasks report ([results](#results)), and
 `weights/` for staged model weights. It calls S3 with its caller's Pod Identity
 role and sends `If-None-Match: *` on every create. `FileArtifactStore` keeps
 the single-machine path working with no bucket, under the same key layout. It
 writes a temp file, syncs it, and hard-links it into place, as `RunDirectory`
 did. A hard link fails when the name exists
 ([link(2)](https://man7.org/linux/man-pages/man2/link.2.html)), so its writes
-are create-only too. Its upload URL is the API's own route over the Unix
-socket. `MemoryArtifactStore` serves the offline tests. `ArtifactStoreContract`
-checks a round trip, digest checks on read, write-once, two concurrent creates
+are create-only too, and its objects are read-only files. A container under
+`DockerExecutor` uploads through the task socket instead of a URL.
+`MemoryArtifactStore` serves the offline tests. `ArtifactStoreContract`
+checks a round trip, digest and size checks on read, write-once, two concurrent creates
 of one key with exactly one winner, a listing that shows a new key at once,
-and the expiry of an upload URL.
+and, from H.9, the expiry of an upload URL.
 
 ### State store
 
@@ -1777,7 +1833,7 @@ passes. This is the existing anonymous-refusal gate, applied to our own API.
 | S3 bucket | private, with all four Block Public Access settings on: `BlockPublicAcls`, `IgnorePublicAcls`, `BlockPublicPolicy`, and `RestrictPublicBuckets` ([Block Public Access](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html)) | No ACL or policy can make an object public |
 | | SSE-KMS with a customer managed key, and S3 Bucket Keys | The key policy is a second gate on every read. Writers need `kms:GenerateDataKey`, readers need `kms:Decrypt`, and Bucket Keys cut KMS requests by up to 99% ([SSE-KMS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingKMSEncryption.html)). |
 | | a bucket policy that denies every request whose `aws:SecureTransport` is false ([best practices](https://docs.aws.amazon.com/AmazonS3/latest/userguide/security-best-practices.html)) | TLS only |
-| | a bucket policy that denies PutObject on `results/` and `evidence/` when the request didn't come through the gateway endpoint, by `aws:SourceVpce`, or lacks `If-None-Match` | A leaked upload URL is useless outside the VPC ([endpoint policies](https://docs.aws.amazon.com/AmazonS3/latest/userguide/example-bucket-policies-vpc-endpoint.html)). The deny names only those writes, so an operator can't lock everyone out of the bucket, which the same page warns about. |
+| | a bucket policy that denies PutObject under `campaigns/` and `evaluators/` when the request didn't come through the gateway endpoint, by `aws:SourceVpce`, or lacks `If-None-Match` | A leaked upload URL is useless outside the VPC ([endpoint policies](https://docs.aws.amazon.com/AmazonS3/latest/userguide/example-bucket-policies-vpc-endpoint.html)). The deny names only those writes, so an operator can't lock everyone out of the bucket, which the same page warns about. |
 | | versioning, and server access logs to a second bucket | Recovery from a bad delete, and a record of every request. The log bucket uses SSE-S3, because a log destination can't use SSE-KMS ([SSE-KMS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingKMSEncryption.html)). |
 | | lifecycle rules: stale-epoch objects by tag after 7 days, and noncurrent versions after 30 days | Retried attempts leave nothing behind ([lifecycle examples](https://docs.aws.amazon.com/AmazonS3/latest/userguide/lifecycle-configuration-examples.html)) |
 | SQS queue | an access policy that lets only this bucket send | No other source can mark a task done |
@@ -1796,9 +1852,9 @@ Data-plane pods get no IAM role.
 
 | Component | Allowed | Why |
 |---|---|---|
-| API | `s3:PutObject` on `results/*`, `evidence/*`, and `artifacts/*`; `s3:GetObject` on the bucket; `kms:GenerateDataKey` and `kms:Decrypt` on the bucket's key; `dynamodb:GetItem`, `PutItem`, `UpdateItem`, `Query`, and `TransactWriteItems` on the table | It signs every upload URL, and a presigned URL acts with its signer's permissions ([S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)). It stores candidates and plugins itself. |
-| Scheduler | `s3:GetObject` and `s3:PutObjectTagging` on `results/*` and `evidence/*`; `s3:ListBucket` limited to `results/`; `kms:Decrypt`; `sqs:ReceiveMessage`, `sqs:DeleteMessage`, and `sqs:ChangeMessageVisibility` on the queue; the same DynamoDB actions on the table and its index | It reads reports, tags stale epochs, lists open prefixes, and drains events. It writes no object: its collector uploads through the API's URLs. |
-| Referee service | `s3:GetObject` on `results/*`, `evidence/*`, and `artifacts/*`; `kms:Decrypt`; `dynamodb:GetItem`, `Query`, and `UpdateItem` on the table | It reads reports and evidence, and writes verdicts to DynamoDB |
+| API | `s3:PutObject` on `campaigns/*`, `evaluators/*`, and `artifacts/*`; `s3:GetObject` on the bucket; `kms:GenerateDataKey` and `kms:Decrypt` on the bucket's key; `dynamodb:GetItem`, `PutItem`, `UpdateItem`, `Query`, and `TransactWriteItems` on the table | It signs every upload URL, and a presigned URL acts with its signer's permissions ([S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html)). It stores candidates and plugins itself. |
+| Scheduler | `s3:GetObject` and `s3:PutObjectTagging` on `campaigns/*/results/*` and `evaluators/*/evidence/*`; `s3:ListBucket` limited to `campaigns/`; `kms:Decrypt`; `sqs:ReceiveMessage`, `sqs:DeleteMessage`, and `sqs:ChangeMessageVisibility` on the queue; the same DynamoDB actions on the table and its index | It reads reports, tags stale epochs, lists open prefixes, and drains events. It writes no object: its collector uploads through the API's URLs. |
+| Evaluator service | `s3:GetObject` on `campaigns/*`, `evaluators/*`, and `artifacts/*`; `s3:PutObject` on `campaigns/*/experiments/*/verdicts/*`, `campaigns/*/leaderboard.json`, and `evaluators/*`; `kms:Decrypt`; `dynamodb:GetItem`, `Query`, and `UpdateItem` on the table | It reads reports and evidence, writes verdicts and the leaderboard into the campaign tree, and writes the hidden splits and references |
 | Staging task | `s3:GetObject` on `weights/*`, and `kms:Decrypt` | It copies weights onto the data volume |
 | Gateway | `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the campaign models' resources only; `dynamodb:GetItem` and `UpdateItem` on session items only, through the `dynamodb:LeadingKeys` condition | It forwards and meters model calls and can touch nothing else in the table |
 
@@ -1889,7 +1945,7 @@ Other clouds and on-premises clusters come later.
 
 | Part | Default | Alternative |
 |---|---|---|
-| API and UI, scheduler, and referee service Deployments | on | |
+| API and UI, scheduler, and evaluator service Deployments | on | |
 | Model gateway, SwiftArena's Bedrock pass-through | on | off, when no researcher runs in the cluster |
 | State | one DynamoDB table, created by Terraform | DynamoDB Local, for development only |
 | Object storage | one S3 bucket and its SQS queue, created by Terraform | none in the cluster. `FileArtifactStore` serves the single-machine path. |
@@ -1946,7 +2002,7 @@ chart's `aws` values.
 | EKS | `terraform-aws-modules/eks/aws`, with its `karpenter` submodule | the API server endpoint private, or public with a list of CIDRs, since a new cluster's endpoint is public to the internet by default ([endpoint access](https://docs.aws.amazon.com/eks/latest/userguide/cluster-endpoint.html)); the VPC CNI with network policy on; the Pod Identity Agent |
 | Node pools | Karpenter NodePools, or EKS managed node groups | the pools below, with IMDSv2 required at a hop limit of 1 |
 | S3 bucket and KMS key | `terraform-aws-modules/s3-bucket/aws`, `terraform-aws-modules/kms/aws` | the settings in [the bucket and the table](#aws-posture) |
-| SQS and the bucket notification | `terraform-aws-modules/sqs/aws` | a standard queue, its access policy, and `s3:ObjectCreated:*` for keys under `results/` that end in `report.json` |
+| SQS and the bucket notification | `terraform-aws-modules/sqs/aws` | a standard queue, its access policy, and `s3:ObjectCreated:*` for keys under `campaigns/` that end in `/report.json` |
 | DynamoDB table | `terraform-aws-modules/dynamodb-table/aws` | on-demand, the open-task index, TTL on session items, and the settings in [the bucket and the table](#aws-posture) |
 | ECR | `terraform-aws-modules/ecr/aws` | one private repository per image. The chart pins every image by digest. |
 | Pod Identity associations | `terraform-aws-modules/eks-pod-identity/aws` | one role per control-plane service account, as in [AWS roles](#aws-roles) |
@@ -2067,7 +2123,7 @@ protocol: "1"
 - `baseline` also records the hidden references.
 - Four `aa` tasks set the noise bar at 0.7%.
 
-The referee writes the profile to the notebook. Then both researchers' sessions
+The evaluators write the profile to the notebook. Then both researchers' sessions
 start on the dev pool.
 
 **EXP-1, a fused kernel.** `kernels` reads the profile and submits a Triton
@@ -2101,7 +2157,7 @@ SiluAndMul kernel as a `kernel` candidate with `ops: ["SiluAndMul"]`.
 }
 ```
 
-EXP-1 ends as `no_gain`. The referee posts the finding: "SiluAndMul is 3% of
+EXP-1 ends as `no_gain`. The evaluators post the finding: "SiluAndMul is 3% of
 step time on the chat trace, and decode is bound by the CPU scheduler." This
 measures the owner's point. A kernel that is twice as fast in isolation makes
 no difference in the engine that stands out from noise.
@@ -2132,7 +2188,7 @@ or for the owner's serving configuration.
 
 ## Roadmap {#roadmap}
 
-The referee comes first, as a command on one NVIDIA machine, and it proves
+The evaluators come first, as a command on one NVIDIA machine, and it proves
 itself on three open vLLM pull requests (H.6). The platform layers come after
 that. H.8 runs the first real campaign with researchers on one GPU, before
 Kubernetes, the UI, or Trainium. H.9 moves the control plane onto EKS, and H.10
@@ -2143,11 +2199,11 @@ makes the whole AWS side reproducible.
 | H.0 | `chore!: remove the RL reward layer, tag v0.2-rl` | none | none |
 | H.1 | `feat(harness): domain records, candidates, reports, fingerprints` | H.0 | none |
 | H.2 | `feat(harness): Executor, DockerExecutor, evaluator and runner roles, FileArtifactStore` | H.1 | GPU for live |
-| H.3 | `feat(referee): e2e stage and gate run for configuration candidates` | H.2 | GPU |
-| H.4 | `feat(referee): datasets, accuracy evals, and the integration stage` | H.3 | GPU |
-| H.5 | `feat(referee): correctness, micro, and attribution for kernels` | H.4 | GPU |
+| H.3 | `feat(evaluators): e2e stage and gate run for configuration candidates` | H.2 | GPU |
+| H.4 | `feat(evaluators): datasets, accuracy evals, and the integration stage` | H.3 | GPU |
+| H.5 | `feat(evaluators): correctness, micro, and attribution for kernels` | H.4 | GPU |
 | H.6 | `docs(reports): acceptance reports for three vLLM [Perf] pull requests` | H.5 | GPU, two nodes preferred |
-| H.7 | `feat(api): control plane on Docker: campaigns, experiments, OIDC, scheduler, referee service` | H.6 | GPU for live |
+| H.7 | `feat(api): control plane on Docker: campaigns, experiments, OIDC, scheduler, evaluator service` | H.6 | GPU for live |
 | H.8 | `feat(research): Researcher family, lab tools, gateway, first campaign` | H.7 | GPU; one EKS GPU node for the Box check |
 | H.9 | `feat(harness): KubernetesExecutor on EKS with JobSet and Kueue, S3 completion` | H.8 | EKS cluster; GPU node for live |
 | H.10 | `feat(deploy): Helm chart and Terraform for AWS` | H.9 | AWS account |
@@ -2155,7 +2211,7 @@ makes the whole AWS side reproducible.
 | H.12 | `feat(ui): campaign UI` | H.7 | none |
 | H.13 | `feat(targets): Trainium 2 on Trn2 with vllm-neuron and NKI` | H.9 | EKS, trn2.48xlarge |
 | H.14 | `feat(proposers): OpenEvolve and ShinkaEvolve evaluators` | H.7 | none |
-| H.15 | `feat(referee): compiled patches and the formal tier` | H.9 | EKS, GPU |
+| H.15 | `feat(evaluators): compiled patches and the formal tier` | H.9 | EKS, GPU |
 | H.16 | `feat(research): the SwiftArena harness plugin` | H.8 | GPU |
 | H.17 | `feat(research): StrandsResearcher` | H.8 | GPU |
 
@@ -2187,28 +2243,28 @@ before the platform layers.
 - [x] Unit: every record round-trips through JSON. An empty `ConfigCandidate` and a `KernelCandidate` without ops are refused. Changing the goal changes the campaign fingerprint, and changing the budget doesn't. `build` in allowlist mode refuses an import path. Live: n/a. Perf: n/a.
 
 ### H.2 Executor, evaluator, and runner
-- [ ] Files: `swiftarena/harness/executors/{base,docker}.py`, `swiftarena/harness/artifacts/{base,file,memory}.py`, `swiftarena/harness/worker.py`, `swiftarena/testing/{executor,contracts/executor,contracts/artifacts}.py`, golden manifests, tests.
-- [ ] Change: `Executor` and its manifest checks, `DockerExecutor` with a per-task internal network for an engine and its evaluator, `ScriptedExecutor`, the worker entrypoint with the `engine`, `evaluator`, and `runner` roles, the runner's framed report, report keys, and `ArtifactStore` with the file and memory stores. Containers upload through a Unix socket that the launching process serves: `gate run` until H.7, then the API.
-- [ ] Result: an engine container with no egress and its evaluator run on one GPU, the evaluator's report lands under its task's key, and a new process finds it.
-- [ ] Unit: the manifest checks refuse egress from a candidate, a token, root, an AWS role on a data-plane pod, and an unpinned image. A framed runner report with a wrong length or digest is refused. A second launch is a no-op. A second create of one report key fails. `ArtifactStoreContract` passes on both stores.
-- [ ] Live (GPU): `ExecutorContract` on Docker. The egress probe fails from a candidate container, the engine container accepts only its own evaluator, and `nvidia-smi -L` inside it shows exactly one device. Perf: container start to the evaluator's first response from the engine, recorded.
+- [x] Files: `swiftarena/harness/executors/{base,docker}.py`, `swiftarena/harness/artifacts/{base,file,memory}.py`, `swiftarena/harness/api/{tasks,sockets}.py`, `swiftarena/harness/{frame,worker,cli}.py`, `swiftarena/harness/testing/{executor,contracts/executor,contracts/artifacts}.py`, `infra/images/worker.Dockerfile`, golden manifests, tests. The test helpers live under `swiftarena/harness/testing/`, because the core's `swiftarena.testing` may not import the harness.
+- [x] Change: `Executor` and its manifest checks, `DockerExecutor` with a per-task internal network for an engine and its evaluator, `ScriptedExecutor`, the worker entrypoint with the `engine`, `evaluator`, and `runner` roles, the runner's framed report, report keys, and `ArtifactStore` with the file and memory stores. Containers upload through a Unix socket that the launching process serves: `gate run` until H.7, then the API.
+- [x] Result: an engine container with no egress and its evaluator run on one GPU, the evaluator's report lands under its task's key, and a new process finds it.
+- [x] Unit: the manifest checks refuse egress from a candidate, a token, root, an AWS role on a data-plane pod, and an unpinned image. A framed runner report with a wrong length or digest is refused. A second launch is a no-op. A second create of one report key fails. `ArtifactStoreContract` passes on both stores.
+- [x] Live (GPU): `ExecutorContract` on Docker. The egress probe fails from a candidate container, the engine container accepts only its own evaluator, and `nvidia-smi -L` inside it shows exactly one device. Perf: container start to the evaluator's first response from the engine, recorded. Measured on 2026-12-17 on one A100-SXM4-40GB with Docker 25.0.18: 66.9 s and 67.4 s from engine start to the evaluator's first answer, for vLLM v0.35.0 serving Qwen3-0.6B. The first egress probe reached the host's SSH port from the internal network, which the network option in [Executor](#executor) closed.
 
 ### H.3 The e2e stage and `gate run`
-- [ ] Files: `swiftarena/harness/targets/{base,nvidia}.py`, `swiftarena/harness/builders/{base,vllm}.py`, `swiftarena/harness/referee/{e2e,stats,supervisor}.py`, `swiftarena/serving/bench.py`, `swiftarena/harness/cli.py`, tests.
+- [ ] Files: `swiftarena/harness/targets/{base,nvidia}.py`, `swiftarena/harness/builders/{base,vllm}.py`, `swiftarena/harness/evaluators/{e2e,stats,supervisor}.py`, `swiftarena/serving/bench.py`, `swiftarena/harness/cli.py`, tests.
 - [ ] Change: `NvidiaTarget`, `VllmBuilder` for configuration candidates, the supervisor and its control port, ABBA turns driven by the evaluator, AIPerf trace replay with per-request samples from `profile_export.jsonl`, the short-chat synthetic workload, goodput under the campaign's SLOs, the statistics and stopping rule, A/A noise bars, and `swiftarena gate run <candidate> --target <spec> --workload <trace>`.
 - [ ] Result: one command judges a configuration candidate against the pinned baseline on one H100 and writes a fingerprinted report.
 - [ ] Unit: the statistics on recorded runs, including the directional rule at 5 runs or fewer. A scripted candidate that leaves a background process is caught before the next baseline turn. A candidate process can't bind the control port, and the supervisor refuses a connection from loopback. The bench adapter reads a recorded AIPerf replay's `profile_export.jsonl` and drops the warmup's requests.
 - [ ] Live (GPU): A/A on the dense 8B model with the chat and agentic traces. A flag change with a known effect, such as halving `max-num-seqs`, shows the right sign. Perf: the A/A spread over 10 comparisons, which sets the default block count, and the wall time of one stage.
 
 ### H.4 Datasets, accuracy, and integration
-- [ ] Files: `swiftarena/harness/referee/integration.py`, `swiftarena/serving/base.py` (public gates), `swiftarena/harness/referee/accuracy.py`, tests.
+- [ ] Files: `swiftarena/harness/evaluators/integration.py`, `swiftarena/serving/base.py` (public gates), `swiftarena/harness/evaluators/accuracy.py`, tests.
 - [ ] Change: the dataset catalog with the defaults, Hugging Face and upload sources, seeded dev and held-out splits, AIPerf accuracy evals in both modes with paired statistics from `accuracy_export.jsonl`, the benchmark plugins that load pinned splits, the integration pod with served-output comparison on held-out prompts from AIPerf's raw export, the batch-invariance probe and the eval screen, accuracy evals and fidelity probes inside `e2e`, and the anonymous gate and `probe` called from the evaluator.
 - [ ] Result: a configuration that changes outputs is rejected before any benchmark hour.
 - [ ] Unit: scripted engines that change one token, that depend on batch composition, that answer unkeyed requests, and that answer probes differently from eval traffic each fail with their own rule. A `bounded` eval whose split is too small to detect its margin stops the campaign from starting. The paired bootstrap and McNemar's test on a recorded pair of `accuracy_export.jsonl` files match a hand computation.
 - [ ] Live (GPU): first check that a split plugin sends the same prompts as AIPerf's built-in `gsm8k`, `mmlu_pro`, and `math_500`, and that `profile_export_raw.jsonl` keeps vLLM's logprobs. Then `--kv-cache-dtype fp8` and a known-safe flag on the 8B model. Record both verdicts. Perf: the stage's wall time.
 
 ### H.5 Kernel stages and attribution
-- [ ] Files: `swiftarena/harness/referee/{static,correctness,micro,attribution,profile}.py`, protocol fixtures of known-good and known-bad kernels, tests.
+- [ ] Files: `swiftarena/harness/evaluators/{static,correctness,micro,attribution,profile}.py`, protocol fixtures of known-good and known-bad kernels, tests.
 - [ ] Change: the correctness protocol and the micro protocol in full, tuned kernel configuration files and Triton kernels through vLLM's plugin entry point, the baseline profile, attribution, and the early stop on the Amdahl bound.
 - [ ] Result: kernel and tuned-configuration candidates go through the whole ladder, and the report sets the predicted gain against the measured one.
 - [ ] Unit: every fixture in the anti-gaming table fails with its rule: constant output, an input copy, a pointer cache, a precision downgrade, a lazy tensor, work on a hidden stream, and a patched timer. Known-good kernels pass. The Amdahl arithmetic is checked on fixed profiles.
@@ -2221,8 +2277,8 @@ before the platform layers.
 - [ ] Unit: n/a. Live (GPU): the three runs. Perf: each report's interval, run count, and limiter, checked against the benchmark checklist.
 
 ### H.7 Control plane on Docker
-- [ ] Files: `swiftarena/harness/api/`, `swiftarena/harness/scheduler/`, `swiftarena/harness/referee/service.py`, `swiftarena/harness/state/{base,dynamo,memory}.py`, `swiftarena/testing/state.py`, tests.
-- [ ] Change: FastAPI on `StateStore` with `DynamoStateStore` and `MemoryStateStore`, the campaign, experiment, report, notebook, and leaderboard routes, OIDC through Authlib, client-credentials tokens, the startup refusal and the test bypass, the reconcile loop, upload URLs with the epoch check, leases, retries, budgets, the referee service, and the Unix-socket identity for `DockerExecutor`.
+- [ ] Files: `swiftarena/harness/api/`, `swiftarena/harness/scheduler/`, `swiftarena/harness/evaluators/service.py`, `swiftarena/harness/state/{base,dynamo,memory}.py`, `swiftarena/testing/state.py`, tests.
+- [ ] Change: FastAPI on `StateStore` with `DynamoStateStore` and `MemoryStateStore`, the campaign, experiment, report, notebook, and leaderboard routes, OIDC through Authlib, client-credentials tokens, the startup refusal and the test bypass, the reconcile loop, upload URLs with the epoch check, leases, retries, budgets, the evaluator service, and the Unix-socket identity for `DockerExecutor`.
 - [ ] Result: a campaign created through the API runs its baseline and judges submitted candidates on one GPU machine.
 - [ ] Unit: the scheduler converges after a crash at every step in the crash table, through `ScriptedExecutor`. A stale lease epoch gets no upload URL. A repeated report changes nothing. `StateStoreContract` passes offline and against DynamoDB Local. Every route refuses an anonymous request. The server exits with no issuer, and with the bypass on a non-loopback address.
 - [ ] Live (GPU): an outside script submits EXP-3 from the worked example through the API and reads its report. Perf: the scheduler's loop time with 1,000 open tasks.
@@ -2230,9 +2286,9 @@ before the platform layers.
 ### H.8 Researchers and the first campaign
 - [ ] Files: `swiftarena/harness/researchers/{base,claude_agent,codex}.py`, `swiftarena/harness/plugins.py`, `swiftarena/testing/researcher.py`, `swiftarena/harness/lab.py`, the built-in `swiftarena-lab` plugin, `swiftarena/harness/gateway/`, researcher images, the Box prototype's policy and pod settings, tests.
 - [ ] Box check first: Strands Box in an x86-64 GPU pod on one EKS GPU node, with `hostUsers: false`, `procMount: Unmasked`, an `Unconfined` seccomp profile, and a GPU from the NVIDIA device plugin that works inside the box. Record the node image's containerd and runc versions. Until this passes, the Box flag stays off and researcher pods rely on pod-level isolation.
-- [ ] Change: `Researcher` and its three implementations, plugins (push, pinning by digest, loading per agent), the `swiftarena lab` commands, the Bedrock gateway with per-session keys, metering from Bedrock's counts, and reservations, playground sessions, lineage, referee findings, the generated leaderboard, and the Box prototype behind its flag.
+- [ ] Change: `Researcher` and its three implementations, plugins (push, pinning by digest, loading per agent), the `swiftarena lab` commands, the Bedrock gateway with per-session keys, metering from Bedrock's counts, and reservations, playground sessions, lineage, evaluator findings, the generated leaderboard, and the Box prototype behind its flag.
 - [ ] Result: the [worked example](#worked-example) runs end to end on one H100 with two real agents.
-- [ ] Unit: `ResearcherContract` offline. A session past its token budget gets a 429 and ends. A streamed response reaches the agent byte for byte. A model outside the campaign's list is refused. A researcher sees summaries and never sees `referee` artifacts. A Codex session records a plugin's hooks as skipped. An MCP server with a `url` is refused. With Box on, the agent sees only a placeholder for its session key, and a policy that caps `swiftarena lab bench` calls per hour refuses the next call.
+- [ ] Unit: `ResearcherContract` offline. A session past its token budget gets a 429 and ends. A streamed response reaches the agent byte for byte. A model outside the campaign's list is refused. A researcher sees summaries and never sees `evaluator` artifacts. A Codex session records a plugin's hooks as skipped. An MCP server with a `url` is refused. With Box on, the agent sees only a placeholder for its session key, and a policy that caps `swiftarena lab bench` calls per hour refuses the next call.
 - [ ] Live (GPU): the worked example's campaign, with real numbers replacing the illustrative ones. Perf: tokens and device-hours per verified experiment.
 
 ### H.9 Kubernetes on EKS, JobSet, and Kueue
@@ -2272,11 +2328,11 @@ before the platform layers.
 ### H.14 Proposer plug-ins
 - [ ] Files: `swiftarena/harness/proposers/{openevolve,shinka}.py`, examples.
 - [ ] Change: evaluator functions that submit a candidate through the API and return the verdict and the gain.
-- [ ] Result: an evolutionary search uses the referee as its evaluator.
+- [ ] Result: an evolutionary search scores its candidates with the evaluators.
 - [ ] Unit: against a scripted API. Live: one short OpenEvolve run on a configuration space. Perf: candidates judged per device-hour.
 
 ### H.15 Compiled patches and the formal tier
-- [ ] Files: `swiftarena/harness/referee/{build,formal}.py`, the build image, tests.
+- [ ] Files: `swiftarena/harness/evaluators/{build,formal}.py`, the build image, tests.
 - [ ] Change: a build stage for C++ and CUDA patches on the compile queue, with compiled artifacts cached by fingerprint, and Faial's data-race check on CUDA kernels as evidence in `correctness`.
 - [ ] Result: engine patches that touch compiled sources can be judged.
 - [ ] Unit: a racy fixture fails the formal check. A patch that breaks the build fails with rule `build.compile`.
@@ -2305,13 +2361,13 @@ clusters, MultiKueue across clusters, and engine rewrites as a candidate class.
 | Decision | Why |
 |---|---|
 | One repository, pruned, with the RL layer tagged as `v0.2-rl` | The core's specs, connector families, sandboxes, and serving gates carry over. Deleting the rest first leaves a smaller base to build on, and the tag keeps it recoverable. |
-| The referee ships first, as `swiftarena gate run` | Every other part of the harness depends on the gate's verdicts, and three public reports test demand in weeks. Platform layers that come first would rebuild Hyperloom before learning whether anyone wants a neutral gate. |
+| The evaluators ship first, as `swiftarena gate run` | Every other part of the harness depends on the gate's verdicts, and three public reports test demand in weeks. Platform layers that come first would rebuild Hyperloom before learning whether anyone wants a neutral gate. |
 | A stage the candidate can touch can reject but never accept | Kernels patch timers, hide work on other streams, and detect tests. Measuring from outside the engine's process makes those hacks useless for promotion, so in-process stages only need to be cheap filters. |
 | Each engine stage is one JobSet: an engine pod with no egress, and a trusted evaluator pod on the same node | The evaluator measures from outside the engine's pod, so the candidate can't forge a timing or a verdict, and the engine pod still reaches nothing. The control port and presigned uploads leave no shared directory or log channel to forge, and JobSet gives the pair one admission, one deadline, and one success rule. |
 | A task completes when its report object for the current epoch exists in S3 | Completion becomes one durable fact that any process can check, instead of a log the scheduler must read before it rotates. Create-only writes and the epoch in the key make duplicates and stale workers harmless, and listing covers lost events. |
 | Baseline and candidate alternate in one engine pod, on one device | Same-model devices differ by up to 22%. A trusted supervisor resets processes, files, and the device between turns, so the candidate can't touch the baseline's turn. |
 | Goals and minimum effects are registered before a campaign starts, and confirmation repeats each win | A campaign tests many candidates, so some would win on noise alone. A fresh repeat on another device removes most of them. |
-| The control plane in Python: FastAPI, the existing pydantic models, and DynamoDB through a `StateStore` | One language for the referee, the workers, and the API. The records are already pydantic. |
+| The control plane in Python: FastAPI, the existing pydantic models, and DynamoDB through a `StateStore` | One language for the evaluators, the workers, and the API. The records are already pydantic. |
 | A scheduler that creates JobSets and Jobs through the Kubernetes API, with no custom resources or operator of its own | JobSet, Jobs, and Kueue already give queueing, quotas, preemption, and status. An operator would add a second store of truth. Revisit when people want to manage campaigns with `kubectl` or GitOps, or when the scheduler must run without the API, such as across clusters with MultiKueue. |
 | Kueue with flavors per pool, ClusterQueues per team and work class, and LocalQueues per campaign | Kueue's admission fair sharing is between LocalQueues, and its preemption policies are per ClusterQueue. This split gives fairness between campaigns and keeps measurements from being preempted. |
 | A dedicated benchmark pool, one bench slot per node, whole devices | Neighbor noise on shared nodes is unmeasured, so start with the safe setting, measure it in H.11, and relax it only with data. |
@@ -2320,10 +2376,10 @@ clusters, MultiKueue across clusters, and engine rewrites as a candidate class.
 | Amazon Bedrock as the only model provider, through a small gateway of our own | Bedrock returns token counts with every call, so metering needs no proxy product, and the gateway's role replaces every provider key. Claude Code speaks Bedrock's format natively, so the gateway passes requests through unchanged. A proxy such as LiteLLM's would need its own Postgres for per-key budgets. Researcher egress still needs one destination, so plain NetworkPolicy works without domain-name rules. |
 | DynamoDB for state, in one table | The design needs conditional creates, fenced moves, reservations, and a few small transactions, which DynamoDB does natively. It has no server, password, or network listener to secure, and in on-demand mode an idle install pays only for storage. Ranking and reporting are per campaign, so no cross-campaign query needs SQL. DynamoDB Local serves one machine, though it isn't open source. |
 | Pod-bound service-account tokens for workers, OIDC for people, client credentials for machines, and EKS Pod Identity for control-plane components | Each is a maintained mechanism native to its context. A token scheme of our own would be authentication we invented and would have to secure. Data-plane pods hold no AWS credential, so a candidate or an agent that escapes its process still can't call AWS. |
-| The referee measures two axes, accuracy and performance, and verifies only when both pass | A faster engine that answers worse is not an optimization. Measuring both against the same engine pod, on the same engine process, keeps a candidate from being fast for one and correct for the other. |
+| The evaluators measure two axes, accuracy and performance, and verifies only when both pass | A faster engine that answers worse is not an optimization. Measuring both against the same engine pod, on the same engine process, keeps a candidate from being fast for one and correct for the other. |
 | Campaigns select their datasets, with defaults for generic optimizations | Accuracy and performance depend on the model's traffic, so the owner chooses. Most early candidates, such as kernels and flags, should help any chat model, so a default set lets a first campaign start without dataset work. |
 | Accuracy evals through AIPerf's accuracy mode, with `lossless` and `bounded` modes | AIPerf is maintained by NVIDIA, Apache-2.0, and already our benchmark, so one tool and one client measure both axes against the same engine. It grades GSM8K and MATH-500 with graders aligned to lighteval's, and MMLU-Pro at parity with its authors' evaluation script, and it writes one record per item, which the paired statistics need. It has no IFEval and no long-context benchmark, which lm-evaluation-harness has, so those are gaps we accept for now ([open questions](#open-questions)). Lossless changes and deliberate accuracy trades need different tests: agreement with the baseline, or non-inferiority within a margin. |
-| Researchers are existing coding agents, and their tools are one command | Agents are oversupplied, so we build the referee, not an agent. Every coding agent can run a command, so one CLI serves Claude Agent SDK, Codex, and the agents that come later. |
+| Researchers are existing coding agents, and their tools are one command | Agents are oversupplied, so we build the evaluators, not an agent. Every coding agent can run a command, so one CLI serves Claude Agent SDK, Codex, and the agents that come later. |
 | Users bring plugins in the Claude Code plugin layout, and the platform orchestrates the rest | The skills and tools that make an agent good at kernels or serving flags are the user's know-how, and they change faster than the platform. The layout loads natively in Claude Code, and its skills and local MCP servers map onto Codex. Pinning by digest keeps every experiment reproducible. |
 | A first-party SwiftArena harness plugin, separate from `swiftarena-lab`, opt-in, and on by default with the default datasets | `swiftarena-lab` holds what every session needs. Optimization know-how is an optional layer, so a campaign can measure its effect like any other plugin, and a first campaign on the defaults gets a useful start. The owner decides its contents. |
 | `StrandsResearcher` after H.8, for custom agents | People who build their own agent with the Strands Agents SDK get the same gateway, budgets, and plugin rules. It waits until the first researchers prove the family. |
@@ -2351,7 +2407,7 @@ clusters, MultiKueue across clusters, and engine rewrites as a candidate class.
 6. **Promotion.** What does "bring to production" mean first: a pull-request bundle, or shadow and canary traffic on a serving stack you run? Which stack?
 7. **Token budgets.** Budgets are in tokens, because Bedrock reports tokens. Should the UI also show dollars, from a price table pinned per campaign?
 8. **Compiled patches.** When do C++ and CUDA engine patches matter? Their build pods need either egress to ECR through a VPC endpoint or a trusted build step.
-9. **Hidden tests.** Held-out splits of the selected datasets now cover the accuracy evals. Who writes and rotates the hidden kernel inputs and the private evals: the referee, or the campaign's owner?
+9. **Hidden tests.** Held-out splits of the selected datasets now cover the accuracy evals. Who writes and rotates the hidden kernel inputs and the private evals: the evaluators, or the campaign's owner?
 10. **Public reports.** The moat depends on publishing reports. Is publishing results measured on your hardware acceptable by default?
 11. **Hardware.** Which instance types go in the first benchmark pool: P5, P5e, P5en, P6-B200, or G6e? Are there at least two nodes of one type for confirmation?
 12. **Data volume.** A local PersistentVolume on each benchmark node's instance-store NVMe loads weights fastest. A p5.48xlarge has 8 × 3,800 GB of it ([EC2](https://docs.aws.amazon.com/ec2/latest/instancetypes/ac.html)). A shared ReadOnlyMany volume is simpler. Which fits? The staging task runs in the control plane's namespace either way.
@@ -2371,7 +2427,7 @@ clusters, MultiKueue across clusters, and engine rewrites as a candidate class.
 | AMD or AWS widen their tools: Hyperloom adds NVIDIA, or AWS extends its Neuron agents to acceptance on Trainium | a release or an announcement | Neutrality and a published protocol are the answer, so publish reports from H.6 onward. Accept their output as proposers. |
 | vLLM turns its perf CI into a bot that gates candidates | a gating job on "[Perf]" pull requests | Offer the protocol and the reports to vLLM, and stay the gate for other engines and for self-hosters |
 | Benchmark noise on shared clusters swamps small gains | A/A noise bars above the minimum effect | A dedicated pool, one slot per node, locked clocks, Guaranteed pods, ABBA blocks on one device, and the H.11 study. A node whose A/A spread grows is taken out of the pool. |
-| The referee gets gamed | a gain that the profile can't explain, or many `held` experiments from one researcher | Inside stages can't promote, hidden inputs rotate, the checker is tested on known-bad fixtures, and a person reads every `held` result. Track rejections per researcher. |
+| The evaluators get gamed | a gain that the profile can't explain, or many `held` experiments from one researcher | Inside stages can't promote, hidden inputs rotate, the checker is tested on known-bad fixtures, and a person reads every `held` result. Track rejections per researcher. |
 | Engine churn makes integration a permanent cost | a pinned vLLM that breaks a builder | Pin per campaign. The repository pins vLLM 0.35.0 for NVIDIA, while vllm-neuron pairs with vLLM 0.32.0, so each target keeps its own pin. |
 | Trainium has no documented clock locking, and its compiles are long | a wide A/A spread on Trainium, and slow stages | More blocks, a separate compile queue, and compiled artifacts cached by fingerprint |
 | Sandboxed runtimes are immature with devices | gVisor's nvproxy has gaps, Kata's GPU support is a preview, and no source covers Neuron | Researcher pods fall back to runc with hardening. Candidate pods rely on having no egress. |
@@ -2380,7 +2436,7 @@ clusters, MultiKueue across clusters, and engine rewrites as a candidate class.
 | Bedrock quotas throttle a busy campaign | `ThrottlingException` from Bedrock | The gateway returns Bedrock's 429 to the agent, which retries. Quotas are per account and Region, so a large campaign asks for an increase before it starts. |
 | Kueue's API changes between releases | a deprecated field | Pin the Kueue chart version, and render Kueue objects from one module |
 | AIPerf changes its flags, exports, or graders between 0.x releases | a bench, replay, or accuracy test fails after a bump, or a score moves when only AIPerf changed | Pin one minor release, record its version in every report, compare runs only within one version, and parse exports against files recorded from real runs |
-| AIPerf can't run the referee's splits or keep logprobs | H.4's live checks fail | Score only held-out items from a full benchmark run, joined on `conversation_id`, and read logprobs with a small client of our own for the `integration` comparison |
+| AIPerf can't run the evaluators' splits or keep logprobs | H.4's live checks fail | Score only held-out items from a full benchmark run, joined on `conversation_id`, and read logprobs with a small client of our own for the `integration` comparison |
 | An S3 event is lost or arrives late | a task whose report object exists while it stays `running` | The scheduler lists its open prefixes at start and every 5 minutes, and a task whose pods ended reads its own key. A repeated event changes nothing. |
 | A kernel pod's runner line is lost | kubelet log rotation, or a scheduler down for more than a day | Reports stay well under the rotation size, kernel Jobs keep 24 hours after they finish, and a lost report reruns the stage |
 | GPU and Trainium capacity is scarce | NodeClaims that stay pending, or Capacity Blocks sold out in the region | Reserve Capacity Blocks for benchmark pools, keep dev pools small, and let Kueue queue the rest |

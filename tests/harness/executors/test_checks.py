@@ -1,0 +1,86 @@
+import dataclasses
+from collections.abc import Mapping
+from typing import Any
+
+import pytest
+from records import engine_task, kernel_task
+
+from swiftarena.errors import ManifestError
+from swiftarena.harness.executors import PodFacts, TaskSpec, check_pods
+from swiftarena.harness.testing import ScriptedExecutor, well_behaved
+
+
+def facts(task: TaskSpec, pod: str = "", **broken: Any) -> dict[str, PodFacts]:
+    rendered: dict[str, PodFacts] = {name: well_behaved(task, name) for name in task.pods}
+    if pod:
+        rendered[pod] = dataclasses.replace(rendered[pod], **broken)
+    return rendered
+
+
+def test_well_behaved_pods_pass() -> None:
+    for task in (engine_task(), kernel_task()):
+        check_pods(task, facts(task))
+
+
+@pytest.mark.parametrize(
+    ("pod", "broken", "rule"),
+    [
+        ("engine", {"egress": True}, "engine: has egress"),
+        ("engine", {"api": True}, "engine: reaches the API"),
+        ("engine", {"kubernetes_token": True}, "engine: holds a Kubernetes API token"),
+        ("evaluator", {"kubernetes_token": True}, "evaluator: holds a Kubernetes API token"),
+        ("engine", {"user": "0:0"}, "engine: runs as root"),
+        ("evaluator", {"user": None}, "evaluator: runs as root"),
+        ("engine", {"aws_role": True}, "engine: has an AWS role"),
+        ("evaluator", {"aws_role": True}, "evaluator: has an AWS role"),
+        ("engine", {"image": "vllm/vllm-openai:latest"}, "is not pinned by digest"),
+        ("engine", {"privileged": True}, "engine: is privileged"),
+        ("engine", {"capabilities_dropped": False}, "engine: keeps Linux capabilities"),
+        ("engine", {"no_new_privileges": False}, "engine: may gain privileges"),
+        ("engine", {"seccomp": "unconfined"}, "engine: runs without a seccomp profile"),
+        ("engine", {"read_only_root": False}, "engine: has a writable root filesystem"),
+        ("engine", {"devices": 2}, "engine: gets 2 devices, not 1"),
+        ("engine", {"peers": frozenset({"evaluator", "researcher"})}, "engine: reaches the pods"),
+        ("evaluator", {"peers": frozenset()}, "evaluator: reaches the pods [], not ['engine']"),
+    ],
+    ids=lambda value: value if isinstance(value, str) and ":" not in value else None,
+)
+def test_a_broken_engine_stage_pod_is_refused_by_rule(
+    pod: str, broken: dict[str, Any], rule: str
+) -> None:
+    task = engine_task()
+
+    with pytest.raises(ManifestError, match=rule.replace("[", r"\[").replace("]", r"\]")):
+        check_pods(task, facts(task, pod, **broken))
+
+
+def test_a_kernel_pod_has_no_network() -> None:
+    task = kernel_task()
+
+    with pytest.raises(ManifestError, match="kernel: has a network"):
+        check_pods(task, facts(task, "kernel", network=True))
+
+
+def test_missing_or_extra_rendered_pods_are_refused() -> None:
+    task = engine_task()
+    rendered = facts(task)
+    del rendered["evaluator"]
+
+    with pytest.raises(ManifestError, match="render pods"):
+        check_pods(task, rendered)
+
+
+class LeakyExecutor(ScriptedExecutor):
+    def _pods(self, manifests: Mapping[str, str]) -> Mapping[str, PodFacts]:
+        pods = dict(super()._pods(manifests))
+        pods["engine"] = dataclasses.replace(pods["engine"], egress=True)
+        return pods
+
+
+async def test_a_launch_that_fails_its_checks_creates_nothing() -> None:
+    executor = LeakyExecutor("leaky")
+
+    with pytest.raises(ManifestError):
+        await executor.launch(engine_task())
+
+    assert executor.world.created == {}

@@ -287,9 +287,12 @@ def test_a_naive_submission_time_is_refused(campaign: Campaign) -> None:
         )
 
 
-def test_importing_the_harness_leaves_yaml_for_load_campaign() -> None:
-    imports = "import sys, swiftarena.harness; print('yaml' in sys.modules)"
+def test_importing_the_harness_leaves_the_harness_extra_for_the_calls_that_need_it() -> None:
+    imports = (
+        "import sys, swiftarena.harness; "
+        "print(sorted({'fastapi', 'uvicorn', 'yaml'} & sys.modules.keys()))"
+    )
 
     loaded = subprocess.run([sys.executable, "-c", imports], capture_output=True, text=True)
 
-    assert loaded.stdout.strip() == "False", loaded.stderr
+    assert loaded.stdout.strip() == "[]", loaded.stderr

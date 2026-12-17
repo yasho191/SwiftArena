@@ -16,7 +16,7 @@ keeps it.
 | Package | Holds | Public API |
 |---|---|---|
 | `swiftarena` | Types, errors, component specs and the registry, connector helpers, sandboxes, serving, and the scripted fakes and contract suites in `swiftarena.testing` | `swiftarena.__all__` |
-| `swiftarena.harness` | Campaign records, `campaign.yaml` loading, and the campaign rules; later steps add the referee, executors, and the scheduler | `swiftarena.harness.__all__` |
+| `swiftarena.harness` | Campaign records, `campaign.yaml` loading, and the campaign rules; later steps add the evaluators, executors, and the scheduler | `swiftarena.harness.__all__` |
 
 Dependencies point one way. The harness imports the core, and the core never
 imports the harness, not even under `TYPE_CHECKING`. `tests/test_layering.py`
@@ -591,7 +591,8 @@ swiftarena/
   sandboxes/       base.py (Sandbox, Session, Job, Limits, JobResult, OutputCapture), docker.py (DockerSandbox)
   serving/         base.py (DeployTarget, Endpoint, ModelEntry, DeployError, GateError, probe), bench.py (the AIPerf adapter), compose.py (ComposeTarget)
   testing/         ScriptedSandbox, ScriptedResult; serving.py (ScriptedTarget, ScriptedEngine, ScriptedBench); contracts/ with one suite per family (SandboxContract, DeployTargetContract)
-  harness/         model.py (the records), campaign.py (load_campaign, revise_campaign, submit); later steps add the referee, executors, and the scheduler
+  harness/         model.py (the records, ReportKey), campaign.py (load_campaign, revise_campaign, submit), executors/ (Executor, DockerExecutor), artifacts/ (ArtifactStore, FileArtifactStore, MemoryArtifactStore),
+                   api/ (the task routes, TaskServer), frame.py, worker.py, cli.py, testing/ (ScriptedExecutor, ExecutorContract, ArtifactStoreContract); later steps add the evaluators and the scheduler
 ```
 
 ## Quality bar
@@ -653,5 +654,5 @@ the checks above fail it otherwise.
 | Sandbox images pinned by digest, enforced by the base | A tag can move between two runs of one fingerprint, so two results with one fingerprint could come from two environments, and a re-pushed tag runs new code. A digest can't move. A local build is pinned by its image id, `sha256:<id>`. |
 | Keyless Ollama only on loopback | Ollama has no key auth. A proxy we wrote in front of it would be authentication we invented and would have to maintain, so the anonymous gate requires a loopback address for a keyless engine instead. |
 | Bench baselines are recorded, then enforced | A baseline is a measurement on named hardware. A new entry's first deploy measures it, and the PR that adds the entry records it. |
-| AIPerf for serving benchmarks | It is NVIDIA's benchmark tool, Apache-2.0 and maintained. It sizes prompts and outputs in the model's tokens, streams, and reports time to first token, inter-token latency, and goodput as well as throughput. It also replays Mooncake traces on their recorded schedule and grades accuracy benchmarks, so one tool serves the bench gate and both of the referee's axes ([harness](harness.md#two-axes)), and we maintain no benchmark of our own. It runs as a child process because it runs its own services, and it brings transformers, datasets, and pandas into the `serving` extra. |
+| AIPerf for serving benchmarks | It is NVIDIA's benchmark tool, Apache-2.0 and maintained. It sizes prompts and outputs in the model's tokens, streams, and reports time to first token, inter-token latency, and goodput as well as throughput. It also replays Mooncake traces on their recorded schedule and grades accuracy benchmarks, so one tool serves the bench gate and both of the evaluators' axes ([harness](harness.md#two-axes)), and we maintain no benchmark of our own. It runs as a child process because it runs its own services, and it brings transformers, datasets, and pandas into the `serving` extra. |
 | AIPerf pinned to one minor release | `aiperf>=0.15,<0.16`. It is still 0.x and has shipped a minor release about every month in 2026 ([PyPI](https://pypi.org/project/aiperf/#history)), so a minor bump is a deliberate change that reruns the bench tests and a live deploy. |

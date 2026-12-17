@@ -14,7 +14,7 @@ It runs on AWS as two planes, on Amazon EKS:
 
 - **The control plane** holds campaigns, experiments, and the leaderboard. It
   has an API and a UI, a scheduler that dispatches work within each campaign's
-  budget, a referee that decides whether a result counts, and a model gateway
+  budget, an evaluator service that decides whether a result counts, and a model gateway
   that meters the researchers' Amazon Bedrock calls. State lives in DynamoDB,
   and every report lands in Amazon S3.
 - **The data plane** deploys each candidate as a model on EC2 GPU instances
@@ -137,7 +137,7 @@ no file and on no command line.
 
 ## Learn more
 
-- [Harness design](https://yasho191.github.io/SwiftArena/harness/): the referee and platform being built, and its roadmap.
+- [Harness design](https://yasho191.github.io/SwiftArena/harness/): the evaluators and platform being built, and its roadmap.
 - [Architecture](https://yasho191.github.io/SwiftArena/architecture/): the core in diagrams.
 - [Design](https://yasho191.github.io/SwiftArena/design/): the core's interfaces, types, and decisions.
 - [Connectors](https://yasho191.github.io/SwiftArena/connectors/): add a sandbox or deploy target.

@@ -74,7 +74,7 @@ def experiment(campaign: Campaign) -> Experiment:
 
 def records(campaign: Campaign) -> list[BaseModel]:
     split = Split(
-        seed_digest=digest("c"), dev=artifact("d"), held_out=artifact("e", audience="referee")
+        seed_digest=digest("c"), dev=artifact("d"), held_out=artifact("e", audience="evaluator")
     )
     plugin = PluginRef(name="triton-tuning", digest=digest("f"))
     return [
@@ -100,7 +100,7 @@ def records(campaign: Campaign) -> list[BaseModel]:
                 )
             ],
             profile=artifact("1"),
-            references=artifact("2", audience="referee"),
+            references=artifact("2", audience="evaluator"),
             accuracy_noise={"gsm8k": 0.0},
             fingerprint="baseline",
             state="ready",
@@ -130,7 +130,7 @@ def records(campaign: Campaign) -> list[BaseModel]:
             rule="correctness.sentinel",
             trust="outside",
             summary={"failed_shapes": 2},
-            detail=artifact("5", audience="referee"),
+            detail=artifact("5", audience="evaluator"),
             environment=RunEnvironment(
                 node="ip-10-0-0-1",
                 device_uuids=["GPU-1"],
@@ -157,7 +157,7 @@ def records(campaign: Campaign) -> list[BaseModel]:
         Finding(
             id="F-1",
             campaign=campaign.id,
-            author="referee",
+            author="evaluators",
             title="SiluAndMul is 3% of step time",
             body="The baseline profile.",
             cites=[EXP_3],
@@ -238,7 +238,7 @@ def baseline_fields(campaign: Campaign) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize(
-    ("field", "audience"), [("references", "campaign"), ("profile", "referee")]
+    ("field", "audience"), [("references", "campaign"), ("profile", "evaluator")]
 )
 def test_baseline_artifacts_keep_their_audience(
     campaign: Campaign, field: str, audience: str
@@ -250,12 +250,12 @@ def test_baseline_artifacts_keep_their_audience(
         Baseline.model_validate(fields)
 
 
-def test_the_held_out_split_is_referee_only() -> None:
+def test_the_held_out_split_is_evaluator_only() -> None:
     with pytest.raises(ValidationError, match="held_out"):
         Split(seed_digest=digest("c"), dev=artifact("d"), held_out=artifact("e"))
 
 
-def test_a_stage_reports_detail_is_referee_only(campaign: Campaign) -> None:
+def test_a_stage_reports_detail_is_evaluator_only(campaign: Campaign) -> None:
     report = next(r for r in records(campaign) if isinstance(r, StageReport))
 
     with pytest.raises(ValidationError, match="detail"):

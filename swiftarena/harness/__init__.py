@@ -1,4 +1,4 @@
-"""The harness on the core: campaign records first; later steps add the referee and scheduler."""
+"""The harness on the core: campaign records first; later steps add the evaluators and scheduler."""
 
 from swiftarena.harness.campaign import (
     describe,
@@ -38,6 +38,7 @@ from swiftarena.harness.model import (
     PatchCandidate,
     PluginLoad,
     PluginRef,
+    ReportKey,
     ResearcherBudget,
     ResearcherId,
     RunEnvironment,
@@ -51,6 +52,7 @@ from swiftarena.harness.model import (
     TargetName,
     TargetParams,
     TaskId,
+    TaskKind,
     Verdict,
     Workload,
     candidate_fingerprint,
@@ -87,6 +89,7 @@ __all__ = [
     "PatchCandidate",
     "PluginLoad",
     "PluginRef",
+    "ReportKey",
     "ResearcherBudget",
     "ResearcherId",
     "RunEnvironment",
@@ -100,6 +103,7 @@ __all__ = [
     "TargetName",
     "TargetParams",
     "TaskId",
+    "TaskKind",
     "Verdict",
     "Workload",
     "candidate_fingerprint",

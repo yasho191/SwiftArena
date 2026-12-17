@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from collections import Counter
 from collections.abc import Iterable
 from typing import Annotated, Literal, NewType, Self
@@ -46,7 +47,7 @@ _Revision = Annotated[str, Field(pattern=r"^(?:[0-9a-f]{40}|sha256:[0-9a-f]{64})
 _PinnedImage = Annotated[str, Field(pattern=r"^[^@\s]+@sha256:[0-9a-f]{64}$")]
 _Text = Annotated[str, Field(min_length=1)]
 
-Audience = Literal["campaign", "referee"]
+Audience = Literal["campaign", "evaluator"]
 MetricName = Literal[
     "output_tokens_per_s",
     "requests_per_s",
@@ -64,6 +65,9 @@ Outcome = Literal[
     "duplicate", "rejected", "no_gain", "held", "verified", "errored", "cancelled", "promoted"
 ]
 Verdict = Literal["pass", "fail", "error"]
+TaskKind = Literal[
+    "session", "static", "kernel", "integration", "e2e", "confirm", "aa", "baseline", "stage-data"
+]
 
 
 class _Record(BaseModel):
@@ -122,7 +126,7 @@ class Split(_Record):
     @model_validator(mode="after")
     def _hides_the_held_out_split(self) -> Self:
         _require_audience("dev", self.dev, "campaign")
-        _require_audience("held_out", self.held_out, "referee")
+        _require_audience("held_out", self.held_out, "evaluator")
         return self
 
 
@@ -327,7 +331,7 @@ class NoiseBar(_Record):
 
 
 class Baseline(_Record):
-    """What every candidate on one target is compared with; its references are referee only."""
+    """What every candidate on one target is compared with; its references are evaluator-only."""
 
     campaign: _CampaignId
     target: _TargetName
@@ -342,7 +346,7 @@ class Baseline(_Record):
     @model_validator(mode="after")
     def _hides_the_references(self) -> Self:
         _require_audience("profile", self.profile, "campaign")
-        _require_audience("references", self.references, "referee")
+        _require_audience("references", self.references, "evaluator")
         return self
 
 
@@ -498,7 +502,7 @@ class RunEnvironment(_Record):
 
 
 class StageReport(_Record):
-    """One stage's verdict on one target; researchers see `summary`, the referee sees `detail`."""
+    """One stage's verdict on one target; researchers see `summary`, the evaluators see `detail`."""
 
     experiment: _ExperimentId
     target: _TargetName
@@ -515,7 +519,7 @@ class StageReport(_Record):
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
-        _require_audience("detail", self.detail, "referee")
+        _require_audience("detail", self.detail, "evaluator")
         if self.verdict == "fail" and not self.rule:
             raise ValueError("rule: a failing verdict names the rule the candidate broke")
         if self.verdict == "pass" and self.rule is not None:
@@ -553,7 +557,7 @@ class LeaderboardEntry(_Record):
 
 
 class Finding(_Record):
-    """One append-only notebook entry from a researcher, a person, or the referee."""
+    """One append-only notebook entry from a researcher, a person, or the evaluators."""
 
     id: _Text
     campaign: _CampaignId
@@ -562,3 +566,50 @@ class Finding(_Record):
     body: str
     cites: list[_ExperimentId]
     created_at: AwareDatetime
+
+
+_EVIDENCE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+
+
+class ReportKey(_Record):
+    """One attempt's place in the bucket: its report in the campaign's shared tree, its evidence
+    under the campaign's evaluator-only prefix."""
+
+    campaign: _CampaignId
+    experiment: _ExperimentId | Literal["campaign"]
+    target: _TargetName
+    stage: Stage | TaskKind
+    task: _TaskId
+    epoch: NonNegativeInt
+
+    def _path(self) -> str:
+        parts = (self.experiment, self.target, self.stage, self.task, self.epoch)
+        return "/".join(str(part) for part in parts)
+
+    def report(self) -> str:
+        """`campaigns/<campaign>/results/.../report.json`, which everyone in the campaign reads."""
+        return f"campaigns/{self.campaign}/results/{self._path()}/report.json"
+
+    def evidence(self, name: str) -> str:
+        """`evaluators/<campaign>/evidence/.../<name>`, which only the evaluators read."""
+        if not _EVIDENCE_NAME.fullmatch(name):
+            raise ValueError(f"{name!r} is not an evidence name such as 'samples.jsonl'")
+        return f"evaluators/{self.campaign}/evidence/{self._path()}/{name}"
+
+    @classmethod
+    def parse(cls, key: str) -> Self:
+        """The attempt a report key or an evidence key belongs to."""
+        parts = key.split("/")
+        if len(parts) == 9 and (parts[0], parts[2]) in {
+            ("campaigns", "results"),
+            ("evaluators", "evidence"),
+        }:
+            names = ("campaign", "experiment", "target", "stage", "task", "epoch")
+            fields = dict(zip(names, [parts[1], *parts[3:8]], strict=True))
+            try:
+                parsed = cls.model_validate(fields)
+            except ValidationError as error:
+                raise ValueError(f"{key!r} is not a report or evidence key: {error}") from None
+            if key == (parsed.report() if parts[0] == "campaigns" else parsed.evidence(parts[8])):
+                return parsed
+        raise ValueError(f"{key!r} is not a report or evidence key")

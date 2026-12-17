@@ -1,7 +1,7 @@
 # Roadmap
 
 The live roadmap is the [harness roadmap](harness.md#roadmap). It builds the
-referee for AI-proposed inference optimizations on the core, one step at a
+evaluators for AI-proposed inference optimizations on the core, one step at a
 time, starting with H.0.
 
 ## Built before the harness
