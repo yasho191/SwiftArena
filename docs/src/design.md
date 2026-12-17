@@ -16,12 +16,12 @@ keeps it.
 | Package | Holds | Public API |
 |---|---|---|
 | `swiftarena` | Types, errors, component specs and the registry, connector helpers, sandboxes, serving, and the scripted fakes and contract suites in `swiftarena.testing` | `swiftarena.__all__` |
-| `swiftarena.harness` (H.1) | Campaign records first, then the referee, executors, and the scheduler | not built yet |
+| `swiftarena.harness` | Campaign records, `campaign.yaml` loading, and the campaign rules; later steps add the referee, executors, and the scheduler | `swiftarena.harness.__all__` |
 
 Dependencies point one way. The harness imports the core, and the core never
 imports the harness, not even under `TYPE_CHECKING`. `tests/test_layering.py`
-enforces the rule in two ways. No core file imports `swiftarena.harness` (H.1),
-and importing every core module loads none of its modules.
+enforces the rule in two ways. No core file imports `swiftarena.harness`, and
+importing every core module loads none of its modules.
 
 The registry is the one place where the core may name a module above it.
 `BUILTINS` maps registry names, such as `docker_sandbox`, to import-path
@@ -81,14 +81,17 @@ JsonDict = dict[str, JsonValue]
 ```
 SwiftArenaError
 ├── ItemError                    one unit of work failed; the caller records it and goes on
-│   └── SandboxError             retryable = False (bad or unpinned image, rejected job, a failed teardown)
-│       └── TransientSandboxError    retryable = True (provider capacity, lost session)
+│   ├── SandboxError             retryable = False (bad or unpinned image, rejected job, a failed teardown)
+│   │   └── TransientSandboxError    retryable = True (provider capacity, lost session)
+│   └── TaskError                retryable = False: a harness task's infrastructure failed
+│       └── TransientTaskError   retryable = True
+├── CampaignError                a campaign file, revision, or submission breaks a rule; the message names the field
 ├── DeployError                  a deploy or teardown step failed; a failed deploy is torn down
 │   └── GateError                a deployed endpoint failed a gate; `gate` names which one
 └── BenchError                   AIPerf could not serve the bench workload; the bench gate raises it as a GateError
 ```
 
-`swiftarena.errors` holds the base, `ItemError`, and the sandbox errors. `swiftarena.serving` holds `DeployError`, `GateError`, and
+`swiftarena.errors` holds the base, `ItemError`, the sandbox and task errors, and `CampaignError`. `swiftarena.serving` holds `DeployError`, `GateError`, and
 `BenchError`. Each connector family adds its error classes under this tree.
 `RetryPolicy` retries an error when its `retryable` is true, using exponential
 backoff with full jitter. A caller that runs many jobs catches only
@@ -139,8 +142,9 @@ def spec_of(component, *, runtime=None, **params) -> ComponentSpec   # what ever
   it. `build` raises `ValueError` when the built component's `version` differs
   from the spec's. Bump a component's `version` whenever that code changes, so
   two results with one fingerprint never come from two versions of it.
-- `build` resolves built-in names and import paths. H.1 adds an allowlist mode
-  that accepts registry names only.
+- `build` resolves built-in names and import paths. With `registry_only=True`
+  it accepts registry names only, at every level of nesting, and refuses the
+  `import` entry, so a spec that arrives through the API can't name a module.
 
 ### Connectors (`swiftarena.connectors`) {#connectors}
 
@@ -580,14 +584,14 @@ abstract base, and each other module is one integration.
 swiftarena/
   __init__.py      core public API
   _version.py
-  errors.py        SwiftArenaError, ItemError, and the sandbox errors
+  errors.py        SwiftArenaError, ItemError, the sandbox and task errors, CampaignError
   types.py         JsonDict
   connectors.py    RetryPolicy, PerLoop
   components.py    ComponentSpec, build, spec_of, BUILTINS
   sandboxes/       base.py (Sandbox, Session, Job, Limits, JobResult, OutputCapture), docker.py (DockerSandbox)
   serving/         base.py (DeployTarget, Endpoint, ModelEntry, DeployError, GateError, probe), bench.py (the AIPerf adapter), compose.py (ComposeTarget)
   testing/         ScriptedSandbox, ScriptedResult; serving.py (ScriptedTarget, ScriptedEngine, ScriptedBench); contracts/ with one suite per family (SandboxContract, DeployTargetContract)
-  harness/         (H.1) campaign records; later steps add the referee, executors, and the scheduler
+  harness/         model.py (the records), campaign.py (load_campaign, revise_campaign, submit); later steps add the referee, executors, and the scheduler
 ```
 
 ## Quality bar

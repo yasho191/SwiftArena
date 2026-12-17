@@ -41,6 +41,7 @@ target template. Extras add what the other connectors and the tooling need.
 
 | Extra | Adds | Needed for |
 |---|---|---|
+| `harness` | PyYAML | `load_campaign`, which reads `campaign.yaml` |
 | `serving` | [AIPerf](https://github.com/ai-dynamo/aiperf), PyYAML | `ComposeTarget` deploys and their benchmark gate |
 | `docs` | MkDocs Material, mkdocstrings | building this site |
 | `dev` | ruff, mypy, pytest, type stubs | running the test suite |

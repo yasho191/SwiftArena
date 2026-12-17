@@ -1,7 +1,15 @@
 from swiftarena._version import __version__
 from swiftarena.components import ComponentSpec, build
 from swiftarena.connectors import PerLoop, RetryPolicy
-from swiftarena.errors import ItemError, SandboxError, SwiftArenaError, TransientSandboxError
+from swiftarena.errors import (
+    CampaignError,
+    ItemError,
+    SandboxError,
+    SwiftArenaError,
+    TaskError,
+    TransientSandboxError,
+    TransientTaskError,
+)
 from swiftarena.sandboxes import (
     DockerSandbox,
     Job,
@@ -23,6 +31,7 @@ from swiftarena.serving import (
 from swiftarena.types import JsonDict
 
 __all__ = [
+    "CampaignError",
     "ComponentSpec",
     "ComposeTarget",
     "DeployError",
@@ -43,7 +52,9 @@ __all__ = [
     "SandboxError",
     "Session",
     "SwiftArenaError",
+    "TaskError",
     "TransientSandboxError",
+    "TransientTaskError",
     "__version__",
     "build",
     "load_models",

@@ -151,4 +151,5 @@ nav:
       - Sandboxes: reference/sandboxes.md
       - Serving: reference/serving.md
       - Testing: reference/testing.md
+      - Harness: reference/harness.md
   - Roadmap: roadmap.md

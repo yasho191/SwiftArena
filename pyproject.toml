@@ -40,6 +40,7 @@ docs = [
     "mkdocs-material>=9.5",
     "mkdocstrings[python]>=0.26",
 ]
+harness = ["pyyaml>=6"]
 serving = ["aiperf>=0.15,<0.16", "pyyaml>=6"]
 
 [project.urls]

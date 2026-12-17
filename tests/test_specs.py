@@ -98,3 +98,29 @@ def test_a_changed_parameter_changes_the_fingerprint() -> None:
     five = ScriptedTarget(reply='{"answer": 5}').spec()
 
     assert five.fingerprint() != four.fingerprint()
+
+
+def test_registry_only_builds_a_registry_name() -> None:
+    policy = RetryPolicy(max_attempts=2, base_delay=0.5, max_delay=4)
+
+    assert build(policy.spec(), registry_only=True).spec() == policy.spec()
+
+
+def test_registry_only_refuses_an_import_path() -> None:
+    with pytest.raises(ValueError, match="registry"):
+        build(ComponentSpec(type=f"{__name__}:Thing", params={"size": 3}), registry_only=True)
+
+
+def test_registry_only_refuses_the_import_entry() -> None:
+    spec = ComponentSpec(type="import", params={"path": "os:getcwd"})
+
+    with pytest.raises(ValueError, match="registry"):
+        build(spec, registry_only=True)
+
+
+def test_registry_only_refuses_an_import_path_nested_in_params() -> None:
+    nested = ComponentSpec(type=f"{__name__}:Thing", params={"size": 3})
+    spec = ComponentSpec(type="scripted_sandbox", params={"results": [nested.model_dump()]})
+
+    with pytest.raises(ValueError, match="registry"):
+        build(spec, registry_only=True)

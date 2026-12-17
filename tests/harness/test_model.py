@@ -1,0 +1,364 @@
+from typing import Any
+
+import pytest
+from pydantic import BaseModel, ValidationError
+from records import (
+    COMMIT,
+    CONFIGS,
+    EXP_1,
+    EXP_3,
+    KERNELS,
+    NOW,
+    SESSION,
+    TARGET,
+    TASK,
+    artifact,
+    digest,
+    flag_change,
+)
+
+from swiftarena.components import ComponentSpec
+from swiftarena.harness import (
+    AccuracyEval,
+    Baseline,
+    Campaign,
+    ConfigCandidate,
+    ConfigChange,
+    DatasetRef,
+    EngineSpec,
+    Experiment,
+    Finding,
+    Finished,
+    InProgress,
+    Interval,
+    KernelCandidate,
+    LeaderboardEntry,
+    NoiseBar,
+    PatchCandidate,
+    PluginLoad,
+    PluginRef,
+    RunEnvironment,
+    Session,
+    Split,
+    StageReport,
+    SyntheticTraffic,
+    Workload,
+    candidate_fingerprint,
+)
+
+IMAGE = "vllm/vllm-openai:v0.35.0@sha256:" + "ab" * 32
+ENGINE = EngineSpec(kind="vllm", image=IMAGE, source=COMMIT, flags={"max-num-seqs": 256})
+GSM8K = DatasetRef(
+    name="gsm8k", source="catalog", uri="openai/gsm8k", revision=COMMIT, license="MIT"
+)
+KERNEL = KernelCandidate(
+    kind="kernel", ops=["SiluAndMul"], language="triton", package=artifact("b")
+)
+
+
+def experiment(campaign: Campaign) -> Experiment:
+    candidate = flag_change(**{"max-num-seqs": 128})
+    return Experiment(
+        id=EXP_3,
+        campaign=campaign.id,
+        researcher=None,
+        session=None,
+        parents=[EXP_1],
+        proposal="halve max-num-seqs",
+        candidate=candidate,
+        fingerprint=candidate_fingerprint(candidate),
+        status={TARGET: InProgress(state="in_progress", stage="e2e", queued=False)},
+        submitted_at=NOW,
+    )
+
+
+def records(campaign: Campaign) -> list[BaseModel]:
+    split = Split(
+        seed_digest=digest("c"), dev=artifact("d"), held_out=artifact("e", audience="referee")
+    )
+    plugin = PluginRef(name="triton-tuning", digest=digest("f"))
+    return [
+        campaign,
+        AccuracyEval(dataset=GSM8K, benchmark="gsm8k", mode="bounded", max_drop=0.01, split=split),
+        Workload(
+            name="short-chat",
+            synthetic=SyntheticTraffic(input_tokens=128, output_tokens=256, request_rate=4, seed=7),
+            warmup_s=10,
+            duration_s=120,
+        ),
+        Baseline(
+            campaign=campaign.id,
+            target=TARGET,
+            engine=ENGINE,
+            noise=[
+                NoiseBar(
+                    device_uuid="GPU-1",
+                    metric="output_tokens_per_s",
+                    value=0.007,
+                    blocks=8,
+                    measured_at=NOW,
+                )
+            ],
+            profile=artifact("1"),
+            references=artifact("2", audience="referee"),
+            accuracy_noise={"gsm8k": 0.0},
+            fingerprint="baseline",
+            state="ready",
+        ),
+        Session(
+            id=SESSION,
+            campaign=campaign.id,
+            researcher=KERNELS,
+            target=TARGET,
+            task=TASK,
+            input_tokens=1200,
+            output_tokens=300,
+            device_seconds=42.5,
+            transcript=artifact("3"),
+            plugins=[PluginLoad(plugin=plugin, loaded=["skills/autotune"], skipped=[])],
+            ended_because="budget",
+        ),
+        KERNEL,
+        PatchCandidate(kind="patch", diff=artifact("4"), ops=["FusedMoE"]),
+        experiment(campaign),
+        StageReport(
+            experiment=EXP_3,
+            target=TARGET,
+            stage="correctness",
+            protocol="1",
+            verdict="fail",
+            rule="correctness.sentinel",
+            trust="outside",
+            summary={"failed_shapes": 2},
+            detail=artifact("5", audience="referee"),
+            environment=RunEnvironment(
+                node="ip-10-0-0-1",
+                device_uuids=["GPU-1"],
+                driver="580.65",
+                clocks_mhz={"graphics": (1980, 1980)},
+                temperature_c=(41.0, 63.5),
+                images={"engine/engine": digest("6")},
+            ),
+            inputs="inputs",
+            task=TASK,
+        ),
+        LeaderboardEntry(
+            campaign=campaign.id,
+            target=TARGET,
+            workload="chat",
+            experiment=EXP_3,
+            researcher=CONFIGS,
+            gain=Interval(estimate=0.05, low=0.03, high=0.07),
+            guardrails={"ttft_p99_ms": Interval(estimate=0.01, low=-0.01, high=0.02)},
+            accuracy={"gsm8k": Interval(estimate=0.0, low=0.0, high=0.0)},
+            confirmed_on="same device",
+            rank=1,
+        ),
+        Finding(
+            id="F-1",
+            campaign=campaign.id,
+            author="referee",
+            title="SiluAndMul is 3% of step time",
+            body="The baseline profile.",
+            cites=[EXP_3],
+            created_at=NOW,
+        ),
+    ]
+
+
+def test_every_record_round_trips_through_json(campaign: Campaign) -> None:
+    for record in records(campaign):
+        assert type(record).model_validate_json(record.model_dump_json()) == record
+
+
+def test_records_are_frozen(campaign: Campaign) -> None:
+    with pytest.raises(ValidationError, match="frozen"):
+        campaign.name = "renamed"
+
+
+def test_an_unknown_field_is_refused_by_name(campaign: Campaign) -> None:
+    with pytest.raises(ValidationError, match="budgett"):
+        Campaign.model_validate({**campaign.model_dump(), "budgett": {}})
+
+
+def test_an_empty_config_candidate_is_refused() -> None:
+    with pytest.raises(ValidationError, match="must change"):
+        ConfigCandidate(kind="config", config=ConfigChange())
+
+
+def test_a_kernel_candidate_without_ops_is_refused() -> None:
+    with pytest.raises(ValidationError, match="ops"):
+        KernelCandidate(kind="kernel", ops=[], language="triton", package=artifact("b"))
+
+
+@pytest.mark.parametrize("path", ["/etc/passwd", "../vllm/x.json", "configs//x.json", "./x.json"])
+def test_a_config_file_outside_the_engine_tree_is_refused(path: str) -> None:
+    with pytest.raises(ValidationError, match="relative path"):
+        ConfigChange(files={path: artifact()})
+
+
+def test_ops_are_a_set_so_their_order_keeps_the_fingerprint() -> None:
+    two = KernelCandidate.model_validate({**KERNEL.model_dump(), "ops": ["A", "B", "A"]})
+    three = KernelCandidate.model_validate({**KERNEL.model_dump(), "ops": ["B", "A"]})
+
+    assert three.ops == ["A", "B"]
+    assert candidate_fingerprint(two) == candidate_fingerprint(three)
+
+
+def test_the_candidate_fingerprint_follows_every_artifact_digest() -> None:
+    other_package = KERNEL.model_copy(update={"package": artifact("c")})
+
+    assert candidate_fingerprint(KERNEL) == candidate_fingerprint(KERNEL.model_copy())
+    assert candidate_fingerprint(other_package) != candidate_fingerprint(KERNEL)
+
+
+def test_the_candidate_fingerprint_ignores_key_order() -> None:
+    assert candidate_fingerprint(flag_change(a=1, b=2)) == candidate_fingerprint(
+        flag_change(b=2, a=1)
+    )
+
+
+def test_an_experiment_must_carry_its_candidates_fingerprint(campaign: Campaign) -> None:
+    fields = experiment(campaign).model_dump()
+
+    with pytest.raises(ValidationError, match="fingerprint"):
+        Experiment.model_validate({**fields, "fingerprint": "0" * 64})
+
+
+def test_a_duplicate_names_its_original_and_nothing_else_does() -> None:
+    with pytest.raises(ValidationError, match="original"):
+        Finished(state="finished", outcome="duplicate", rule=None)
+    with pytest.raises(ValidationError, match="original"):
+        Finished(state="finished", outcome="rejected", rule="static.x", original=EXP_1)
+
+
+def baseline_fields(campaign: Campaign) -> dict[str, Any]:
+    baseline = next(r for r in records(campaign) if isinstance(r, Baseline))
+    return baseline.model_dump()
+
+
+@pytest.mark.parametrize(
+    ("field", "audience"), [("references", "campaign"), ("profile", "referee")]
+)
+def test_baseline_artifacts_keep_their_audience(
+    campaign: Campaign, field: str, audience: str
+) -> None:
+    fields = baseline_fields(campaign)
+    fields[field] = {**fields[field], "audience": audience}
+
+    with pytest.raises(ValidationError, match=field):
+        Baseline.model_validate(fields)
+
+
+def test_the_held_out_split_is_referee_only() -> None:
+    with pytest.raises(ValidationError, match="held_out"):
+        Split(seed_digest=digest("c"), dev=artifact("d"), held_out=artifact("e"))
+
+
+def test_a_stage_reports_detail_is_referee_only(campaign: Campaign) -> None:
+    report = next(r for r in records(campaign) if isinstance(r, StageReport))
+
+    with pytest.raises(ValidationError, match="detail"):
+        report.model_validate({**report.model_dump(), "detail": artifact("5").model_dump()})
+
+
+def test_a_failing_report_names_its_rule(campaign: Campaign) -> None:
+    report = next(r for r in records(campaign) if isinstance(r, StageReport))
+
+    with pytest.raises(ValidationError, match="rule"):
+        report.model_validate({**report.model_dump(), "rule": None})
+
+
+@pytest.mark.parametrize(
+    ("mode", "max_drop"), [("lossless", 0.01), ("bounded", 0.0)], ids=["lossless", "bounded"]
+)
+def test_the_accuracy_margin_fits_the_mode(mode: str, max_drop: float) -> None:
+    with pytest.raises(ValidationError, match="max_drop"):
+        AccuracyEval.model_validate(
+            {"dataset": GSM8K, "benchmark": "gsm8k", "mode": mode, "max_drop": max_drop}
+        )
+
+
+@pytest.mark.parametrize(
+    "traffic",
+    [
+        {},
+        {"trace_format": "mooncake_trace"},
+        {"dataset": GSM8K},
+        {
+            "dataset": GSM8K,
+            "trace_format": "mooncake_trace",
+            "synthetic": {"input_tokens": 1, "output_tokens": 1, "request_rate": 1, "seed": 0},
+        },
+    ],
+    ids=["neither", "format-only", "dataset-only", "both"],
+)
+def test_a_workload_has_exactly_one_source_of_traffic(traffic: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError, match="trace"):
+        Workload.model_validate({"name": "w", "warmup_s": 0, "duration_s": 1, **traffic})
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("image", "vllm/vllm-openai:v0.35.0"),
+        ("image", "vllm/vllm-openai@sha256:short"),
+        ("source", "main"),
+    ],
+    ids=["tag-only", "bad-digest", "branch"],
+)
+def test_an_engine_is_pinned(field: str, value: str) -> None:
+    with pytest.raises(ValidationError, match=field):
+        EngineSpec.model_validate({**ENGINE.model_dump(), field: value})
+
+
+def test_a_model_revision_is_a_commit_not_a_branch(campaign: Campaign) -> None:
+    with pytest.raises(ValidationError, match="revision"):
+        campaign.model.model_validate({**campaign.model.model_dump(), "revision": "main"})
+
+
+@pytest.mark.parametrize(
+    "experiment_id", ["EXP-0", "exp-3", "EXP-3/../x"], ids=["zero", "lowercase", "path"]
+)
+def test_experiment_ids_keep_their_form(campaign: Campaign, experiment_id: str) -> None:
+    fields = experiment(campaign).model_dump()
+
+    with pytest.raises(ValidationError, match="id"):
+        Experiment.model_validate({**fields, "id": experiment_id})
+
+
+def test_a_naive_timestamp_is_refused(campaign: Campaign) -> None:
+    fields = experiment(campaign).model_dump()
+
+    with pytest.raises(ValidationError, match="submitted_at"):
+        Experiment.model_validate({**fields, "submitted_at": NOW.replace(tzinfo=None)})
+
+
+def test_an_interval_is_ordered() -> None:
+    with pytest.raises(ValidationError, match="low"):
+        Interval(estimate=0.01, low=0.02, high=0.03)
+
+
+def target_spec(**params: Any) -> ComponentSpec:
+    fields: dict[str, Any] = {
+        "name": TARGET,
+        "device": "H100",
+        "devices": 1,
+        "engine": ENGINE.model_dump(mode="json"),
+    }
+    return ComponentSpec(type="nvidia_target", params={**fields, **params})
+
+
+def test_a_target_spec_carries_the_shared_target_fields(campaign: Campaign) -> None:
+    broken = target_spec(engine={**ENGINE.model_dump(), "image": "vllm/vllm-openai:latest"})
+
+    with pytest.raises(ValidationError, match=r"targets\.0[\s\S]*params\.engine\.image"):
+        Campaign.model_validate({**campaign.model_dump(), "targets": [broken.model_dump()]})
+
+
+def test_a_target_spec_may_add_its_own_params(campaign: Campaign) -> None:
+    spec = target_spec(kv_cache_gb=40)
+
+    revised = Campaign.model_validate({**campaign.model_dump(), "targets": [spec.model_dump()]})
+
+    assert revised.targets == [spec]
