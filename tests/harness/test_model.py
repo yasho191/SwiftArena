@@ -17,7 +17,6 @@ from records import (
     flag_change,
 )
 
-from swiftarena.components import ComponentSpec
 from swiftarena.harness import (
     AccuracyEval,
     Baseline,
@@ -25,7 +24,7 @@ from swiftarena.harness import (
     ConfigCandidate,
     ConfigChange,
     DatasetRef,
-    EngineSpec,
+    Engine,
     Experiment,
     Finding,
     Finished,
@@ -42,12 +41,13 @@ from swiftarena.harness import (
     Split,
     StageReport,
     SyntheticTraffic,
+    Target,
     Workload,
     candidate_fingerprint,
 )
 
 IMAGE = "vllm/vllm-openai:v0.35.0@sha256:" + "ab" * 32
-ENGINE = EngineSpec(kind="vllm", image=IMAGE, source=COMMIT, flags={"max-num-seqs": 256})
+ENGINE = Engine(kind="vllm", image=IMAGE, source=COMMIT, flags={"max-num-seqs": 256})
 GSM8K = DatasetRef(
     name="gsm8k", source="catalog", uri="openai/gsm8k", revision=COMMIT, license="MIT"
 )
@@ -67,7 +67,7 @@ def experiment(campaign: Campaign) -> Experiment:
         proposal="halve max-num-seqs",
         candidate=candidate,
         fingerprint=candidate_fingerprint(candidate),
-        status={TARGET: InProgress(state="in_progress", stage="e2e", queued=False)},
+        status=InProgress(state="in_progress", stage="e2e", queued=False),
         submitted_at=NOW,
     )
 
@@ -125,7 +125,7 @@ def records(campaign: Campaign) -> list[BaseModel]:
             experiment=EXP_3,
             target=TARGET,
             stage="correctness",
-            protocol="1",
+            evaluator="1",
             verdict="fail",
             rule="correctness.sentinel",
             trust="outside",
@@ -144,8 +144,6 @@ def records(campaign: Campaign) -> list[BaseModel]:
         ),
         LeaderboardEntry(
             campaign=campaign.id,
-            target=TARGET,
-            workload="chat",
             experiment=EXP_3,
             researcher=CONFIGS,
             gain=Interval(estimate=0.05, low=0.03, high=0.07),
@@ -309,7 +307,7 @@ def test_a_workload_has_exactly_one_source_of_traffic(traffic: dict[str, Any]) -
 )
 def test_an_engine_is_pinned(field: str, value: str) -> None:
     with pytest.raises(ValidationError, match=field):
-        EngineSpec.model_validate({**ENGINE.model_dump(), field: value})
+        Engine.model_validate({**ENGINE.model_dump(), field: value})
 
 
 def test_a_model_revision_is_a_commit_not_a_branch(campaign: Campaign) -> None:
@@ -339,26 +337,31 @@ def test_an_interval_is_ordered() -> None:
         Interval(estimate=0.01, low=0.02, high=0.03)
 
 
-def target_spec(**params: Any) -> ComponentSpec:
-    fields: dict[str, Any] = {
-        "name": TARGET,
-        "device": "H100",
-        "devices": 1,
-        "engine": ENGINE.model_dump(mode="json"),
-    }
-    return ComponentSpec(type="nvidia_target", params={**fields, **params})
+def test_a_target_runs_the_engine_its_hardware_takes() -> None:
+    with pytest.raises(ValidationError, match=r"engine\.kind"):
+        Target(name=TARGET, kind="neuron", device="Trainium2", engine=ENGINE)
 
 
-def test_a_target_spec_carries_the_shared_target_fields(campaign: Campaign) -> None:
-    broken = target_spec(engine={**ENGINE.model_dump(), "image": "vllm/vllm-openai:latest"})
+def test_a_budget_names_only_the_campaigns_researchers(campaign: Campaign) -> None:
+    budget = {**campaign.budget.model_dump(), "per_researcher": {"stranger": {"usd": "1"}}}
 
-    with pytest.raises(ValidationError, match=r"targets\.0[\s\S]*params\.engine\.image"):
-        Campaign.model_validate({**campaign.model_dump(), "targets": [broken.model_dump()]})
+    with pytest.raises(ValidationError, match="stranger is not a researcher"):
+        Campaign.model_validate({**campaign.model_dump(), "budget": budget})
 
 
-def test_a_target_spec_may_add_its_own_params(campaign: Campaign) -> None:
-    spec = target_spec(kv_cache_gb=40)
+@pytest.mark.parametrize("usd", ["-1", "0.0000001"], ids=["negative", "sub-micro"])
+def test_a_dollar_budget_is_a_non_negative_amount(campaign: Campaign, usd: str) -> None:
+    budget = {**campaign.budget.model_dump(), "usd": usd}
 
-    revised = Campaign.model_validate({**campaign.model_dump(), "targets": [spec.model_dump()]})
+    with pytest.raises(ValidationError, match="usd"):
+        Campaign.model_validate({**campaign.model_dump(), "budget": budget})
 
-    assert revised.targets == [spec]
+
+def test_the_plugin_is_swiftarenas_unless_another_is_named(campaign: Campaign) -> None:
+    fields = campaign.model_dump()
+    del fields["plugin"]
+
+    assert Campaign.model_validate(fields).plugin == "swiftarena"
+    assert Campaign.model_validate({**fields, "plugin": "none"}).plugin == "none"
+    with pytest.raises(ValidationError, match="plugin"):
+        Campaign.model_validate({**fields, "plugin": "someone-elses"})

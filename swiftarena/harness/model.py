@@ -5,6 +5,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Iterable
+from decimal import Decimal
 from typing import Annotated, Literal, NewType, Self
 
 from pydantic import (
@@ -23,14 +24,13 @@ from pydantic import (
     model_validator,
 )
 
-from swiftarena.components import ComponentSpec
-
 CampaignId = NewType("CampaignId", str)
 ExperimentId = NewType("ExperimentId", str)
 ResearcherId = NewType("ResearcherId", str)
 SessionId = NewType("SessionId", str)
 TaskId = NewType("TaskId", str)
 TargetName = NewType("TargetName", str)
+TeamId = NewType("TeamId", str)
 Digest = NewType("Digest", str)
 
 # Names that become S3 key segments or file names are kept to a safe alphabet.
@@ -41,11 +41,16 @@ _ResearcherId = Annotated[ResearcherId, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,62
 _SessionId = Annotated[SessionId, Field(min_length=1)]
 _TaskId = Annotated[TaskId, Field(pattern=r"^[0-9a-f]{64}$")]
 _TargetName = Annotated[TargetName, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")]
+_TeamId = Annotated[TeamId, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")]
 _Digest = Annotated[Digest, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
 _Commit = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 _Revision = Annotated[str, Field(pattern=r"^(?:[0-9a-f]{40}|sha256:[0-9a-f]{64})$")]
 _PinnedImage = Annotated[str, Field(pattern=r"^[^@\s]+@sha256:[0-9a-f]{64}$")]
 _Text = Annotated[str, Field(min_length=1)]
+_Usd = Annotated[Decimal, Field(ge=0, decimal_places=6)]
+
+# The version of the evaluators that judges new campaigns; a campaign keeps its own once started.
+EVALUATOR_VERSION = "1"
 
 Audience = Literal["campaign", "evaluator"]
 MetricName = Literal[
@@ -57,7 +62,9 @@ MetricName = Literal[
     "itl_p50_ms",
     "itl_p99_ms",
 ]
-CampaignState = Literal["draft", "baselining", "running", "stopping", "stopped", "finished"]
+CampaignState = Literal[
+    "draft", "baselining", "running", "paused", "stopping", "stopped", "finished"
+]
 Stage = Literal[
     "static", "correctness", "micro", "integration", "e2e", "attribution", "confirm", "promotion"
 ]
@@ -151,12 +158,11 @@ class AccuracyEval(_Record):
 class Goal(_Record):
     """What a campaign optimizes, registered before any candidate runs and frozen at start."""
 
-    workload: _Name
     metric: MetricName
     min_effect: PositiveFloat
-    guardrails: dict[MetricName, NonNegativeFloat]
+    guardrails: dict[MetricName, NonNegativeFloat] = {}
     slos: dict[str, PositiveFloat] = {}
-    accuracy: list[AccuracyEval]
+    accuracy: list[AccuracyEval] = []
     max_blocks: PositiveInt = 8
 
     @field_validator("accuracy")
@@ -198,18 +204,19 @@ class Workload(_Record):
 
 
 class ResearcherBudget(_Record):
-    """One researcher's share of the campaign's budget."""
+    """What one researcher's sessions may spend on models; a session stops at either cap."""
 
-    device_hours: dict[_TargetName, NonNegativeFloat]
-    tokens: NonNegativeInt
+    usd: _Usd | None = None
+    tokens: NonNegativeInt | None = None
     sessions_at_once: PositiveInt = 1
 
 
 class Budget(_Record):
-    """Device hours per target and model tokens for the whole campaign."""
+    """The campaign's device hours on its target, and its model spend."""
 
-    device_hours: dict[_TargetName, NonNegativeFloat]
-    tokens: NonNegativeInt
+    device_hours: NonNegativeFloat
+    usd: _Usd | None = None
+    tokens: NonNegativeInt | None = None
     per_researcher: dict[_ResearcherId, ResearcherBudget] = {}
     deadline: AwareDatetime | None = None
 
@@ -221,103 +228,79 @@ class PluginRef(_Record):
     digest: _Digest
 
 
-class EngineSpec(_Record):
-    """Everything that decides how the engine runs; the image is pinned by digest."""
+PluginChoice = PluginRef | Literal["swiftarena", "none"]
+
+
+class Engine(_Record):
+    """The pinned baseline engine: image by digest, source commit, flags, and environment."""
 
     kind: Literal["vllm", "vllm-neuron"]
     image: _PinnedImage
     source: _Commit
-    flags: dict[str, JsonValue]
+    flags: dict[str, JsonValue] = {}
     env: dict[str, str] = {}
 
 
-class TargetParams(BaseModel):
-    """The parameters every target spec carries; a target kind may add its own."""
-
-    model_config = ConfigDict(frozen=True, extra="allow")
+class Target(_Record):
+    """The hardware and baseline engine a campaign's candidates are judged on."""
 
     name: _TargetName
+    kind: Literal["nvidia", "neuron"]
     device: _Text
-    devices: PositiveInt
-    engine: EngineSpec
+    devices: PositiveInt = 1
+    engine: Engine
+
+    @model_validator(mode="after")
+    def _engine_fits_the_hardware(self) -> Self:
+        expected = {"nvidia": "vllm", "neuron": "vllm-neuron"}[self.kind]
+        if self.engine.kind != expected:
+            raise ValueError(f"engine.kind: a {self.kind} target runs {expected}")
+        return self
 
 
-def _check_target(spec: ComponentSpec) -> ComponentSpec:
-    try:
-        TargetParams.model_validate(spec.params)
-    except ValidationError as error:
-        problems = [
-            f"params.{'.'.join(str(part) for part in item['loc'])}: {item['msg']}"
-            for item in error.errors()
-        ]
-        raise ValueError("; ".join(problems)) from None
-    return spec
+class Researcher(_Record):
+    """One coding agent in a campaign: which agent, which Bedrock model, and its brief."""
+
+    agent: Literal["claude-code", "codex"]
+    model: _Text
+    instructions: _Text
 
 
 class Campaign(_Record):
-    """A campaign: `campaign.yaml` and its id; the fingerprint covers all but id, name, budget."""
+    """A campaign: `campaign.yaml` with its id and evaluator version.
+
+    The fingerprint covers all but id, team, name, and budget, so changing the goal, the
+    workload, the target, the researchers, the plugin, or the evaluator makes a new campaign.
+    """
 
     id: _CampaignId
+    team: _TeamId
     name: _Name
     model: ModelRef
     goal: Goal
-    workloads: list[Workload] = Field(min_length=1)
-    targets: list[Annotated[ComponentSpec, AfterValidator(_check_target)]] = Field(min_length=1)
-    researchers: dict[_ResearcherId, ComponentSpec]
-    plugins: list[PluginRef] = []
-    harness_plugin: bool | None = None
+    workload: Workload
+    target: Target
+    researchers: dict[_ResearcherId, Researcher]
+    plugin: PluginChoice = "swiftarena"
     budget: Budget
-    protocol: _Text
-
-    def target_names(self) -> list[TargetName]:
-        """The targets' names, in file order."""
-        return [TargetName(str(spec.params["name"])) for spec in self.targets]
+    evaluator: _Text
 
     def identity(self) -> dict[str, JsonValue]:
-        """What the fingerprint hashes, by field; specs leave out their `runtime`."""
-        identity = self.model_dump(
-            mode="json", exclude={"id", "name", "budget", "targets", "researchers"}
-        )
-        identity["targets"] = sorted(spec.fingerprint() for spec in self.targets)
-        identity["researchers"] = {
-            name: spec.fingerprint() for name, spec in self.researchers.items()
-        }
-        return identity
+        """What the fingerprint hashes, by field."""
+        return self.model_dump(mode="json", exclude={"id", "team", "name", "budget"})
 
     def fingerprint(self) -> str:
         """Stable hash of `identity`: a changed goal, workload, or target makes a new campaign."""
         return _digest(self.identity())
 
     @model_validator(mode="after")
-    def _names_agree(self) -> Self:
-        targets = self.target_names()
-        if repeated := _repeated(targets):
-            raise ValueError(f"targets: more than one target is named {repeated}")
-        workloads = [workload.name for workload in self.workloads]
-        if repeated := _repeated(workloads):
-            raise ValueError(f"workloads: more than one workload is named {repeated}")
-        if self.goal.workload not in workloads:
+    def _budgets_name_researchers(self) -> Self:
+        unknown = sorted(set(self.budget.per_researcher) - set(self.researchers))
+        if unknown:
             raise ValueError(
-                f"goal.workload: {self.goal.workload!r} is not one of the workloads "
-                f"({', '.join(workloads)})"
+                f"budget.per_researcher: {', '.join(unknown)} is not a researcher of this campaign"
             )
-        unbudgeted = sorted(set(targets) - self.budget.device_hours.keys())
-        if unbudgeted:
-            raise ValueError(f"budget.device_hours: no budget for {', '.join(unbudgeted)}")
-        _refuse_unknown("budget.device_hours", self.budget.device_hours, targets, "target")
-        _refuse_unknown(
-            "budget.per_researcher", self.budget.per_researcher, self.researchers, "researcher"
-        )
-        for researcher, share in self.budget.per_researcher.items():
-            field = f"budget.per_researcher.{researcher}.device_hours"
-            _refuse_unknown(field, share.device_hours, targets, "target")
         return self
-
-
-def _refuse_unknown(field: str, keys: Iterable[str], known: Iterable[str], kind: str) -> None:
-    unknown = sorted(set(keys) - set(known))
-    if unknown:
-        raise ValueError(f"{field}: {', '.join(unknown)} is not a {kind} of this campaign")
 
 
 class NoiseBar(_Record):
@@ -335,7 +318,7 @@ class Baseline(_Record):
 
     campaign: _CampaignId
     target: _TargetName
-    engine: EngineSpec
+    engine: Engine
     noise: list[NoiseBar]
     profile: ArtifactRef
     references: ArtifactRef
@@ -440,7 +423,7 @@ def candidate_fingerprint(candidate: Candidate) -> str:
 
 
 class InProgress(_Record):
-    """An experiment on one target, at one stage of the ladder."""
+    """An experiment at one stage of the ladder."""
 
     state: Literal["in_progress"]
     stage: Stage
@@ -448,7 +431,7 @@ class InProgress(_Record):
 
 
 class Finished(_Record):
-    """An experiment's outcome on one target; a duplicate names its `original`."""
+    """An experiment's outcome; a duplicate names its `original`."""
 
     state: Literal["finished"]
     outcome: Outcome
@@ -466,7 +449,7 @@ Status = Annotated[InProgress | Finished, Field(discriminator="state")]
 
 
 class Experiment(_Record):
-    """One submitted candidate and its status per target; `experiments/EXP-<n>/record.json`."""
+    """One submitted candidate and its status; `experiments/EXP-<n>/record.json`."""
 
     id: _ExperimentId
     campaign: _CampaignId
@@ -476,7 +459,7 @@ class Experiment(_Record):
     proposal: str
     candidate: Candidate
     fingerprint: _Text
-    status: dict[_TargetName, Status] = Field(min_length=1)
+    status: Status
     submitted_at: AwareDatetime
 
     @model_validator(mode="after")
@@ -507,7 +490,7 @@ class StageReport(_Record):
     experiment: _ExperimentId
     target: _TargetName
     stage: Stage
-    protocol: _Text
+    evaluator: _Text
     verdict: Verdict
     rule: str | None
     trust: Literal["inside", "outside"]
@@ -545,8 +528,6 @@ class LeaderboardEntry(_Record):
     """One verified result, generated from reports; nobody writes one by hand."""
 
     campaign: _CampaignId
-    target: _TargetName
-    workload: _Name
     experiment: _ExperimentId
     researcher: _ResearcherId | None
     gain: Interval

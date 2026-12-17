@@ -104,7 +104,7 @@ Everything else is listed here.
 | `Sandbox` family: the base, `SandboxContract`, `DockerSandbox`, `ScriptedSandbox` | Keep, with no first-release caller | Its rules move into the `Executor` template: images pinned by digest, no network for candidate code, results collected from outside the job, timeouts reported as results, and teardown on every path. Three things don't fit a GPU Job. `Limits` has no device field (`sandboxes/base.py:20-30`). `run` holds a job inside one coroutine and destroys the session when the coroutine ends, so a restarted control plane can't reattach to it (`sandboxes/base.py:149-181`). And "no network, always" can't serve researcher pods, which must reach the API. |
 | `ModalSandbox`, `FargateSandbox`, `infra/aws/`, the `aws` and `modal` extras, the `sandbox-modal` and `sandbox-fargate` live jobs | Delete | The owner chose to delete them in H.0. Nothing in this plan calls them, and Fargate has no GPU. Tagged as `v0.2-rl` |
 | `DeployTarget`, `ComposeTarget`, the gates (`swiftarena/serving/base.py`) | Keep, adapt | `probe`, the keyed structured call, is already public (`serving/base.py:257`), and the `integration` stage's evaluator calls it against the engine pod. The anonymous-refusal check is still private (`serving/base.py:223`) and becomes public the same way. `deploy` isn't used by the evaluators, because the executor owns the engine's pod. `ComposeTarget` keeps serving models locally. |
-| `ModelEntry`, `infra/models.yaml` | Keep for Compose, not used by the evaluators | `Engine` allows only `vllm` and `ollama` (`serving/base.py:33`). `ModelEntry` names a GPU as a string, with no engine pin, no serving flags, and no Neuron device (`serving/base.py:50-63`). The evaluators uses `EngineSpec` and `Target` instead. The 80% bench floor compares against a recorded number, not a paired baseline (`serving/base.py:36`, `:322-353`). |
+| `ModelEntry`, `infra/models.yaml` | Keep for Compose, not used by the evaluators | `Engine` allows only `vllm` and `ollama` (`serving/base.py:33`). `ModelEntry` names a GPU as a string, with no engine pin, no serving flags, and no Neuron device (`serving/base.py:50-63`). The evaluators use the campaign's `Target` and its `Engine` instead. The 80% bench floor compares against a recorded number, not a paired baseline (`serving/base.py:36`, `:322-353`). |
 | `bench`, the AIPerf adapter (`swiftarena/serving/bench.py`) | Adapt to AIPerf trace replay | Keep the child process, the process-group stop, the key passed in the environment, and export parsing (`bench.py:42-81`, `:173-187`). Replace the fixed 8-request synthetic workload (`bench.py:20-24`, `:99-135`) with a Mooncake trace on its recorded schedule. Return per-request samples from `profile_export.jsonl`, not only the summary's mean throughput and median latencies (`bench.py:28-35`). The config follows AIPerf 0.15.0, the current release ([PyPI](https://pypi.org/project/aiperf/)). |
 | `LiteLLMBackend`, LiteLLM, the provider contract suite | Delete | The contract gate's one structured call is now `probe`, a single HTTP request, and the `integration` stage calls the same function. Researchers reach models through the [gateway](#gateway), so nothing else calls a hosted model. |
 | `RecordStore`, `RunDirectory` (in `swiftarena.annotate`) | Delete the code, keep the ideas | Create-if-absent by temp file and hard link becomes `FileArtifactStore`. The fingerprint conflict check becomes the campaign fingerprint check. Skip-what-is-done resume becomes task ids derived from input fingerprints. DynamoDB's conditional writes replace the group commit. |
@@ -159,7 +159,7 @@ weights/                         staged model weights
 
 - **The tree is append-only.** Every object is created with `If-None-Match: *`, so it is written once and a repeat gets 412 ([conditional writes](https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html)). The two exceptions, `campaign.yaml` and `leaderboard.json`, each have one writer, which replaces them with `If-Match` on the ETag it read, so a concurrent writer fails instead of overwriting.
 - **The duplicate rule is a create.** At submission the API creates `fingerprints/<fingerprint>` holding the new experiment's id. A 412 means an earlier experiment holds that fingerprint, and the object names it.
-- **Status comes from tasks and verdicts.** An experiment's progress is its open tasks in DynamoDB, and its outcome per target is its verdict object. The API joins the two.
+- **Status comes from tasks and verdicts.** An experiment's progress is its open tasks in DynamoDB, and its outcome is its verdict object. The API joins the two.
 - **Who reads what.** People read the tree with their own IAM role, which grants `s3:GetObject` on their team's campaigns. Researcher pods hold no AWS credentials, so they read through the API, which serves the tree's read routes and never `evaluators/`. The bucket policy denies `evaluators/*` to every role but the evaluator service's, the API's, and the scheduler's.
 - **Hidden means the test material.** The leaderboard, verdicts, and report summaries are shared. The held-out splits, references, probes, and each report's detail are not: a researcher that could read them could special-case them, and the verdicts would mean nothing ([visibility](#visibility)).
 
@@ -280,12 +280,11 @@ class AccuracyEval(BaseModel):                # one eval, run through AIPerf's a
     split: Split | None = None                # set when the campaign starts
 
 class Goal(BaseModel):                        # registered before any candidate runs; frozen at start
-    workload: str                             # the primary workload's name
     metric: MetricName
     min_effect: float                         # smallest relative gain that counts, such as 0.03
-    guardrails: dict[MetricName, float]       # largest relative regression allowed, on every workload
+    guardrails: dict[MetricName, float] = {}  # largest relative regression allowed, on the campaign's workload
     slos: dict[str, float] = {}               # AIPerf --goodput SLOs, by metric tag in ms, such as {"time_to_first_token": 500}
-    accuracy: list[AccuracyEval]              # the defaults when empty; see Datasets
+    accuracy: list[AccuracyEval] = []         # the defaults when empty; see Datasets
     max_blocks: int = 8                       # stopping rule for paired runs; see the e2e stage
 
 class SyntheticTraffic(BaseModel):            # AIPerf's synthetic prompts at Poisson arrivals
@@ -303,52 +302,59 @@ class Workload(BaseModel):                    # a request trace that AIPerf repl
     warmup_s: float                           # excluded from every measurement
     duration_s: float
 
-class ResearcherBudget(BaseModel):
-    device_hours: dict[TargetName, float]
-    tokens: int
-    sessions_at_once: int = 1
-
-class Budget(BaseModel):
-    device_hours: dict[TargetName, float]     # the whole campaign, per target
-    tokens: int                               # model tokens across all researchers
-    per_researcher: dict[ResearcherId, ResearcherBudget] = {}
-    deadline: datetime | None = None
-
-class Campaign(BaseModel):                    # campaign.yaml
-    id: CampaignId
-    name: str
-    model: ModelRef
-    goal: Goal
-    workloads: list[Workload]                 # at least one; goal.workload names the primary
-    targets: list[ComponentSpec]              # each builds a Target
-    researchers: dict[ResearcherId, ComponentSpec]   # each builds a Researcher
-    plugins: list[PluginRef] = []             # loaded by every researcher, after the built-in swiftarena-lab plugin
-    harness_plugin: bool | None = None        # the SwiftArena harness plugin; None turns it on with the default datasets
-    budget: Budget
-    protocol: str                             # the evaluation protocol version, such as "1"
-    def fingerprint(self) -> str: ...         # everything above except id, name, and budget
-
-CampaignState = Literal["draft", "baselining", "running", "stopping", "stopped", "finished"]
-```
-
-A target is a component, built from a spec in `campaign.yaml`. The spec's
-parameters that every target shares are its record. `TargetParams` checks them
-when a campaign loads, and a target kind may add parameters of its own:
-
-```pyi
-class EngineSpec(BaseModel):                  # everything that decides how the engine runs
+class Engine(BaseModel):                      # the pinned baseline engine
     kind: Literal["vllm", "vllm-neuron"]
     image: str                                # pinned by digest, as sandbox images are
     source: str                               # the engine's git commit inside the image
-    flags: dict[str, JsonValue]               # `vllm serve` flags, such as {"max-num-seqs": 256}
+    flags: dict[str, JsonValue] = {}          # `vllm serve` flags, such as {"max-num-seqs": 256}
     env: dict[str, str] = {}                  # engine environment; never a secret
 
-class Target(ABC):                            # a connector; see Connector families
-    name: TargetName
+class Target(BaseModel):                      # the hardware and baseline engine candidates are judged on
+    name: TargetName                          # "h100-vllm"
+    kind: Literal["nvidia", "neuron"]         # a neuron target runs vllm-neuron, an nvidia one vllm
     device: str                               # the device model nodes advertise, such as "NVIDIA-H100-80GB-HBM3"
-    devices: int                              # accelerators one engine uses
-    engine: EngineSpec                        # the pinned baseline engine on this target
+    devices: int = 1                          # accelerators one engine uses
+    engine: Engine
+
+class Researcher(BaseModel):                  # one coding agent
+    agent: Literal["claude-code", "codex"]
+    model: str                                # a Bedrock model id or inference profile the gateway allows
+    instructions: str                         # the specialist brief, such as "kernel specialist"
+
+class ResearcherBudget(BaseModel):            # what one researcher's sessions may spend on models
+    usd: Decimal | None = None
+    tokens: int | None = None
+    sessions_at_once: int = 1
+
+class Budget(BaseModel):
+    device_hours: float                       # the whole campaign, on its one target
+    usd: Decimal | None = None                # model spend across all researchers
+    tokens: int | None = None
+    per_researcher: dict[ResearcherId, ResearcherBudget] = {}
+    deadline: datetime | None = None
+
+PluginChoice = PluginRef | Literal["swiftarena", "none"]
+
+class Campaign(BaseModel):                    # campaign.yaml, with its id and evaluator version
+    id: CampaignId
+    team: TeamId                              # owns the campaign; roles and access hang on it
+    name: str
+    model: ModelRef
+    goal: Goal
+    workload: Workload                        # one per campaign
+    target: Target                            # one per campaign
+    researchers: dict[ResearcherId, Researcher]
+    plugin: PluginChoice = "swiftarena"       # loaded by every researcher, after the built-in swiftarena-lab tools
+    budget: Budget
+    evaluator: str                            # the evaluators' version, set by the server, such as "1"
+    def fingerprint(self) -> str: ...         # everything above except id, team, name, and budget
+
+CampaignState = Literal["draft", "baselining", "running", "paused", "stopping", "stopped", "finished"]
 ```
+
+A campaign has one target: its hardware and the pinned baseline engine. The
+`Target` connector (H.3) is built from that record, and gives the record its
+device resources, pools, and timing.
 
 The baseline is what every candidate on one target is compared with:
 
@@ -363,7 +369,7 @@ class NoiseBar(BaseModel):                    # from A/A runs: baseline against 
 class Baseline(BaseModel):                    # baseline/<target>/
     campaign: CampaignId
     target: TargetName
-    engine: EngineSpec
+    engine: Engine
     noise: list[NoiseBar]                     # one per benchmark device and metric
     profile: ArtifactRef                      # op shares of step time, per workload; audience "campaign"
     references: ArtifactRef                   # held-out prompts, greedy outputs, logprobs, eval scores; audience "evaluator"
@@ -422,7 +428,7 @@ class KernelCandidate(BaseModel):             # a replacement for one or more op
 
 class PatchCandidate(BaseModel):              # a change to the engine itself
     kind: Literal["patch"]
-    diff: ArtifactRef                         # a git diff against EngineSpec.source
+    diff: ArtifactRef                         # a git diff against Engine.source
     ops: list[str] = []
     config: ConfigChange = ConfigChange()
 
@@ -444,7 +450,7 @@ class Experiment(BaseModel):                  # experiments/EXP-<n>/record.json
     proposal: str                             # proposal.md
     candidate: Candidate
     fingerprint: str                          # of the candidate's canonical JSON, artifact digests included
-    status: dict[TargetName, Annotated[InProgress | Finished, Field(discriminator="state")]]
+    status: Annotated[InProgress | Finished, Field(discriminator="state")]
     submitted_at: datetime
 ```
 
@@ -465,7 +471,7 @@ class StageReport(BaseModel):                 # campaigns/<campaign>/results/<ex
     experiment: ExperimentId
     target: TargetName
     stage: Stage
-    protocol: str
+    evaluator: str                            # the evaluators' version that judged it
     verdict: Verdict
     rule: str | None                          # the rule a failing candidate broke, such as "correctness.sentinel"
     trust: Literal["inside", "outside"]       # could the candidate's code touch the measurement?
@@ -479,8 +485,6 @@ class Interval(BaseModel):  estimate: float; low: float; high: float    # 95%
 
 class LeaderboardEntry(BaseModel):            # generated; nobody writes one
     campaign: CampaignId
-    target: TargetName
-    workload: str
     experiment: ExperimentId
     researcher: ResearcherId | None
     gain: Interval                            # relative gain on the goal metric
@@ -507,7 +511,7 @@ Rules that follow from these records:
 
 ### Experiment status
 
-Each experiment has one status per target. Each stage is queued, then running.
+Each experiment has one status, on its campaign's one target. Each stage is queued, then running.
 
 ```mermaid
 stateDiagram-v2
@@ -555,13 +559,13 @@ The evaluators run as benchmark pods. Each engine stage deploys the model in an
 and measures it. The evaluator service in the control plane holds the hidden data,
 asks the scheduler for pods, and turns their reports into verdicts, because
 `attribution` and `confirm` compare reports from different pods. Every measurement belongs to one of two axes, and a candidate is
-`verified` only when both pass on every target.
+`verified` only when both pass.
 
 | Level | Accuracy: is the output still right? | Performance: is it faster? |
 |---|---|---|
 | Op | `correctness`: values against a float64 reference on hidden inputs | `micro`: interleaved timing at the trace's shapes |
 | Engine | `integration`: greedy tokens and top-k logprobs against the baseline engine on held-out prompts, alone and in mixed batches, and a quick screen of each eval | none |
-| Serving | `e2e`: every accuracy eval on its held-out split, and fidelity probes inside the replay | `e2e`: AIPerf replays every workload, for the goal metric and the guardrails |
+| Serving | `e2e`: every accuracy eval on its held-out split, and fidelity probes inside the replay | `e2e`: AIPerf replays the campaign's workload, for the goal metric and the guardrails |
 | Repeat | `confirm`: the evals again, on a second device | `confirm`: the replay again, on a second device |
 
 Each accuracy eval has a mode:
@@ -613,7 +617,7 @@ a built-in benchmark's prompts exactly is checked in H.4.
 | `correctness` | Does each changed op compute the right values on hidden inputs? | inside | benchmark pool, whole device, a kernel pod with no network | any check in the [correctness protocol](#correctness) fails |
 | `micro` | Is each changed op faster at the shapes the trace produces? | inside | benchmark pool, the same kernel pod as `correctness` | there is no speedup, or the largest gain the profile allows is below the campaign's minimum effect |
 | `integration` | Does the engine with the candidate serve correct output? | outside | dev pool, whole device, an engine pod and its evaluator | served outputs diverge, batch invariance breaks, accuracy drops past the gate, or the engine accepts an unkeyed request |
-| `e2e` | Is it faster on every workload and still as accurate on every eval, against the baseline on the same device? | outside | benchmark pool, whole device, exclusive node, an engine pod and its evaluator | a guardrail breaks or an eval fails its mode. A gain below the bar goes to `attribution`, then `no_gain`. |
+| `e2e` | Is it faster on the workload and still as accurate on every eval, against the baseline on the same device? | outside | benchmark pool, whole device, exclusive node, an engine pod and its evaluator | a guardrail breaks or an eval fails its mode. A gain below the bar goes to `attribution`, then `no_gain`. |
 | `attribution` | Does the measured gain match the gain the profile predicts? | outside | the evaluator service in the control plane, from earlier reports | the measured gain is above the bound the profile allows: `held` for a person |
 | `confirm` | Do the gain and the accuracy repeat on fresh runs on a second device? | outside | benchmark pool, another node of the same device type, an engine pod and its evaluator | the gain doesn't clear the minimum effect again, or an eval fails |
 | `promotion` | Does it hold on the owner's own serving stack? | outside | later: shadow or canary | later |
@@ -722,7 +726,7 @@ The protocol:
 - **CUDA graphs on**, because an apparent 2x fusion had "0.00 μs exposed on actual graph" in AMMO's study.
 - **Statistics.** For each block, take the log ratio of the candidate's metric to the baseline's. Report the mean ratio with a 95% t-interval over blocks, as a relative gain. A rank-sum test is the cross-check.
 - **Stopping rule.** Run at least 3 blocks, which is 6 runs per side. Add blocks until the interval's half-width is below half the minimum effect, or until `goal.max_blocks`. With 5 runs or fewer per side, a result is "directional" ([AMMO](https://arxiv.org/html/2612.15505)) and can't advance.
-- **Decision.** The gain clears the bar when the interval's lower bound exceeds both the minimum effect and the device's noise bar. The noise bar comes from A/A runs, baseline against baseline, with the same block count on the same device. Every guardrail metric's interval must stay inside its allowed regression, on every workload.
+- **Decision.** The gain clears the bar when the interval's lower bound exceeds both the minimum effect and the device's noise bar. The noise bar comes from A/A runs, baseline against baseline, with the same block count on the same device. Every guardrail metric's interval must stay inside its allowed regression.
 - **Recorded with every run:** device UUID, clocks before and after, temperature, power, driver, image digests, and the engine's own metrics, such as batch size, KV-cache use, and preemptions.
 - **Secondary, not gating:** one concurrency sweep per side, from a comma-separated `--concurrency` list in AIPerf, and a cold-start run.
 
@@ -1534,7 +1538,7 @@ class DeviceInfo:
 class Target(ABC):
     vendor: ClassVar[Literal["nvidia", "neuron"]]
     resource: ClassVar[str]                          # "nvidia.com/gpu" or "aws.amazon.com/neuron"
-    def __init__(self, *, name: str, device: str, devices: int, engine: EngineSpec,
+    def __init__(self, *, name: str, device: str, devices: int, engine: Engine,
                  pools: Mapping[str, str], data_volume: str): ...
     def pod_resources(self, kind: TaskKind) -> Mapping[str, int]: ...   # template: devices, integer CPUs, bench slot
     def placement(self, kind: TaskKind) -> Placement: ...               # template: pool label, tolerations
@@ -1673,8 +1677,8 @@ attribution report, playbooks for kernel and configuration tuning, and skills
 for Triton and NKI kernels. Those are examples: the owner will decide its
 contents later ([open questions](#open-questions)). It uses the same Claude
 Code plugin layout, so Claude Code loads all of it, and Codex loads its skills
-and local MCP servers. A campaign opts in through `harness_plugin`, and a
-campaign on the default datasets gets it unless it opts out. It is pinned by
+and local MCP servers. A campaign has one plugin, named in `plugin`: the
+SwiftArena harness plugin unless the campaign names another, or `"none"`. It is pinned by
 digest like any other plugin, so its effect shows up in the leaderboard's
 grouping by plugin set.
 
@@ -1697,13 +1701,13 @@ class BuiltEngine:
 
 class Builder(ABC):                                  # puts a candidate into the pinned engine, inside a candidate pod
     engine: ClassVar[Literal["vllm", "vllm-neuron"]]
-    def build(self, candidate: Candidate | None, engine: EngineSpec, scratch: Path, port: int) -> BuiltEngine: ...
+    def build(self, candidate: Candidate | None, engine: Engine, scratch: Path, port: int) -> BuiltEngine: ...
         # template: None builds the baseline; checks kind and paths, copies the tree, applies, records the digest
     def spec(self) -> ComponentSpec: ...
     def _apply_config(self, change: ConfigChange, tree: Path) -> list[str]: ...   # hook: returns extra flags
     def _install_kernel(self, candidate: KernelCandidate, tree: Path) -> None: ...
     def _apply_patch(self, candidate: PatchCandidate, tree: Path) -> None: ...
-    def _serve_command(self, tree: Path, engine: EngineSpec, flags: list[str], port: int) -> Sequence[str]: ...
+    def _serve_command(self, tree: Path, engine: Engine, flags: list[str], port: int) -> Sequence[str]: ...
 ```
 
 `VllmBuilder` maps each kind onto vLLM's own extension points:
@@ -2068,7 +2072,7 @@ events, which the API reads from the Kubernetes API.
 
 | View | Shows | Actions |
 |---|---|---|
-| Campaigns | state, budget used per target and in tokens, the best verified gain | create from YAML or a form, set budgets, start, pause, stop |
+| Campaigns | state, device hours and model spend used, the best verified gain | create from YAML or a form, set budgets, start, pause, stop |
 | Campaign | goal, datasets, baselines with their noise bars, researchers, a live stage queue | pick datasets before start, with the defaults preselected; add a researcher before start; export |
 | Datasets | the catalog and the team's uploads, each with its license, revision, and the campaigns that use it | upload a trace or a labeled eval |
 | Researchers and sessions | each session's state, tokens, device time, plugins loaded and skipped, and live log | end a session |
@@ -2076,7 +2080,7 @@ events, which the API reads from the Kubernetes API.
 | Experiments | a table with filters by status, researcher, and kind; a lineage graph | cancel; accept or reject a `held` experiment |
 | Experiment | the proposal, the candidate's diff or configuration, each stage report, and the environment | download the pull-request bundle |
 | Compare | candidate against baseline, on two axes: per eval, the accuracy difference with its interval and the fidelity rate; per workload, the gain with its interval, the guardrails, the per-block runs, and attribution with predicted against measured gain | |
-| Leaderboard | verified entries per target and workload | |
+| Leaderboard | verified entries, ranked by gain | |
 | Notebook | findings by author and by cited experiment | add a finding |
 
 ## Worked example {#worked-example}
@@ -2088,10 +2092,10 @@ The goal is to raise vLLM's output throughput for Llama-3.1-8B-Instruct on one H
 under a chat trace, without hurting latency or accuracy.
 
 ```yaml
+team: inference
 name: llama8b-chat
 model: {repo: meta-llama/Llama-3.1-8B-Instruct, revision: <commit>, dtype: bfloat16}
 goal:
-  workload: chat
   metric: output_tokens_per_s
   min_effect: 0.03
   guardrails: {ttft_p99_ms: 0.05, itl_p50_ms: 0.05}
@@ -2100,20 +2104,19 @@ goal:
        benchmark: gsm8k, mode: lossless}
     - {dataset: {name: mmlu-pro, source: catalog, uri: TIGER-Lab/MMLU-Pro, revision: <commit>, license: MIT},
        benchmark: mmlu_pro, mode: lossless}
-workloads:
-  - {name: chat, dataset: {name: mooncake-conversation, source: catalog, uri: kvcache-ai/Mooncake,
-     revision: <commit>, license: Apache-2.0}, trace_format: mooncake_trace, warmup_s: 60, duration_s: 300}
-targets:
-  - type: nvidia_target
-    params: {name: h100-vllm, device: NVIDIA-H100-80GB-HBM3, devices: 1,
-             engine: {kind: vllm, image: "vllm/vllm-openai:v0.35.0@sha256:<digest>",
-                      source: <commit>, flags: {max-model-len: 32768}}}
+workload: {name: chat, dataset: {name: mooncake-conversation, source: catalog, uri: kvcache-ai/Mooncake,
+           revision: <commit>, license: Apache-2.0}, trace_format: mooncake_trace, warmup_s: 60, duration_s: 300}
+target:
+  name: h100-vllm
+  kind: nvidia
+  device: NVIDIA-H100-80GB-HBM3
+  engine: {kind: vllm, image: "vllm/vllm-openai:v0.35.0@sha256:<digest>", source: <commit>,
+           flags: {max-model-len: 32768}}
 researchers:
-  kernels: {type: claude_agent_researcher, params: {model: <model>, instructions: "kernel specialist",
-            plugins: [{name: triton-tuning, digest: "sha256:<digest>"}]}}
-  configs: {type: codex_researcher, params: {model: <model>, instructions: "serving-flag specialist"}}
-budget: {device_hours: {h100-vllm: 40}, tokens: 20000000}
-protocol: "1"
+  kernels: {agent: claude-code, model: <bedrock model>, instructions: "kernel specialist"}
+  configs: {agent: codex, model: <bedrock model>, instructions: "serving-flag specialist"}
+plugin: {name: triton-tuning, digest: "sha256:<digest>"}
+budget: {device_hours: 40, usd: "250.00", per_researcher: {kernels: {usd: "150.00"}, configs: {usd: "100.00"}}}
 ```
 
 **Start.** The scheduler runs the baseline tasks first.

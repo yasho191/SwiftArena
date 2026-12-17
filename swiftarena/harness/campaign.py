@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from swiftarena.errors import CampaignError
 from swiftarena.harness.model import (
+    EVALUATOR_VERSION,
     Campaign,
     CampaignId,
     CampaignState,
@@ -46,7 +47,9 @@ def load_campaign(path: str | Path) -> Campaign:
     if not isinstance(document, dict):
         raise CampaignError(f"{path}: expected a mapping of campaign fields")
     try:
-        return Campaign.model_validate({"id": new_campaign_id(), **document})
+        return Campaign.model_validate(
+            {"id": new_campaign_id(), "evaluator": EVALUATOR_VERSION, **document}
+        )
     except ValidationError as error:
         raise CampaignError(f"{path}: {describe(error)}") from error
 
@@ -82,7 +85,7 @@ def submit(
     session: SessionId | None = None,
     parents: Sequence[ExperimentId] = (),
 ) -> Experiment:
-    """A new experiment queued on every target, or a `duplicate` of an earlier one."""
+    """A new experiment queued at `static`, or a `duplicate` of an earlier one."""
     known: dict[ExperimentId, Experiment] = {}
     for experiment in earlier:
         if experiment.campaign != campaign.id:
@@ -114,7 +117,7 @@ def submit(
             proposal=proposal,
             candidate=candidate,
             fingerprint=fingerprint,
-            status=dict.fromkeys(campaign.target_names(), status),
+            status=status,
             submitted_at=submitted_at,
         )
     except ValidationError as error:
@@ -125,9 +128,9 @@ def _original_of(fingerprint: str, earlier: Iterable[Experiment]) -> ExperimentI
     for experiment in earlier:
         if experiment.fingerprint != fingerprint:
             continue
-        for status in experiment.status.values():
-            if isinstance(status, Finished) and status.original is not None:
-                return status.original
+        status = experiment.status
+        if isinstance(status, Finished) and status.original is not None:
+            return status.original
         return experiment.id
     return None
 
