@@ -3,6 +3,7 @@ from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Literal, Self
 
@@ -44,9 +45,15 @@ PODS: Mapping[TaskKind, Mapping[PodName, PodClass]] = MappingProxyType(
 )
 ENGINE_PORT = 8000
 API_SOCKET = "/run/swiftarena/api.sock"
+SOCKET_NAME = "api.sock"
 TASK_FILE = "/task/task.json"
 _PINNED_IMAGE = re.compile(r"(?:[^@\s]+@)?sha256:[0-9a-f]{64}")
 _MOUNT_PATH = re.compile(r"/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*")
+
+
+def socket_directory(run_dir: Path, task: "TaskSpec", pod: str) -> Path:
+    """The host directory that holds one pod's task socket and is mounted into that pod alone."""
+    return run_dir / task.name / pod
 
 
 def task_name(task: TaskId, attempt: int) -> str:

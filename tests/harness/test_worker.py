@@ -10,9 +10,10 @@ from pathlib import Path
 import pytest
 from records import engine_task, kernel_task
 
-from swiftarena.harness.api import SOCKET_NAME, TaskServer, socket_directory
+from swiftarena.api import TaskServer
 from swiftarena.harness.artifacts import MemoryArtifactStore
 from swiftarena.harness.executors import TaskSpec
+from swiftarena.harness.executors.base import SOCKET_NAME, socket_directory
 from swiftarena.harness.frame import read_frame
 from swiftarena.harness.worker import evaluator, runner
 

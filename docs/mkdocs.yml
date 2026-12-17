@@ -152,4 +152,5 @@ nav:
       - Serving: reference/serving.md
       - Testing: reference/testing.md
       - Harness: reference/harness.md
+      - API: reference/api.md
   - Roadmap: roadmap.md

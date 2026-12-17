@@ -9,17 +9,11 @@ from types import TracebackType
 
 import uvicorn
 
-from swiftarena.harness.api.tasks import task_app
+from swiftarena.api.routes.tasks import task_app
 from swiftarena.harness.artifacts.base import ArtifactStore
-from swiftarena.harness.executors.base import PODS, TaskSpec
+from swiftarena.harness.executors.base import PODS, SOCKET_NAME, TaskSpec, socket_directory
 
-SOCKET_NAME = "api.sock"
 _MAX_SOCKET_PATH = 107
-
-
-def socket_directory(run_dir: Path, task: TaskSpec, pod: str) -> Path:
-    """The directory that holds one pod's socket and is mounted into that pod alone."""
-    return run_dir / task.name / pod
 
 
 class TaskServer:

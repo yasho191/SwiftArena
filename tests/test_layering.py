@@ -3,16 +3,29 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 import swiftarena
 
 PACKAGE = Path(swiftarena.__file__).parent
-CORE_FILES = sorted(
-    path for path in PACKAGE.rglob("*.py") if PACKAGE / "harness" not in path.parents
-)
-CORE_MODULES = [
-    ".".join(path.relative_to(PACKAGE.parent).with_suffix("").parts).removesuffix(".__init__")
-    for path in CORE_FILES
-]
+LAYERS = {"harness": PACKAGE / "harness", "api": PACKAGE / "api"}
+# Each layer may import the layers before it, and never one after it.
+ABOVE = {"core": ("harness", "api"), "harness": ("api",)}
+
+
+def files_of(layer: str) -> list[Path]:
+    if layer != "core":
+        return sorted(LAYERS[layer].rglob("*.py"))
+    upper = LAYERS.values()
+    return sorted(
+        path for path in PACKAGE.rglob("*.py") if not any(d in path.parents for d in upper)
+    )
+
+
+def module_of(path: Path) -> str:
+    return ".".join(path.relative_to(PACKAGE.parent).with_suffix("").parts).removesuffix(
+        ".__init__"
+    )
 
 
 def imports_of(path: Path) -> set[str]:
@@ -27,25 +40,32 @@ def imports_of(path: Path) -> set[str]:
     return imported
 
 
-def is_harness(module: str) -> bool:
-    return module == "swiftarena.harness" or module.startswith("swiftarena.harness.")
+def is_in(module: str, layer: str) -> bool:
+    return module == f"swiftarena.{layer}" or module.startswith(f"swiftarena.{layer}.")
 
 
-def test_no_core_file_imports_the_harness() -> None:
+@pytest.mark.parametrize("layer", sorted(ABOVE))
+def test_no_file_imports_a_layer_above_its_own(layer: str) -> None:
     offenders = {
-        str(path.relative_to(PACKAGE.parent)): sorted(filter(is_harness, imports_of(path)))
-        for path in CORE_FILES
+        str(path.relative_to(PACKAGE.parent)): sorted(
+            module for module in imports_of(path) if any(is_in(module, up) for up in ABOVE[layer])
+        )
+        for path in files_of(layer)
     }
 
     assert {path: modules for path, modules in offenders.items() if modules} == {}
 
 
-def test_importing_every_core_module_loads_no_harness_module() -> None:
+@pytest.mark.parametrize("layer", sorted(ABOVE))
+def test_importing_every_module_of_a_layer_loads_nothing_above_it(layer: str) -> None:
+    modules = [module_of(path) for path in files_of(layer)]
+    upper = [["swiftarena", up] for up in ABOVE[layer]]
     script = (
         "import importlib, sys\n"
-        f"for module in {CORE_MODULES!r}:\n"
+        f"for module in {modules!r}:\n"
         "    importlib.import_module(module)\n"
-        "print(sorted(m for m in sys.modules if m.split('.')[:2] == ['swiftarena', 'harness']))"
+        f"upper = {upper!r}\n"
+        "print(sorted(m for m in sys.modules if m.split('.')[:2] in upper))"
     )
 
     loaded = subprocess.run(

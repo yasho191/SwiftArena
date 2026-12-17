@@ -12,7 +12,6 @@ from urllib.parse import urlsplit
 
 from swiftarena.components import ComponentSpec, spec_of
 from swiftarena.errors import TaskError, TransientTaskError
-from swiftarena.harness.api.sockets import socket_directory
 from swiftarena.harness.executors.base import (
     API_SOCKET,
     ENGINE_PORT,
@@ -23,6 +22,7 @@ from swiftarena.harness.executors.base import (
     Phase,
     PodFacts,
     TaskSpec,
+    socket_directory,
 )
 
 LOCAL_SOCKET = "unix:///var/run/docker.sock"

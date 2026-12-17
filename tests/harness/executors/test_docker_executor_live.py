@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 from records import TARGET
 
-from swiftarena.harness.api import TaskServer
+from swiftarena.api import TaskServer
 from swiftarena.harness.artifacts import FileArtifactStore
 from swiftarena.harness.executors import Container, Executor, Observation, TaskSpec
 from swiftarena.harness.executors.docker import DockerExecutor

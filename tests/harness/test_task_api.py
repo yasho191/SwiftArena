@@ -7,9 +7,10 @@ import httpx2
 import pytest
 from records import engine_task
 
-from swiftarena.harness.api import SOCKET_NAME, TaskServer, socket_directory
+from swiftarena.api import TaskServer
 from swiftarena.harness.artifacts import REPORT_MAX_BYTES, MemoryArtifactStore
 from swiftarena.harness.executors import TaskSpec
+from swiftarena.harness.executors.base import SOCKET_NAME, socket_directory
 
 TASK = engine_task()
 

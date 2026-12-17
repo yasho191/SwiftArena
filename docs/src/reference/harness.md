@@ -13,8 +13,6 @@ it. [Harness design](../harness.md#domain-model) explains the records.
 
 ::: swiftarena.harness.artifacts
 
-::: swiftarena.harness.api
-
 ::: swiftarena.harness.frame
 
 ::: swiftarena.harness.worker

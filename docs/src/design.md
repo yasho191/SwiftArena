@@ -17,11 +17,12 @@ keeps it.
 |---|---|---|
 | `swiftarena` | Types, errors, component specs and the registry, connector helpers, sandboxes, serving, and the scripted fakes and contract suites in `swiftarena.testing` | `swiftarena.__all__` |
 | `swiftarena.harness` | Campaign records, `campaign.yaml` loading, and the campaign rules; later steps add the evaluators, executors, and the scheduler | `swiftarena.harness.__all__` |
+| `swiftarena.api` | The HTTP API, above the harness: the task routes that trusted pods call, and `TaskServer`, which serves them on per-pod Unix sockets | `swiftarena.api.__all__` |
 
-Dependencies point one way. The harness imports the core, and the core never
-imports the harness, not even under `TYPE_CHECKING`. `tests/test_layering.py`
-enforces the rule in two ways. No core file imports `swiftarena.harness`, and
-importing every core module loads none of its modules.
+Dependencies point one way: the API imports the harness, the harness imports the
+core, and no layer imports one above it, not even under `TYPE_CHECKING`. `tests/test_layering.py`
+enforces the rule for each layer in two ways. No file imports a layer above its
+own, and importing every module of a layer loads none of the layers above it.
 
 The registry is the one place where the core may name a module above it.
 `BUILTINS` maps registry names, such as `docker_sandbox`, to import-path
@@ -591,8 +592,9 @@ swiftarena/
   sandboxes/       base.py (Sandbox, Session, Job, Limits, JobResult, OutputCapture), docker.py (DockerSandbox)
   serving/         base.py (DeployTarget, Endpoint, ModelEntry, DeployError, GateError, probe), bench.py (the AIPerf adapter), compose.py (ComposeTarget)
   testing/         ScriptedSandbox, ScriptedResult; serving.py (ScriptedTarget, ScriptedEngine, ScriptedBench); contracts/ with one suite per family (SandboxContract, DeployTargetContract)
+  api/             routes/tasks.py (the task routes), sockets.py (TaskServer)
   harness/         model.py (the records, ReportKey), campaign.py (load_campaign, revise_campaign, submit), executors/ (Executor, DockerExecutor), artifacts/ (ArtifactStore, FileArtifactStore, MemoryArtifactStore),
-                   api/ (the task routes, TaskServer), frame.py, worker.py, cli.py, testing/ (ScriptedExecutor, ExecutorContract, ArtifactStoreContract); later steps add the evaluators and the scheduler
+                   frame.py, worker.py, cli.py, testing/ (ScriptedExecutor, ExecutorContract, ArtifactStoreContract); later steps add the evaluators and the scheduler
 ```
 
 ## Quality bar

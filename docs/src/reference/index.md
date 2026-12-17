@@ -10,4 +10,5 @@ explains how the pieces fit together.
 | [Sandboxes](sandboxes.md) | `swiftarena.sandboxes` | `Sandbox` and `DockerSandbox` |
 | [Serving](serving.md) | `swiftarena.serving` | `DeployTarget`, `ComposeTarget`, the model registry, the probe, the AIPerf bench |
 | [Testing](testing.md) | `swiftarena.testing` | Scripted fakes and the connector contract suites |
+| [API](api.md) | `swiftarena.api` | The task routes, served on per-pod sockets by `TaskServer` on one machine |
 | [Harness](harness.md) | `swiftarena.harness` | Campaign records, `campaign.yaml` loading, fingerprints, and the campaign rules |
