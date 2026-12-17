@@ -10,11 +10,12 @@ from swiftarena.harness.model import (
     CampaignId,
     CampaignName,
     CampaignState,
+    Engine,
     Goal,
+    Hardware,
     ModelRef,
     PluginChoice,
     Researcher,
-    Target,
     TargetName,
     TeamId,
     Workload,
@@ -38,7 +39,8 @@ class CampaignUpdate(BaseModel):
     model: ModelRef | None = None
     goal: Goal | None = None
     workload: Workload | None = None
-    target: Target | None = None
+    hardware: Hardware | None = None
+    engine: Engine | None = None
     researchers: list[Researcher] | None = None
     plugin: PluginChoice | None = None
     budget: Budget | None = None
@@ -79,6 +81,6 @@ class CampaignSummary(BaseModel):
     team: TeamId
     name: str
     state: CampaignState
-    target: TargetName
+    hardware: TargetName
     created_at: AwareDatetime
     started_at: AwareDatetime | None

@@ -19,6 +19,7 @@ from swiftarena.harness import (
     ExperimentId,
     Finished,
     InProgress,
+    LatencySlos,
     ResearcherId,
     load_campaign,
     new_campaign_id,
@@ -47,11 +48,13 @@ def write_campaign(tmp_path: Path, **overrides: Any) -> Path:
 
 def test_the_worked_example_parses_into_typed_records(campaign: Campaign) -> None:
     assert campaign.name == "llama8b-chat"
-    assert campaign.goal.slos == {"ttft_p99_ms": 500, "itl_p99_ms": 50}
+    assert campaign.goal.slo == LatencySlos(
+        kind="latency", slos={"ttft_p99_ms": 500, "itl_p99_ms": 50}
+    )
     assert campaign.goal.accuracy[1].benchmark == "mmlu_pro"
     assert (campaign.workload.input_tokens, campaign.workload.output_tokens) == (1024, 256)
-    assert campaign.target.usd_per_hour == Decimal("6.88")
-    assert campaign.target.engine.flags == {"max-model-len": 32768}
+    assert campaign.hardware.usd_per_hour == Decimal("6.88")
+    assert campaign.engine.kind == "vllm"
     assert [researcher.agent for researcher in campaign.researchers] == ["claude-code", "codex"]
     assert campaign.researcher_ids() == ["researcher-1", "researcher-2"]
     assert campaign.researchers[1].usd == Decimal("100.00")
@@ -88,14 +91,20 @@ def test_campaign_ids_sort_by_creation_time(monkeypatch: pytest.MonkeyPatch) -> 
     ("overrides", "names"),
     [
         ({"goal__min_effect": 0}, "goal.min_effect"),
-        ({"goal__slos": {}}, "goal.slos"),
-        ({"goal__slos": {"throughput": 1}}, "goal.slos.throughput"),
+        ({"goal__slo__slos": {}}, "goal.slo.latency.slos"),
+        ({"goal__slo__slos": {"throughput": 1}}, "goal.slo.latency.slos.throughput"),
+        (
+            {"goal__slo": {"kind": "throughput", "minimize": "ttft_p99_ms"}},
+            "goal.slo.throughput.request_rate",
+        ),
         ({"model__revision": "main"}, "model.revision"),
         ({"workload__input_tokens": 0}, "workload.input_tokens"),
         ({"workload__request_rate": 4}, "workload.request_rate"),
-        ({"target__usd_per_hour": "-1"}, "target.usd_per_hour"),
-        ({"target__devices": 0}, "target.devices"),
-        ({"target__engine__image": "vllm/vllm-openai:latest"}, "target.engine.image"),
+        ({"hardware__usd_per_hour": "-1"}, "hardware.usd_per_hour"),
+        ({"hardware__devices": 0}, "hardware.devices"),
+        ({"engine__image": "vllm/vllm-openai:latest"}, "engine.image"),
+        ({"engine__flags": {"max-model-len": 4096}}, "engine.flags"),
+        ({"target": {}}, "target"),
         ({"researchers__0__agent": "openhands"}, "researchers.0.agent"),
         ({"researchers__1__usd": "-1"}, "researchers.1.usd"),
         ({"budget__device_hours": -5}, "budget.device_hours"),
@@ -164,14 +173,15 @@ def test_the_goal_is_frozen_once_the_campaign_starts(campaign: Campaign, state: 
 
 
 @pytest.mark.parametrize(
-    "field", ["workload", "target", "researchers", "plugin", "evaluator", "model"]
+    "field", ["workload", "hardware", "engine", "researchers", "plugin", "evaluator", "model"]
 )
 def test_what_the_campaign_registered_is_frozen_once_it_starts(
     campaign: Campaign, field: str
 ) -> None:
     changed: dict[str, Any] = {
-        "workload": campaign.workload.model_copy(update={"duration_s": 600}),
-        "target": campaign.target.model_copy(update={"devices": 2}),
+        "workload": campaign.workload.model_copy(update={"requests_per_point": 2000}),
+        "hardware": campaign.hardware.model_copy(update={"devices": 2}),
+        "engine": campaign.engine.model_copy(update={"source": "f" * 40}),
         "researchers": [
             campaign.researchers[0].model_copy(update={"instructions": "other"}),
             *campaign.researchers[1:],

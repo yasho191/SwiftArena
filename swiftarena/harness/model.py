@@ -6,7 +6,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 from decimal import Decimal
-from typing import Annotated, Literal, NewType, Self
+from typing import Annotated, ClassVar, Literal, NewType, Self
 
 from pydantic import (
     AfterValidator,
@@ -57,7 +57,7 @@ CampaignName = _Name
 EVALUATOR_VERSION = "1"
 
 Audience = Literal["campaign", "evaluator"]
-SloMetric = Literal["ttft_p50_ms", "ttft_p99_ms", "itl_p50_ms", "itl_p99_ms", "latency_p99_ms"]
+LatencyMetric = Literal["ttft_p50_ms", "ttft_p99_ms", "itl_p50_ms", "itl_p99_ms", "latency_p99_ms"]
 CampaignState = Literal[
     "draft", "baselining", "running", "paused", "stopping", "stopped", "finished"
 ]
@@ -156,15 +156,58 @@ class AccuracyEval(_Record):
         return self
 
 
+DEFAULT_CONCURRENCIES = (1, 2, 4, 8, 16, 32, 64, 128, 256)
+
+
+class LatencySlos(_Record):
+    """Keep latency within these, and serve as much traffic as possible.
+
+    Each turn sweeps `concurrencies`, the requests kept in flight, for both sides. Capacity is
+    the throughput at which the first SLO breaks, interpolated between the last level that
+    meets every SLO and the first that doesn't. On the campaign's hardware, a higher capacity
+    is a lower cost per token, so results rank by cost per 1M output tokens.
+    """
+
+    kind: Literal["latency"]
+    slos: dict[LatencyMetric, PositiveFloat] = Field(min_length=1)
+    concurrencies: list[PositiveInt] = Field(default=list(DEFAULT_CONCURRENCIES), min_length=2)
+
+    @field_validator("concurrencies")
+    @classmethod
+    def _rising(cls, levels: list[int]) -> list[int]:
+        if levels != sorted(set(levels)):
+            raise ValueError("list each level once, lowest first")
+        return levels
+
+
+class ThroughputSlo(_Record):
+    """Serve this request rate, and make one latency as low as possible.
+
+    The evaluators measure `minimize` at `request_rate`, and results rank by it. The cost per
+    token is fixed by the rate and the hardware, so it doesn't rank.
+    """
+
+    kind: Literal["throughput"]
+    request_rate: PositiveFloat
+    minimize: LatencyMetric
+
+    # The rate is the SLO: a side that completes fewer than this share of the offered requests,
+    # or fails any, hasn't kept up, whatever its latency.
+    KEEP_UP: ClassVar[float] = 0.99
+
+
+Slo = Annotated[LatencySlos | ThroughputSlo, Field(discriminator="kind")]
+
+
 class Goal(_Record):
     """What a campaign optimizes, registered before any candidate runs and frozen at start.
 
-    The measured metric is fixed: capacity, the highest request rate at which the engine meets
-    every SLO on the workload. On the campaign's one target, a higher capacity is a lower cost
-    per token, so the cheapest result and the fastest are the same result.
+    `slo` is either latency SLOs, where capacity is maximized, or a throughput to sustain,
+    where one latency is minimized. `min_effect` is the smallest relative improvement that
+    counts: in capacity, or as a cut in that latency.
     """
 
-    slos: dict[SloMetric, PositiveFloat] = Field(min_length=1)
+    slo: Slo
     min_effect: PositiveFloat
     accuracy: list[AccuracyEval] = []
     max_blocks: PositiveInt = 8
@@ -180,16 +223,18 @@ class Goal(_Record):
 class Workload(_Record):
     """The shape of every request: fixed input and output lengths, from seeded prompts.
 
-    The load is not part of it: the evaluators search for the highest request rate that meets
-    the goal's SLOs. AIPerf generates the prompts from `seed`, so both sides get the same ones.
+    The load is not part of it: the goal's SLO decides it. Each load point runs
+    `warmup_requests`, which no measurement uses, then `requests_per_point`, so latency
+    percentiles have the same precision at every load. AIPerf generates the prompts from
+    `seed`, so both sides get the same ones.
     """
 
     name: _Name
     input_tokens: PositiveInt
     output_tokens: PositiveInt
     seed: NonNegativeInt = 0
-    warmup_s: NonNegativeFloat
-    duration_s: PositiveFloat
+    warmup_requests: NonNegativeInt = 100
+    requests_per_point: Annotated[int, Field(ge=100)] = 1000
 
 
 class Budget(_Record):
@@ -212,21 +257,12 @@ class PluginRef(_Record):
 PluginChoice = PluginRef | Literal["swiftarena", "none"]
 
 
-class Engine(_Record):
-    """The pinned baseline engine: image by digest, source commit, flags, and environment."""
+class Hardware(_Record):
+    """The devices a campaign's candidates run on; every candidate uses the same ones.
 
-    kind: Literal["vllm", "vllm-neuron"]
-    image: _PinnedImage
-    source: _Commit
-    flags: dict[str, JsonValue] = {}
-    env: dict[str, str] = {}
-
-
-class Target(_Record):
-    """The hardware and baseline engine a campaign's candidates are judged on.
-
-    `usd_per_hour` is what the target's devices cost to run, which turns capacity into the
-    cost per 1M output tokens that ranks the leaderboard.
+    `name` labels results, in report keys and on the leaderboard. `usd_per_hour` is what the
+    devices cost to run, which turns capacity into the cost per 1M output tokens that ranks
+    the leaderboard.
     """
 
     name: _TargetName
@@ -234,14 +270,18 @@ class Target(_Record):
     device: _Text
     devices: PositiveInt = 1
     usd_per_hour: Annotated[Decimal, Field(gt=0, decimal_places=6)]
-    engine: Engine
 
-    @model_validator(mode="after")
-    def _engine_fits_the_hardware(self) -> Self:
-        expected = {"nvidia": "vllm", "neuron": "vllm-neuron"}[self.kind]
-        if self.engine.kind != expected:
-            raise ValueError(f"engine.kind: a {self.kind} target runs {expected}")
-        return self
+
+class Engine(_Record):
+    """The pinned baseline engine, run with its own defaults: no campaign sets its flags.
+
+    Candidates change flags; the baseline they're measured against is the engine as released,
+    so a win can't come from a baseline configured to lose.
+    """
+
+    kind: Literal["vllm", "vllm-neuron"]
+    image: _PinnedImage
+    source: _Commit
 
 
 class Researcher(_Record):
@@ -262,10 +302,18 @@ class CampaignDefinition(_Record):
     model: ModelRef
     goal: Goal
     workload: Workload
-    target: Target
+    hardware: Hardware
+    engine: Engine
     researchers: list[Researcher] = []
     plugin: PluginChoice = "swiftarena"
     budget: Budget
+
+    @model_validator(mode="after")
+    def _engine_fits_the_hardware(self) -> Self:
+        expected = {"nvidia": "vllm", "neuron": "vllm-neuron"}[self.hardware.kind]
+        if self.engine.kind != expected:
+            raise ValueError(f"engine.kind: {self.hardware.kind} hardware runs {expected}")
+        return self
 
     def researcher_ids(self) -> list[ResearcherId]:
         """Each researcher's id, `researcher-<n>` in list order; frozen with the list at start."""
@@ -276,7 +324,8 @@ class Campaign(CampaignDefinition):
     """A campaign: its definition, its id, and the evaluators' version that judges it.
 
     The fingerprint covers all but id, team, name, and budget, so changing the goal, the
-    workload, the target, the researchers, the plugin, or the evaluator makes a new campaign.
+    workload, the hardware, the engine, the researchers, the plugin, or the evaluator makes a
+    new campaign.
     """
 
     id: _CampaignId
@@ -287,12 +336,13 @@ class Campaign(CampaignDefinition):
         return self.model_dump(mode="json", exclude={"id", "team", "name", "budget"})
 
     def fingerprint(self) -> str:
-        """Stable hash of `identity`: a changed goal, workload, or target makes a new campaign."""
+        """Stable hash of `identity`: a changed goal, workload, or engine makes a new campaign."""
         return _digest(self.identity())
 
 
 class NoiseBar(_Record):
-    """The baseline's capacity against itself on one device, from A/A runs."""
+    """The baseline's measured quantity against itself on one device, from A/A runs: its
+    capacity for latency SLOs, or its minimized latency for a throughput SLO."""
 
     device_uuid: _Text
     value: NonNegativeFloat
@@ -512,18 +562,19 @@ class Interval(_Record):
 
 
 class LeaderboardEntry(_Record):
-    """One verified result, ranked by cost per 1M output tokens within the SLOs, lowest first.
+    """One verified result; results rank by `score`, lowest first. Nobody writes one by hand.
 
-    `gain` is the relative gain in capacity over the baseline. Generated from reports; nobody
-    writes one by hand.
+    `score` is the cost per 1M output tokens for latency SLOs, or the minimized latency in ms
+    for a throughput SLO. `gain` is the relative improvement over the baseline.
     """
 
     campaign: _CampaignId
     experiment: _ExperimentId
     researcher: _ResearcherId | None
     gain: Interval
-    capacity_rps: Interval
-    usd_per_million_tokens: Interval
+    score: Interval
+    score_unit: Literal["usd_per_million_tokens", "ms"]
+    capacity_rps: Interval | None = None
     accuracy: dict[str, Interval]
     confirmed_on: Literal["second device", "same device"]
     rank: PositiveInt

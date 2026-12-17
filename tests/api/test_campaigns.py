@@ -109,7 +109,10 @@ async def test_create_returns_a_draft_with_its_location_and_etag(api: httpx2.Asy
 @pytest.mark.parametrize(
     ("changes", "field"),
     [
-        ({"goal": {"slos": {}, "min_effect": 0.03}}, "goal.slos"),
+        (
+            {"goal": {"slo": {"kind": "latency", "slos": {}}, "min_effect": 0.03}},
+            "goal.slo.latency.slos",
+        ),
         (
             {"researchers": [{"agent": "openhands", "model": "m", "instructions": "x"}]},
             "researchers.0.agent",
@@ -188,7 +191,7 @@ async def test_the_list_holds_only_campaigns_the_caller_may_read(
     listed = (await api.get("/v1/campaigns", headers=as_("viewer"))).json()
 
     assert [item["id"] for item in listed["items"]] == [mine["id"]]
-    assert listed["items"][0]["target"] == "h100-vllm"
+    assert listed["items"][0]["hardware"] == "h100"
 
 
 async def test_the_list_pages_with_a_cursor_and_filters_by_state(api: httpx2.AsyncClient) -> None:
@@ -262,7 +265,7 @@ async def test_a_started_campaign_may_change_only_its_name_and_budget(
         headers={"If-Match": started.headers["etag"]},
     )
     goal = {**campaign["goal"], "min_effect": 0.05}
-    workload = copy.deepcopy(campaign["workload"]) | {"duration_s": 600}
+    workload = copy.deepcopy(campaign["workload"]) | {"requests_per_point": 2000}
     frozen = await api.patch(
         url,
         json={"goal": goal, "workload": workload},

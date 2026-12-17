@@ -14,7 +14,7 @@ NOW = datetime(2026, 12, 17, 9, 30, tzinfo=UTC)
 def test_campaign_yaml_is_the_create_body() -> None:
     created = CampaignCreate.model_validate(definition())
 
-    assert created.target.name == "h100-vllm"
+    assert (created.hardware.name, created.engine.kind) == ("h100", "vllm")
     assert created.plugin == "swiftarena"
 
 

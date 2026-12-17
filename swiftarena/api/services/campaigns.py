@@ -238,7 +238,7 @@ def _summary(campaign: Campaign) -> CampaignSummary:
         team=campaign.team,
         name=campaign.name,
         state=campaign.state,
-        target=campaign.target.name,
+        hardware=campaign.hardware.name,
         created_at=campaign.created_at,
         started_at=campaign.started_at,
     )

@@ -73,7 +73,7 @@ verifies each one end to end, and moves verified wins toward production.
     ---
 
     NVIDIA's AIPerf runs the benchmarks and the accuracy evals: seeded,
-    fixed-length traffic at the rates a capacity search picks, and a grade for every item. The deploy
+    fixed-length traffic across a concurrency sweep or at one rate, and a grade for every item. The deploy
     gate's benchmark uses it today. Being built for the evaluators.
 
     [:octicons-arrow-right-24: Two axes](harness.md#two-axes)

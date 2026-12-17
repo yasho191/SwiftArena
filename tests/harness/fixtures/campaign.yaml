@@ -2,7 +2,7 @@ team: inference
 name: llama8b-chat
 model: {repo: meta-llama/Llama-3.1-8B-Instruct, revision: a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4, dtype: bfloat16}
 goal:
-  slos: {ttft_p99_ms: 500, itl_p99_ms: 50}
+  slo: {kind: latency, slos: {ttft_p99_ms: 500, itl_p99_ms: 50}}
   min_effect: 0.03
   accuracy:
     - {dataset: {repo: openai/gsm8k, revision: b2c3d4e5b2c3d4e5b2c3d4e5b2c3d4e5b2c3d4e5, license: MIT},
@@ -14,19 +14,16 @@ workload:
   input_tokens: 1024
   output_tokens: 256
   seed: 7
-  warmup_s: 60
-  duration_s: 300
-target:
-  name: h100-vllm
+hardware:
+  name: h100
   kind: nvidia
   device: NVIDIA-H100-80GB-HBM3
   devices: 1
   usd_per_hour: "6.88"
-  engine:
-    kind: vllm
-    image: "vllm/vllm-openai:v0.35.0@sha256:abababababababababababababababababababababababababababababababab"
-    source: e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8
-    flags: {max-model-len: 32768}
+engine:
+  kind: vllm
+  image: "vllm/vllm-openai:v0.35.0@sha256:abababababababababababababababababababababababababababababababab"
+  source: e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8
 researchers:
   - agent: claude-code
     model: anthropic.claude-model

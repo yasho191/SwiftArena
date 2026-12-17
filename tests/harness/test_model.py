@@ -30,9 +30,11 @@ from swiftarena.harness import (
     Finding,
     Finished,
     Goal,
+    Hardware,
     InProgress,
     Interval,
     KernelCandidate,
+    LatencySlos,
     LeaderboardEntry,
     NoiseBar,
     PatchCandidate,
@@ -42,13 +44,13 @@ from swiftarena.harness import (
     Session,
     Split,
     StageReport,
-    Target,
+    ThroughputSlo,
     Workload,
     candidate_fingerprint,
 )
 
 IMAGE = "vllm/vllm-openai:v0.35.0@sha256:" + "ab" * 32
-ENGINE = Engine(kind="vllm", image=IMAGE, source=COMMIT, flags={"max-num-seqs": 256})
+ENGINE = Engine(kind="vllm", image=IMAGE, source=COMMIT)
 GSM8K = DatasetRef(repo="openai/gsm8k", revision=COMMIT, license="MIT")
 KERNEL = KernelCandidate(
     kind="kernel", ops=["SiluAndMul"], language="triton", package=artifact("b")
@@ -83,8 +85,7 @@ def records(campaign: Campaign) -> list[BaseModel]:
             name="short-chat",
             input_tokens=128,
             output_tokens=256,
-            warmup_s=10,
-            duration_s=120,
+            requests_per_point=500,
         ),
         Baseline(
             campaign=campaign.id,
@@ -146,8 +147,9 @@ def records(campaign: Campaign) -> list[BaseModel]:
             experiment=EXP_3,
             researcher=CONFIGS,
             gain=Interval(estimate=0.05, low=0.03, high=0.07),
+            score=Interval(estimate=0.59, low=0.58, high=0.60),
+            score_unit="usd_per_million_tokens",
             capacity_rps=Interval(estimate=12.6, low=12.4, high=12.8),
-            usd_per_million_tokens=Interval(estimate=0.59, low=0.58, high=0.60),
             accuracy={"gsm8k": Interval(estimate=0.0, low=0.0, high=0.0)},
             confirmed_on="same device",
             rank=1,
@@ -283,21 +285,17 @@ def test_a_workloads_lengths_are_positive(field: str) -> None:
         "name": "w",
         "input_tokens": 1,
         "output_tokens": 1,
-        "warmup_s": 0,
-        "duration_s": 1,
     }
     with pytest.raises(ValidationError, match=field):
         Workload.model_validate({**fields, field: 0})
 
 
-@pytest.mark.parametrize("field", ["request_rate", "concurrency", "dataset"])
+@pytest.mark.parametrize("field", ["request_rate", "concurrency", "dataset", "duration_s"])
 def test_a_workload_is_only_the_shape_of_its_requests(field: str) -> None:
     fields: dict[str, Any] = {
         "name": "w",
         "input_tokens": 1,
         "output_tokens": 1,
-        "warmup_s": 0,
-        "duration_s": 1,
     }
     with pytest.raises(ValidationError, match=field):
         Workload.model_validate({**fields, field: 1})
@@ -326,14 +324,57 @@ def test_a_model_repo_names_its_owner(campaign: Campaign) -> None:
         campaign.model.model_validate({**campaign.model.model_dump(), "repo": "llama"})
 
 
-def test_a_goal_needs_an_slo() -> None:
-    with pytest.raises(ValidationError, match="slos"):
-        Goal.model_validate({"slos": {}, "min_effect": 0.03})
+@pytest.mark.parametrize(
+    "slo",
+    [
+        {"kind": "latency", "slos": {}},
+        {"kind": "latency", "slos": {"tokens_per_s": 10}},
+        {"kind": "throughput", "minimize": "ttft_p99_ms"},
+        {"kind": "throughput", "request_rate": 8, "minimize": "tokens_per_s"},
+        {"kind": "throughput", "request_rate": 8, "minimize": "ttft_p99_ms", "slos": {}},
+        {"kind": "both"},
+        {"slos": {"ttft_p99_ms": 500}},
+    ],
+    ids=["no-slo", "not-latency", "no-rate", "not-a-latency", "mixed", "unknown-kind", "no-kind"],
+)
+def test_a_goal_is_scoped_to_latency_or_throughput(slo: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError, match="slo"):
+        Goal.model_validate({"slo": slo, "min_effect": 0.03})
+
+
+@pytest.mark.parametrize(
+    "levels", [[4], [8, 4], [4, 4, 8], [0, 4]], ids=["one", "falling", "repeated", "zero"]
+)
+def test_a_sweep_has_rising_concurrency_levels(levels: list[int]) -> None:
+    with pytest.raises(ValidationError, match="concurrencies"):
+        LatencySlos(kind="latency", slos={"ttft_p99_ms": 500}, concurrencies=levels)
+
+
+def test_a_sweep_defaults_to_doubling_levels() -> None:
+    slo = LatencySlos(kind="latency", slos={"ttft_p99_ms": 500})
+
+    assert slo.concurrencies == [1, 2, 4, 8, 16, 32, 64, 128, 256]
+
+
+def test_a_load_point_has_enough_requests_for_a_p99() -> None:
+    with pytest.raises(ValidationError, match="requests_per_point"):
+        Workload(name="w", input_tokens=1, output_tokens=1, requests_per_point=99)
+
+
+def test_a_throughput_goal_minimizes_one_latency_at_its_rate() -> None:
+    goal = Goal.model_validate(
+        {
+            "slo": {"kind": "throughput", "request_rate": 8, "minimize": "itl_p99_ms"},
+            "min_effect": 0.05,
+        }
+    )
+
+    assert goal.slo == ThroughputSlo(kind="throughput", request_rate=8, minimize="itl_p99_ms")
 
 
 def test_a_target_has_a_positive_price() -> None:
     with pytest.raises(ValidationError, match="usd_per_hour"):
-        Target(name=TARGET, kind="nvidia", device="H100", usd_per_hour=Decimal("0"), engine=ENGINE)
+        Hardware(name=TARGET, kind="nvidia", device="H100", usd_per_hour=Decimal("0"))
 
 
 @pytest.mark.parametrize(
@@ -377,11 +418,17 @@ def test_an_interval_is_ordered() -> None:
         Interval(estimate=0.01, low=0.02, high=0.03)
 
 
-def test_a_target_runs_the_engine_its_hardware_takes() -> None:
-    with pytest.raises(ValidationError, match=r"engine\.kind"):
-        Target(
-            name=TARGET, kind="neuron", device="Trainium2", usd_per_hour=Decimal("1"), engine=ENGINE
-        )
+def test_the_engine_suits_the_hardware(campaign: Campaign) -> None:
+    neuron = {**campaign.hardware.model_dump(), "kind": "neuron", "device": "Trainium2"}
+
+    with pytest.raises(ValidationError, match=r"engine\.kind: neuron hardware runs vllm-neuron"):
+        Campaign.model_validate({**campaign.model_dump(), "hardware": neuron})
+
+
+@pytest.mark.parametrize("field", ["flags", "env"])
+def test_a_campaign_cant_configure_the_baseline_engine(field: str) -> None:
+    with pytest.raises(ValidationError, match=field):
+        Engine.model_validate({**ENGINE.model_dump(), field: {"max-model-len": 4096}})
 
 
 @pytest.mark.parametrize("usd", ["-1", "0.0000001"], ids=["negative", "sub-micro"])

@@ -135,6 +135,9 @@
             "title": "Created At",
             "type": "string"
           },
+          "engine": {
+            "$ref": "#/components/schemas/Engine"
+          },
           "evaluator": {
             "description": "The evaluators' version; set by the server, frozen at start.",
             "title": "Evaluator",
@@ -147,6 +150,9 @@
           },
           "goal": {
             "$ref": "#/components/schemas/Goal"
+          },
+          "hardware": {
+            "$ref": "#/components/schemas/Hardware-Output"
           },
           "id": {
             "title": "Id",
@@ -215,9 +221,6 @@
             "title": "State",
             "type": "string"
           },
-          "target": {
-            "$ref": "#/components/schemas/Target-Output"
-          },
           "team": {
             "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
             "title": "Team",
@@ -238,7 +241,8 @@
           "model",
           "goal",
           "workload",
-          "target",
+          "hardware",
+          "engine",
           "budget",
           "id",
           "state",
@@ -259,8 +263,14 @@
           "budget": {
             "$ref": "#/components/schemas/Budget"
           },
+          "engine": {
+            "$ref": "#/components/schemas/Engine"
+          },
           "goal": {
             "$ref": "#/components/schemas/Goal"
+          },
+          "hardware": {
+            "$ref": "#/components/schemas/Hardware-Input"
           },
           "model": {
             "$ref": "#/components/schemas/ModelRef"
@@ -294,9 +304,6 @@
             "title": "Researchers",
             "type": "array"
           },
-          "target": {
-            "$ref": "#/components/schemas/Target-Input"
-          },
           "team": {
             "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
             "title": "Team",
@@ -312,7 +319,8 @@
           "model",
           "goal",
           "workload",
-          "target",
+          "hardware",
+          "engine",
           "budget"
         ],
         "title": "CampaignCreate",
@@ -324,6 +332,10 @@
           "created_at": {
             "format": "date-time",
             "title": "Created At",
+            "type": "string"
+          },
+          "hardware": {
+            "title": "Hardware",
             "type": "string"
           },
           "id": {
@@ -359,10 +371,6 @@
             "title": "State",
             "type": "string"
           },
-          "target": {
-            "title": "Target",
-            "type": "string"
-          },
           "team": {
             "title": "Team",
             "type": "string"
@@ -373,7 +381,7 @@
           "team",
           "name",
           "state",
-          "target",
+          "hardware",
           "created_at",
           "started_at"
         ],
@@ -394,10 +402,30 @@
               }
             ]
           },
+          "engine": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Engine"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "goal": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Goal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hardware": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Hardware-Input"
               },
               {
                 "type": "null"
@@ -458,16 +486,6 @@
             ],
             "title": "Researchers"
           },
-          "target": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Target-Input"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "workload": {
             "anyOf": [
               {
@@ -484,24 +502,8 @@
       },
       "Engine": {
         "additionalProperties": false,
-        "description": "The pinned baseline engine: image by digest, source commit, flags, and environment.",
+        "description": "The pinned baseline engine, run with its own defaults: no campaign sets its flags.\n\nCandidates change flags; the baseline they're measured against is the engine as released,\nso a win can't come from a baseline configured to lose.",
         "properties": {
-          "env": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "default": {},
-            "title": "Env",
-            "type": "object"
-          },
-          "flags": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/JsonValue"
-            },
-            "default": {},
-            "title": "Flags",
-            "type": "object"
-          },
           "image": {
             "pattern": "^[^@\\s]+@sha256:[0-9a-f]{64}$",
             "title": "Image",
@@ -553,7 +555,7 @@
       },
       "Goal": {
         "additionalProperties": false,
-        "description": "What a campaign optimizes, registered before any candidate runs and frozen at start.\n\nThe measured metric is fixed: capacity, the highest request rate at which the engine meets\nevery SLO on the workload. On the campaign's one target, a higher capacity is a lower cost\nper token, so the cheapest result and the fastest are the same result.",
+        "description": "What a campaign optimizes, registered before any candidate runs and frozen at start.\n\n`slo` is either latency SLOs, where capacity is maximized, or a throughput to sustain,\nwhere one latency is minimized. `min_effect` is the smallest relative improvement that\ncounts: in capacity, or as a cut in that latency.",
         "properties": {
           "accuracy": {
             "default": [],
@@ -574,30 +576,122 @@
             "title": "Min Effect",
             "type": "number"
           },
-          "slos": {
-            "additionalProperties": {
-              "exclusiveMinimum": 0.0,
-              "type": "number"
+          "slo": {
+            "discriminator": {
+              "mapping": {
+                "latency": "#/components/schemas/LatencySlos",
+                "throughput": "#/components/schemas/ThroughputSlo"
+              },
+              "propertyName": "kind"
             },
-            "minProperties": 1,
-            "propertyNames": {
-              "enum": [
-                "ttft_p50_ms",
-                "ttft_p99_ms",
-                "itl_p50_ms",
-                "itl_p99_ms",
-                "latency_p99_ms"
-              ]
-            },
-            "title": "Slos",
-            "type": "object"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LatencySlos"
+              },
+              {
+                "$ref": "#/components/schemas/ThroughputSlo"
+              }
+            ],
+            "title": "Slo"
           }
         },
         "required": [
-          "slos",
+          "slo",
           "min_effect"
         ],
         "title": "Goal",
+        "type": "object"
+      },
+      "Hardware-Input": {
+        "additionalProperties": false,
+        "description": "The devices a campaign's candidates run on; every candidate uses the same ones.\n\n`name` labels results, in report keys and on the leaderboard. `usd_per_hour` is what the\ndevices cost to run, which turns capacity into the cost per 1M output tokens that ranks\nthe leaderboard.",
+        "properties": {
+          "device": {
+            "minLength": 1,
+            "title": "Device",
+            "type": "string"
+          },
+          "devices": {
+            "default": 1,
+            "exclusiveMinimum": 0.0,
+            "title": "Devices",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "nvidia",
+              "neuron"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "usd_per_hour": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Usd Per Hour"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "device",
+          "usd_per_hour"
+        ],
+        "title": "Hardware",
+        "type": "object"
+      },
+      "Hardware-Output": {
+        "additionalProperties": false,
+        "description": "The devices a campaign's candidates run on; every candidate uses the same ones.\n\n`name` labels results, in report keys and on the leaderboard. `usd_per_hour` is what the\ndevices cost to run, which turns capacity into the cost per 1M output tokens that ranks\nthe leaderboard.",
+        "properties": {
+          "device": {
+            "minLength": 1,
+            "title": "Device",
+            "type": "string"
+          },
+          "devices": {
+            "default": 1,
+            "exclusiveMinimum": 0.0,
+            "title": "Devices",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "nvidia",
+              "neuron"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "usd_per_hour": {
+            "title": "Usd Per Hour",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "device",
+          "usd_per_hour"
+        ],
+        "title": "Hardware",
         "type": "object"
       },
       "HuggingFaceDataset": {
@@ -634,7 +728,61 @@
         "title": "HuggingFaceDataset",
         "type": "object"
       },
-      "JsonValue": {},
+      "LatencySlos": {
+        "additionalProperties": false,
+        "description": "Keep latency within these, and serve as much traffic as possible.\n\nEach turn sweeps `concurrencies`, the requests kept in flight, for both sides. Capacity is\nthe throughput at which the first SLO breaks, interpolated between the last level that\nmeets every SLO and the first that doesn't. On the campaign's hardware, a higher capacity\nis a lower cost per token, so results rank by cost per 1M output tokens.",
+        "properties": {
+          "concurrencies": {
+            "default": [
+              1,
+              2,
+              4,
+              8,
+              16,
+              32,
+              64,
+              128,
+              256
+            ],
+            "items": {
+              "exclusiveMinimum": 0.0,
+              "type": "integer"
+            },
+            "minItems": 2,
+            "title": "Concurrencies",
+            "type": "array"
+          },
+          "kind": {
+            "const": "latency",
+            "title": "Kind",
+            "type": "string"
+          },
+          "slos": {
+            "additionalProperties": {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            "minProperties": 1,
+            "propertyNames": {
+              "enum": [
+                "ttft_p50_ms",
+                "ttft_p99_ms",
+                "itl_p50_ms",
+                "itl_p99_ms",
+                "latency_p99_ms"
+              ]
+            },
+            "title": "Slos",
+            "type": "object"
+          }
+        },
+        "required": [
+          "kind",
+          "slos"
+        ],
+        "title": "LatencySlos",
+        "type": "object"
+      },
       "ModelRef": {
         "additionalProperties": false,
         "description": "A Hugging Face model at a pinned commit.",
@@ -866,115 +1014,44 @@
         "title": "Split",
         "type": "object"
       },
-      "Target-Input": {
+      "ThroughputSlo": {
         "additionalProperties": false,
-        "description": "The hardware and baseline engine a campaign's candidates are judged on.\n\n`usd_per_hour` is what the target's devices cost to run, which turns capacity into the\ncost per 1M output tokens that ranks the leaderboard.",
+        "description": "Serve this request rate, and make one latency as low as possible.\n\nThe evaluators measure `minimize` at `request_rate`, and results rank by it. The cost per\ntoken is fixed by the rate and the hardware, so it doesn't rank.",
         "properties": {
-          "device": {
-            "minLength": 1,
-            "title": "Device",
-            "type": "string"
-          },
-          "devices": {
-            "default": 1,
-            "exclusiveMinimum": 0.0,
-            "title": "Devices",
-            "type": "integer"
-          },
-          "engine": {
-            "$ref": "#/components/schemas/Engine"
-          },
           "kind": {
-            "enum": [
-              "nvidia",
-              "neuron"
-            ],
+            "const": "throughput",
             "title": "Kind",
             "type": "string"
           },
-          "name": {
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
-            "title": "Name",
-            "type": "string"
-          },
-          "usd_per_hour": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "title": "Usd Per Hour"
-          }
-        },
-        "required": [
-          "name",
-          "kind",
-          "device",
-          "usd_per_hour",
-          "engine"
-        ],
-        "title": "Target",
-        "type": "object"
-      },
-      "Target-Output": {
-        "additionalProperties": false,
-        "description": "The hardware and baseline engine a campaign's candidates are judged on.\n\n`usd_per_hour` is what the target's devices cost to run, which turns capacity into the\ncost per 1M output tokens that ranks the leaderboard.",
-        "properties": {
-          "device": {
-            "minLength": 1,
-            "title": "Device",
-            "type": "string"
-          },
-          "devices": {
-            "default": 1,
-            "exclusiveMinimum": 0.0,
-            "title": "Devices",
-            "type": "integer"
-          },
-          "engine": {
-            "$ref": "#/components/schemas/Engine"
-          },
-          "kind": {
+          "minimize": {
             "enum": [
-              "nvidia",
-              "neuron"
+              "ttft_p50_ms",
+              "ttft_p99_ms",
+              "itl_p50_ms",
+              "itl_p99_ms",
+              "latency_p99_ms"
             ],
-            "title": "Kind",
+            "title": "Minimize",
             "type": "string"
           },
-          "name": {
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
-            "title": "Name",
-            "type": "string"
-          },
-          "usd_per_hour": {
-            "title": "Usd Per Hour",
-            "type": "string"
+          "request_rate": {
+            "exclusiveMinimum": 0.0,
+            "title": "Request Rate",
+            "type": "number"
           }
         },
         "required": [
-          "name",
           "kind",
-          "device",
-          "usd_per_hour",
-          "engine"
+          "request_rate",
+          "minimize"
         ],
-        "title": "Target",
+        "title": "ThroughputSlo",
         "type": "object"
       },
       "Workload": {
         "additionalProperties": false,
-        "description": "The shape of every request: fixed input and output lengths, from seeded prompts.\n\nThe load is not part of it: the evaluators search for the highest request rate that meets\nthe goal's SLOs. AIPerf generates the prompts from `seed`, so both sides get the same ones.",
+        "description": "The shape of every request: fixed input and output lengths, from seeded prompts.\n\nThe load is not part of it: the goal's SLO decides it. Each load point runs\n`warmup_requests`, which no measurement uses, then `requests_per_point`, so latency\npercentiles have the same precision at every load. AIPerf generates the prompts from\n`seed`, so both sides get the same ones.",
         "properties": {
-          "duration_s": {
-            "exclusiveMinimum": 0.0,
-            "title": "Duration S",
-            "type": "number"
-          },
           "input_tokens": {
             "exclusiveMinimum": 0.0,
             "title": "Input Tokens",
@@ -990,24 +1067,29 @@
             "title": "Output Tokens",
             "type": "integer"
           },
+          "requests_per_point": {
+            "default": 1000,
+            "minimum": 100.0,
+            "title": "Requests Per Point",
+            "type": "integer"
+          },
           "seed": {
             "default": 0,
             "minimum": 0.0,
             "title": "Seed",
             "type": "integer"
           },
-          "warmup_s": {
+          "warmup_requests": {
+            "default": 100,
             "minimum": 0.0,
-            "title": "Warmup S",
-            "type": "number"
+            "title": "Warmup Requests",
+            "type": "integer"
           }
         },
         "required": [
           "name",
           "input_tokens",
-          "output_tokens",
-          "warmup_s",
-          "duration_s"
+          "output_tokens"
         ],
         "title": "Workload",
         "type": "object"
