@@ -48,10 +48,7 @@ def write_campaign(tmp_path: Path, **overrides: Any) -> Path:
 
 def test_the_worked_example_parses_into_typed_records(campaign: Campaign) -> None:
     assert campaign.name == "llama8b-chat"
-    assert campaign.goal.slo == LatencySlos(
-        kind="latency", slos={"ttft_p99_ms": 500, "itl_p99_ms": 50}
-    )
-    assert campaign.goal.accuracy[1].benchmark == "mmlu_pro"
+    assert campaign.goal == LatencySlos(kind="latency", slos={"ttft_p99_ms": 500, "itl_p99_ms": 50})
     assert (campaign.workload.input_tokens, campaign.workload.output_tokens) == (1024, 256)
     assert campaign.hardware.usd_per_hour == Decimal("6.88")
     assert campaign.engine.kind == "vllm"
@@ -90,12 +87,12 @@ def test_campaign_ids_sort_by_creation_time(monkeypatch: pytest.MonkeyPatch) -> 
 @pytest.mark.parametrize(
     ("overrides", "names"),
     [
-        ({"goal__min_effect": 0}, "goal.min_effect"),
-        ({"goal__slo__slos": {}}, "goal.slo.latency.slos"),
-        ({"goal__slo__slos": {"throughput": 1}}, "goal.slo.latency.slos.throughput"),
+        ({"goal__min_effect": 0.05}, "goal.latency.min_effect"),
+        ({"goal__slos": {}}, "goal.latency.slos"),
+        ({"goal__slos": {"throughput": 1}}, "goal.latency.slos.throughput"),
         (
-            {"goal__slo": {"kind": "throughput", "minimize": "ttft_p99_ms"}},
-            "goal.slo.throughput.request_rate",
+            {"goal": {"kind": "throughput", "minimize": "ttft_p99_ms"}},
+            "goal.throughput.request_rate",
         ),
         ({"model__revision": "main"}, "model.revision"),
         ({"workload__input_tokens": 0}, "workload.input_tokens"),
@@ -145,7 +142,7 @@ def test_a_file_that_is_not_yaml_fails(tmp_path: Path) -> None:
 
 
 def test_changing_the_goal_changes_the_fingerprint(campaign: Campaign) -> None:
-    goal = campaign.goal.model_copy(update={"min_effect": 0.05})
+    goal = campaign.goal.model_copy(update={"slos": {"ttft_p99_ms": 400}})
 
     assert revise_campaign(campaign, "draft", goal=goal).fingerprint() != campaign.fingerprint()
 
@@ -169,7 +166,7 @@ def test_changing_the_team_keeps_the_fingerprint(campaign: Campaign) -> None:
 
 @pytest.mark.parametrize("state", STARTED)
 def test_the_goal_is_frozen_once_the_campaign_starts(campaign: Campaign, state: str) -> None:
-    goal = campaign.goal.model_copy(update={"min_effect": 0.05})
+    goal = campaign.goal.model_copy(update={"slos": {"ttft_p99_ms": 400}})
 
     with pytest.raises(CampaignError, match="goal: frozen"):
         revise_campaign(campaign, state, goal=goal)  # type: ignore[arg-type]

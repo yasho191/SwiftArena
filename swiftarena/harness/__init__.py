@@ -9,6 +9,7 @@ from swiftarena.harness.campaign import (
 )
 from swiftarena.harness.model import (
     EVALUATOR_VERSION,
+    RULES,
     AcceleratorType,
     AccuracyEval,
     ArtifactRef,
@@ -25,6 +26,7 @@ from swiftarena.harness.model import (
     DatasetRef,
     Digest,
     Engine,
+    EvaluatorRules,
     Experiment,
     ExperimentId,
     Finding,
@@ -68,6 +70,7 @@ from swiftarena.harness.model import (
 
 __all__ = [
     "EVALUATOR_VERSION",
+    "RULES",
     "AcceleratorType",
     "AccuracyEval",
     "ArtifactRef",
@@ -84,6 +87,7 @@ __all__ = [
     "DatasetRef",
     "Digest",
     "Engine",
+    "EvaluatorRules",
     "Experiment",
     "ExperimentId",
     "Finding",

@@ -2,7 +2,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from records import (
     COMMIT,
     CONFIGS,
@@ -19,6 +19,8 @@ from records import (
 )
 
 from swiftarena.harness import (
+    EVALUATOR_VERSION,
+    RULES,
     AccuracyEval,
     Baseline,
     Campaign,
@@ -49,6 +51,7 @@ from swiftarena.harness import (
     candidate_fingerprint,
 )
 
+GOAL: TypeAdapter[Goal] = TypeAdapter(Goal)
 IMAGE = "vllm/vllm-openai:v0.35.0@sha256:" + "ab" * 32
 ENGINE = Engine(kind="vllm", image=IMAGE)
 GSM8K = DatasetRef(repo="openai/gsm8k", revision=COMMIT)
@@ -80,7 +83,7 @@ def records(campaign: Campaign) -> list[BaseModel]:
     plugin = PluginRef(name="triton-tuning", digest=digest("f"))
     return [
         campaign,
-        AccuracyEval(dataset=GSM8K, benchmark="gsm8k", mode="bounded", max_drop=0.01, split=split),
+        AccuracyEval(dataset=GSM8K, benchmark="gsm8k", split=split),
         Workload(
             name="short-chat",
             input_tokens=128,
@@ -270,16 +273,6 @@ def test_a_failing_report_names_its_rule(campaign: Campaign) -> None:
         report.model_validate({**report.model_dump(), "rule": None})
 
 
-@pytest.mark.parametrize(
-    ("mode", "max_drop"), [("lossless", 0.01), ("bounded", 0.0)], ids=["lossless", "bounded"]
-)
-def test_the_accuracy_margin_fits_the_mode(mode: str, max_drop: float) -> None:
-    with pytest.raises(ValidationError, match="max_drop"):
-        AccuracyEval.model_validate(
-            {"dataset": GSM8K, "benchmark": "gsm8k", "mode": mode, "max_drop": max_drop}
-        )
-
-
 @pytest.mark.parametrize("field", ["input_tokens", "output_tokens"])
 def test_a_workloads_lengths_are_positive(field: str) -> None:
     fields: dict[str, Any] = {
@@ -350,8 +343,8 @@ def test_a_model_repo_names_its_owner(campaign: Campaign) -> None:
     ids=["no-slo", "not-latency", "no-rate", "not-a-latency", "mixed", "unknown-kind", "no-kind"],
 )
 def test_a_goal_is_scoped_to_latency_or_throughput(slo: dict[str, Any]) -> None:
-    with pytest.raises(ValidationError, match="slo"):
-        Goal.model_validate({"slo": slo, "min_effect": 0.03})
+    with pytest.raises(ValidationError, match=r"kind|slos|request_rate|minimize"):
+        GOAL.validate_python(slo)
 
 
 @pytest.mark.parametrize(
@@ -374,14 +367,22 @@ def test_a_load_point_has_enough_requests_for_a_p99() -> None:
 
 
 def test_a_throughput_goal_minimizes_one_latency_at_its_rate() -> None:
-    goal = Goal.model_validate(
-        {
-            "slo": {"kind": "throughput", "request_rate": 8, "minimize": "itl_p99_ms"},
-            "min_effect": 0.05,
-        }
-    )
+    goal = GOAL.validate_python({"kind": "throughput", "request_rate": 8, "minimize": "itl_p99_ms"})
 
-    assert goal.slo == ThroughputSlo(kind="throughput", request_rate=8, minimize="itl_p99_ms")
+    assert goal == ThroughputSlo(kind="throughput", request_rate=8, minimize="itl_p99_ms")
+
+
+def test_the_current_evaluator_version_has_a_rulebook() -> None:
+    rules = RULES[EVALUATOR_VERSION]
+
+    assert (rules.version, rules.min_effect, rules.max_accuracy_drop) == ("1", 0.03, 0.01)
+    assert sorted(rules.evals) == ["gsm8k", "math_500", "mmlu_pro"]
+
+
+def test_a_campaign_sets_no_evaluation_rules(campaign: Campaign) -> None:
+    for field in ("min_effect", "accuracy", "max_blocks"):
+        with pytest.raises(ValidationError, match=field):
+            GOAL.validate_python({**campaign.goal.model_dump(), field: 1})
 
 
 @pytest.mark.parametrize(

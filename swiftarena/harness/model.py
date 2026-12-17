@@ -4,8 +4,9 @@ import hashlib
 import json
 import re
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from decimal import Decimal
+from types import MappingProxyType
 from typing import Annotated, ClassVar, Literal, NewType, Self
 
 from pydantic import (
@@ -137,21 +138,12 @@ class Split(_Record):
 
 
 class AccuracyEval(_Record):
-    """An accuracy eval through AIPerf: `lossless` matches the baseline, `bounded` allows a drop."""
+    """One accuracy eval through AIPerf, as the evaluators run it: a pinned dataset, the
+    AIPerf benchmark that grades it, and the dev and held-out splits fixed at campaign start."""
 
     dataset: DatasetRef
     benchmark: _Text
-    mode: Literal["lossless", "bounded"] = "lossless"
-    max_drop: NonNegativeFloat = Field(default=0.0, lt=1.0)
     split: Split | None = None
-
-    @model_validator(mode="after")
-    def _margin_fits_the_mode(self) -> Self:
-        if self.mode == "lossless" and self.max_drop != 0:
-            raise ValueError("max_drop: a lossless eval allows no drop; use mode bounded")
-        if self.mode == "bounded" and self.max_drop == 0:
-            raise ValueError("max_drop: a bounded eval needs a margin above 0")
-        return self
 
 
 DEFAULT_CONCURRENCIES = (1, 2, 4, 8, 16, 32, 64, 128, 256)
@@ -197,25 +189,42 @@ class ThroughputSlo(_Record):
 Slo = Annotated[LatencySlos | ThroughputSlo, Field(discriminator="kind")]
 
 
-class Goal(_Record):
-    """What a campaign optimizes, registered before any candidate runs and frozen at start.
+Goal = Slo
 
-    `slo` is either latency SLOs, where capacity is maximized, or a throughput to sustain,
-    where one latency is minimized. `min_effect` is the smallest relative improvement that
-    counts: in capacity, or as a cut in that latency.
+
+class EvaluatorRules(_Record):
+    """One version of the evaluators' rulebook: what every campaign under it is judged by.
+
+    A campaign sets only its goal, the SLO. A win is at least `min_effect` better than the
+    baseline, and beyond the device's noise bar. Every candidate runs every eval in `evals`,
+    by AIPerf benchmark and Hugging Face dataset, and may score at most `max_accuracy_drop`
+    below the baseline on each, as a non-inferiority bound. Paired runs stop by `max_blocks`.
     """
 
-    slo: Slo
+    version: _Text
     min_effect: PositiveFloat
-    accuracy: list[AccuracyEval] = []
-    max_blocks: PositiveInt = 8
+    max_blocks: PositiveInt
+    max_accuracy_drop: Annotated[float, Field(ge=0, lt=1)]
+    evals: dict[_Text, _HfRepo] = Field(min_length=1)
 
-    @field_validator("accuracy")
-    @classmethod
-    def _evals_are_distinct(cls, evals: list[AccuracyEval]) -> list[AccuracyEval]:
-        if repeated := _repeated(entry.dataset.repo for entry in evals):
-            raise ValueError(f"more than one eval on {repeated}")
-        return evals
+
+# Every version the evaluators have had; a campaign keeps its own once it starts. The evals'
+# dataset commits are pinned here when the accuracy stage is built.
+RULES: Mapping[str, EvaluatorRules] = MappingProxyType(
+    {
+        "1": EvaluatorRules(
+            version="1",
+            min_effect=0.03,
+            max_blocks=8,
+            max_accuracy_drop=0.01,
+            evals={
+                "gsm8k": "openai/gsm8k",
+                "mmlu_pro": "TIGER-Lab/MMLU-Pro",
+                "math_500": "HuggingFaceH4/MATH-500",
+            },
+        )
+    }
+)
 
 
 class Workload(_Record):

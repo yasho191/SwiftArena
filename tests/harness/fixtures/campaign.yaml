@@ -1,14 +1,7 @@
 team: inference
 name: llama8b-chat
 model: {repo: meta-llama/Llama-3.1-8B-Instruct, revision: a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4}
-goal:
-  slo: {kind: latency, slos: {ttft_p99_ms: 500, itl_p99_ms: 50}}
-  min_effect: 0.03
-  accuracy:
-    - {dataset: {repo: openai/gsm8k, revision: b2c3d4e5b2c3d4e5b2c3d4e5b2c3d4e5b2c3d4e5},
-       benchmark: gsm8k, mode: lossless}
-    - {dataset: {repo: TIGER-Lab/MMLU-Pro, revision: c3d4e5f6c3d4e5f6c3d4e5f6c3d4e5f6c3d4e5f6},
-       benchmark: mmlu_pro, mode: lossless}
+goal: {kind: latency, slos: {ttft_p99_ms: 500, itl_p99_ms: 50}}
 workload:
   name: chat-1k-256
   input_tokens: 1024

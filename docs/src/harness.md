@@ -125,7 +125,7 @@ keys, and the scheduler's lock ([state](#state)).
 
 ```text
 campaigns/<campaign>/            the shared space: everyone in the campaign reads it
-  campaign.yaml                  model, goal (SLOs, minimum effect, accuracy evals), workload, target, budget
+  campaign.yaml                  model, goal (the SLO), workload, hardware, engine, researchers, budget
   baseline/<target>/             pinned engine, noise bar, profile
   datasets/<name>.yaml           each selected dataset, pinned, and its dev split
   researchers/<id>.yaml          one Researcher spec each
@@ -182,11 +182,12 @@ Hugging Face model at one. An owner's private eval is a private Hugging Face
 dataset, which the staging task fetches with the deployment's Hugging Face
 token. Uploads and other sources come later.
 
-**Defaults for generic optimizations.** A kernel, a fused op, or a serving flag
-should help any chat model, so a campaign that names no datasets gets the set
-below. The campaign form preselects it, and the owner can drop or add any entry.
+**The evals are the evaluators'.** A kernel, a fused op, or a serving flag
+should help any chat model, so every campaign is judged on the same evals,
+which each evaluator version fixes in its rulebook (`RULES`); a campaign names
+none. Version `"1"` runs these:
 
-| Axis | Default | Why it is in the set | Source and license |
+| Axis | Eval | Why it is in the set | Source and license |
 |---|---|---|---|
 | Accuracy | GSM8K with greedy generation, AIPerf benchmark `gsm8k` | Multi-step arithmetic flips on small numeric errors. A kernel that "agreed with the reference to 99.8% bitwise still flipped nearly all GSM8K answers" ([AMMO](https://arxiv.org/html/2612.15505)). | [`openai/gsm8k`](https://huggingface.co/datasets/openai/gsm8k), MIT |
 | Accuracy | MMLU-Pro, AIPerf benchmark `mmlu_pro` | Questions across 14 subjects with up to 10 options, answered with chain of thought, so it reaches knowledge and reasoning beyond arithmetic ([AIPerf](https://github.com/ai-dynamo/aiperf/blob/main/docs/accuracy/accuracy-benchmarking.md#mmlu-pro)) | [`TIGER-Lab/MMLU-Pro`](https://huggingface.co/datasets/TIGER-Lab/MMLU-Pro), MIT |
@@ -218,12 +219,12 @@ which lives under `evaluator/` with audience `evaluator` and never changes durin
 the campaign, so every experiment is judged on the same items.
 
 **Public datasets are public.** A researcher's model has probably seen GSM8K,
-and a candidate could special-case prompts it recognizes. In lossless mode the
-evaluators compare the candidate's outputs with the baseline engine's own outputs,
-not with the gold answers, so a candidate that "fixes" answers differs from the
-baseline and fails. Fidelity probes mixed into the performance replay keep the
-engine from telling evaluation traffic apart ([two axes](#two-axes)). An owner
-who needs more adds a private eval.
+and a candidate could special-case prompts it recognizes. So a score is bounded
+from both sides: one that drops more than the rulebook's margin fails, and one
+significantly above the baseline's, beyond the baseline's own A/A spread, is
+`held` for a person, since an engine change that makes a model know more is
+more likely gaming than a gain. Fidelity probes mixed into the performance
+replay keep the engine from telling evaluation traffic apart ([two axes](#two-axes)).
 
 ### Records
 
@@ -266,11 +267,9 @@ class Split(BaseModel):                       # fixed at campaign start
     dev: ArtifactRef                          # audience "campaign"
     held_out: ArtifactRef                     # audience "evaluator"; verdicts use only this
 
-class AccuracyEval(BaseModel):                # one eval, run through AIPerf's accuracy mode
+class AccuracyEval(BaseModel):                # one eval, as the evaluators run it through AIPerf's accuracy mode
     dataset: DatasetRef
     benchmark: str                            # the AIPerf benchmark, such as "gsm8k", "mmlu_pro", or "math_500"
-    mode: Literal["lossless", "bounded"] = "lossless"
-    max_drop: float = 0.0                     # bounded only: the non-inferiority margin, in absolute accuracy
     split: Split | None = None                # set when the campaign starts
 
 class LatencySlos(BaseModel):                 # keep latency within these; serve as much as possible
@@ -285,11 +284,14 @@ class ThroughputSlo(BaseModel):               # serve this rate; make one latenc
     minimize: LatencyMetric
     # measured: that latency at that rate; ranked by it, lowest first
 
-class Goal(BaseModel):                        # registered before any candidate runs; frozen at start
-    slo: LatencySlos | ThroughputSlo          # exactly one, chosen by `kind`
-    min_effect: float                         # smallest relative improvement that counts: 0.03 is 3% more capacity, or 3% less latency
-    accuracy: list[AccuracyEval] = []         # the defaults when empty; see Datasets
-    max_blocks: int = 8                       # stopping rule for paired runs; see the e2e stage
+Goal = LatencySlos | ThroughputSlo            # the campaign's goal is only its SLO, chosen by `kind`
+
+class EvaluatorRules(BaseModel):              # one version of the evaluators' rulebook; RULES holds them by version
+    version: str                              # "1"
+    min_effect: float                         # smallest relative improvement that counts: 0.03 in version "1"
+    max_blocks: int                           # stopping rule for paired runs; see the e2e stage
+    max_accuracy_drop: float                  # the non-inferiority margin on every eval, absolute: 0.01 in version "1"
+    evals: dict[str, str]                     # AIPerf benchmark to Hugging Face dataset; commits pinned in H.4
 
 class Workload(BaseModel):                    # the shape of every request; the goal decides the load
     name: str                                 # "chat-1k-256"
@@ -561,16 +563,17 @@ asks the scheduler for pods, and turns their reports into verdicts, because
 | Serving | `e2e`: every accuracy eval on its held-out split, and fidelity probes inside the replay | `e2e`: the load test the goal's SLO asks for, on the campaign's workload: capacity under latency SLOs, or the minimized latency at a throughput SLO |
 | Repeat | `confirm`: the evals again, on a second device | `confirm`: the replay again, on a second device |
 
-Each accuracy eval has a mode:
+Every eval follows the rulebook of the campaign's evaluator version, the same for every campaign under it:
 
-- **`lossless`**, the default, for changes that shouldn't change what the model computes, such as kernels, fusions, and scheduling flags. Greedy outputs must agree with the baseline's as often as the baseline agrees with itself across A/A runs, and each eval's score must stay inside its A/A noise.
-- **`bounded`**, for changes that trade accuracy for speed on purpose, such as quantization or an fp8 KV cache. The owner sets `max_drop`, and the test is non-inferiority: the lower bound of the paired 95% interval of candidate minus baseline must stay above `-max_drop`. Fidelity is reported but doesn't gate.
+- **Non-inferiority.** The lower bound of the paired 95% interval of candidate minus baseline must stay above `-max_accuracy_drop`, 1 point in version `"1"`. So a change that trades accuracy for speed on purpose, such as quantization or an fp8 KV cache, can win if it stays within the margin.
+- **No unexplained gain.** A score significantly above the baseline's, beyond its A/A spread, holds the experiment for a person ([public datasets](#datasets)).
+- **Fidelity is reported, not gating.** How often greedy outputs agree with the baseline's goes in every report, with the baseline's own A/A agreement beside it.
 
 The accuracy statistics mirror the performance ones:
 
 - **Paired by item.** Both sides answer the same held-out items. The interval comes from a paired bootstrap over items, and McNemar's exact test is the cross-check.
 - **Noise from A/A runs.** The baseline against itself sets each eval's noise bar, as it does for performance.
-- **Enough items.** A `bounded` eval needs a held-out split large enough that the interval's half-width is below half of `max_drop`. A campaign won't start with an eval too small to detect its own margin.
+- **Enough items.** Each eval's held-out split must be large enough that the interval's half-width is below half of `max_accuracy_drop`. A rulebook whose eval is too small to detect its own margin fails its own tests.
 - **One engine for both axes.** In each `e2e` turn the same engine process serves the evals and then the replay, so a candidate can't be fast for one and correct for the other.
 - **Fidelity probes.** During each workload run, held-out prompts with greedy decoding make up about 1% of the requests, and their answers are compared with the baseline's turn. The whole run is at temperature 0, so a probe's sampling settings match the traffic around it, and the engine can't tell evaluation traffic from benchmark traffic. Mixing them in means the evaluator writes the workload as an AIPerf input file, fixed-length prompts generated from the seed with the probes among them, instead of AIPerf's own synthetic mode. Probes are then the only requests not at the workload's lengths. Whether an input file keeps the concurrency or rate and the fixed output length as the synthetic mode does is unverified and checked in H.4. This is our proposal.
 
@@ -609,7 +612,7 @@ a built-in benchmark's prompts exactly is checked in H.4.
 | `static` | Is the candidate well formed and within its class? | outside | compile pool, CPU, a `trusted` pod that runs no candidate code | the diff doesn't apply, touches a disallowed path, is too large, or calls a library where the class needs a custom kernel |
 | `correctness` | Does each changed op compute the right values on hidden inputs? | inside | benchmark pool, whole device, a kernel pod with no network | any check in the [correctness protocol](#correctness) fails |
 | `micro` | Is each changed op faster at the shapes the trace produces? | inside | benchmark pool, the same kernel pod as `correctness` | there is no speedup, or the largest gain the profile allows is below the campaign's minimum effect |
-| `integration` | Does the engine with the candidate serve correct output? | outside | dev pool, whole device, an engine pod and its evaluator | served outputs diverge, batch invariance breaks, accuracy drops past the gate, or the engine accepts an unkeyed request |
+| `integration` | Does the engine with the candidate serve correct output? | outside | dev pool, whole device, an engine pod and its evaluator | batch invariance breaks, an eval's screen drops past the rulebook's margin, or the engine accepts an unkeyed request. How far served outputs diverge from the baseline's is reported. |
 | `e2e` | Does it serve more requests within the SLOs on the workload, and stay as accurate on every eval, against the baseline on the same device? | outside | benchmark pool, whole device, exclusive node, an engine pod and its evaluator | an eval fails its mode. A capacity gain below the bar goes to `attribution`, then `no_gain`. |
 | `attribution` | Does the measured gain match the gain the profile predicts? | outside | the evaluator service in the control plane, from earlier reports | the measured gain is above the bound the profile allows: `held` for a person |
 | `confirm` | Do the gain and the accuracy repeat on fresh runs on a second device? | outside | benchmark pool, another node of the same device type, an engine pod and its evaluator | the gain doesn't clear the minimum effect again, or an eval fails |
@@ -690,7 +693,7 @@ port. The evaluator:
 1. waits until the engine lists the model;
 2. requires 401 or 403 for unkeyed requests, using the existing anonymous-refusal gate, so a patch that turns off the engine's key check fails;
 3. makes one keyed structured call with `probe`, the deploy gate's HTTP request;
-4. sends hidden prompts with greedy decoding through AIPerf, as a `single_turn` input file with `--export-level raw`, which writes each response's text to `outputs.json` and the full request and response records to `profile_export_raw.jsonl` ([profile exports](https://github.com/ai-dynamo/aiperf/blob/main/docs/tutorials/working-with-profile-exports.md)), and compares the outputs and their top-k logprobs, requested through `--extra-inputs`, with the baseline's references. AIPerf's docs don't mention logprobs, so whether the raw records keep them is unverified and checked in H.4;
+4. sends hidden prompts with greedy decoding through AIPerf, as a `single_turn` input file with `--export-level raw`, which writes each response's text to `outputs.json` and the full request and response records to `profile_export_raw.jsonl` ([profile exports](https://github.com/ai-dynamo/aiperf/blob/main/docs/tutorials/working-with-profile-exports.md)), and compares the outputs and their top-k logprobs, requested through `--extra-inputs`, with the baseline's references, for the report: the agreement rate is fidelity, beside the baseline's own A/A agreement. AIPerf's docs don't mention logprobs, so whether the raw records keep them is unverified and checked in H.4;
 5. sends the same prompts alone and inside mixed batches, and requires the same output;
 6. screens each accuracy eval on 200 held-out items against the baseline's score. The screen can only reject, so a drop far past the margin ends the experiment before it uses a benchmark hour. The full evals run in `e2e`.
 
@@ -722,8 +725,8 @@ The protocol:
 - **Warmup excluded.** Each turn starts the engine, waits for readiness, and discards each load point's `warmup_requests`. Startup time is reported per side, so a candidate that doubles it shows.
 - **CUDA graphs on**, because an apparent 2x fusion had "0.00 μs exposed on actual graph" in AMMO's study.
 - **Statistics.** For each block, take the log ratio of the candidate's capacity to the baseline's. Report the mean ratio with a 95% t-interval over blocks, as a relative gain. A rank-sum test is the cross-check.
-- **Stopping rule.** Run at least 3 blocks, which is 6 runs per side. Add blocks until the interval's half-width is below half the minimum effect, or until `goal.max_blocks`. With 5 runs or fewer per side, a result is "directional" ([AMMO](https://arxiv.org/html/2612.15505)) and can't advance.
-- **Decision.** The gain clears the bar when the interval's lower bound exceeds both the minimum effect and the device's noise bar. The noise bar comes from A/A runs, baseline against baseline, with the same block count on the same device. The SLOs need no separate check: a capacity is by definition a rate at which every SLO holds.
+- **Stopping rule.** Run at least 3 blocks, which is 6 runs per side. Add blocks until the interval's half-width is below half the rulebook's minimum effect, or until `goal.max_blocks`. With 5 runs or fewer per side, a result is "directional" ([AMMO](https://arxiv.org/html/2612.15505)) and can't advance.
+- **Decision.** The gain clears the bar when the interval's lower bound exceeds both the rulebook's minimum effect and the device's noise bar. The noise bar comes from A/A runs, baseline against baseline, with the same block count on the same device. The SLOs need no separate check: a capacity is by definition a rate at which every SLO holds.
 - **Recorded with every run:** device UUID, clocks before and after, temperature, power, driver, image digests, and the engine's own metrics, such as batch size, KV-cache use, and preemptions.
 - **Secondary, not gating:** the latency percentiles at the baseline's capacity for both sides, and a cold-start run.
 
@@ -2092,14 +2095,7 @@ under a chat trace, without hurting latency or accuracy.
 team: inference
 name: llama8b-chat
 model: {repo: meta-llama/Llama-3.1-8B-Instruct, revision: <commit>}
-goal:
-  slo: {kind: latency, slos: {ttft_p99_ms: 500, itl_p99_ms: 50}}
-  min_effect: 0.03
-  accuracy:                       # empty would select the defaults
-    - {dataset: {repo: openai/gsm8k, revision: <commit>},
-       benchmark: gsm8k, mode: lossless}
-    - {dataset: {repo: TIGER-Lab/MMLU-Pro, revision: <commit>},
-       benchmark: mmlu_pro, mode: lossless}
+goal: {kind: latency, slos: {ttft_p99_ms: 500, itl_p99_ms: 50}}
 workload: {name: chat-1k-256, input_tokens: 1024, output_tokens: 256}
 hardware: {accelerator: H100, instance: p5.48xlarge, accelerators: 1, usd_per_hour: "6.88"}
 engine: {kind: vllm, image: "vllm/vllm-openai:v0.35.0@sha256:<digest>"}
@@ -2161,10 +2157,9 @@ no difference in the engine that stands out from noise.
 **EXP-2, a configuration that dies at integration.** `researcher-2`, the configuration owner, submits
 `--kv-cache-dtype fp8`. `static` passes. In `integration`, greedy outputs
 diverge on 31% of held-out prompts, against 0.4% across A/A runs, and the GSM8K
-screen drops 2.6 points. Both evals are `lossless`, so the experiment ends as
-`rejected` with rule `integration.fidelity` and never uses a benchmark hour.
-Under a `bounded` GSM8K eval with `max_drop: 0.01`, the screen would still
-reject it.
+screen drops 2.6 points, past the rulebook's 1-point margin, so the experiment
+ends as `rejected` with rule `integration.accuracy` and never uses a benchmark
+hour. An fp8 change that stayed within the margin would go on to `e2e`.
 
 **EXP-3, a configuration that wins.** `researcher-2` reads EXP-1's finding and
 submits a configuration with EXP-1 as its parent. It raises `--max-num-seqs`
@@ -2262,7 +2257,7 @@ before the platform layers.
 - [ ] Files: `swiftarena/harness/evaluators/integration.py`, `swiftarena/serving/base.py` (public gates), `swiftarena/harness/evaluators/accuracy.py`, tests.
 - [ ] Change: the default evals, Hugging Face datasets at pinned commits, seeded dev and held-out splits, AIPerf accuracy evals in both modes with paired statistics from `accuracy_export.jsonl`, the benchmark plugins that load pinned splits, the integration pod with served-output comparison on held-out prompts from AIPerf's raw export, the batch-invariance probe and the eval screen, accuracy evals and fidelity probes inside `e2e`, and the anonymous gate and `probe` called from the evaluator.
 - [ ] Result: a configuration that changes outputs is rejected before any benchmark hour.
-- [ ] Unit: scripted engines that change one token, that depend on batch composition, that answer unkeyed requests, and that answer probes differently from eval traffic each fail with their own rule. A `bounded` eval whose split is too small to detect its margin stops the campaign from starting. The paired bootstrap and McNemar's test on a recorded pair of `accuracy_export.jsonl` files match a hand computation.
+- [ ] Unit: scripted engines that change one token, that depend on batch composition, that answer unkeyed requests, and that answer probes differently from eval traffic each fail with their own rule. A rulebook eval whose split is too small to detect the margin fails the rulebook's own tests. A score far above the baseline's is `held`. The paired bootstrap and McNemar's test on a recorded pair of `accuracy_export.jsonl` files match a hand computation.
 - [ ] Live (GPU): first check that a split plugin sends the same prompts as AIPerf's built-in `gsm8k`, `mmlu_pro`, and `math_500`, and that `profile_export_raw.jsonl` keeps vLLM's logprobs. Then `--kv-cache-dtype fp8` and a known-safe flag on the 8B model. Record both verdicts. Perf: the stage's wall time.
 
 ### H.5 Kernel stages and attribution
@@ -2380,7 +2375,7 @@ clusters, MultiKueue across clusters, and engine rewrites as a candidate class.
 | Pod-bound service-account tokens for workers, OIDC for people, client credentials for machines, and EKS Pod Identity for control-plane components | Each is a maintained mechanism native to its context. A token scheme of our own would be authentication we invented and would have to secure. Data-plane pods hold no AWS credential, so a candidate or an agent that escapes its process still can't call AWS. |
 | The evaluators measure two axes, accuracy and performance, and verifies only when both pass | A faster engine that answers worse is not an optimization. Measuring both against the same engine pod, on the same engine process, keeps a candidate from being fast for one and correct for the other. |
 | Campaigns select their datasets, with defaults for generic optimizations | Accuracy and performance depend on the model's traffic, so the owner chooses. Most early candidates, such as kernels and flags, should help any chat model, so a default set lets a first campaign start without dataset work. |
-| Accuracy evals through AIPerf's accuracy mode, with `lossless` and `bounded` modes | AIPerf is maintained by NVIDIA, Apache-2.0, and already our benchmark, so one tool and one client measure both axes against the same engine. It grades GSM8K and MATH-500 with graders aligned to lighteval's, and MMLU-Pro at parity with its authors' evaluation script, and it writes one record per item, which the paired statistics need. It has no IFEval and no long-context benchmark, which lm-evaluation-harness has, so those are gaps we accept for now ([open questions](#open-questions)). Lossless changes and deliberate accuracy trades need different tests: agreement with the baseline, or non-inferiority within a margin. |
+| Accuracy evals through AIPerf's accuracy mode, fixed by each evaluator version with one non-inferiority margin | AIPerf is maintained by NVIDIA, Apache-2.0, and already our benchmark, so one tool and one client measure both axes against the same engine. It grades GSM8K and MATH-500 with graders aligned to lighteval's, and MMLU-Pro at parity with its authors' evaluation script, and it writes one record per item, which the paired statistics need. It has no IFEval and no long-context benchmark, which lm-evaluation-harness has, so those are gaps we accept for now ([open questions](#open-questions)). Lossless changes and deliberate accuracy trades need different tests: agreement with the baseline, or non-inferiority within a margin. |
 | Researchers are existing coding agents, and their tools are one command | Agents are oversupplied, so we build the evaluators, not an agent. Every coding agent can run a command, so one CLI serves Claude Agent SDK, Codex, and the agents that come later. |
 | Users bring plugins in the Claude Code plugin layout, and the platform orchestrates the rest | The skills and tools that make an agent good at kernels or serving flags are the user's know-how, and they change faster than the platform. The layout loads natively in Claude Code, and its skills and local MCP servers map onto Codex. Pinning by digest keeps every experiment reproducible. |
 | A first-party SwiftArena harness plugin, separate from `swiftarena-lab`, opt-in, and on by default with the default datasets | `swiftarena-lab` holds what every session needs. Optimization know-how is an optional layer, so a campaign can measure its effect like any other plugin, and a first campaign on the defaults gets a useful start. The owner decides its contents. |

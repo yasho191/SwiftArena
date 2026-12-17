@@ -110,8 +110,8 @@ async def test_create_returns_a_draft_with_its_location_and_etag(api: httpx2.Asy
     ("changes", "field"),
     [
         (
-            {"goal": {"slo": {"kind": "latency", "slos": {}}, "min_effect": 0.03}},
-            "goal.slo.latency.slos",
+            {"goal": {"kind": "latency", "slos": {}}},
+            "goal.latency.slos",
         ),
         (
             {"researchers": [{"agent": "openhands", "model": "m", "instructions": "x"}]},
@@ -237,7 +237,7 @@ async def test_a_draft_may_change_anything_and_gets_a_new_fingerprint(
     api: httpx2.AsyncClient,
 ) -> None:
     campaign = await created(api)
-    goal = {**campaign["goal"], "min_effect": 0.05}
+    goal = {**campaign["goal"], "slos": {"ttft_p99_ms": 400}}
 
     response = await api.patch(
         f"/v1/campaigns/{campaign['id']}", json={"goal": goal}, headers={"If-Match": '"1"'}
@@ -246,7 +246,7 @@ async def test_a_draft_may_change_anything_and_gets_a_new_fingerprint(
     body = response.json()
     assert response.status_code == 200
     assert response.headers["etag"] == '"2"'
-    assert body["goal"]["min_effect"] == 0.05
+    assert body["goal"]["slos"] == {"ttft_p99_ms": 400}
     assert body["fingerprint"] != campaign["fingerprint"]
     assert body["updated_at"] > campaign["updated_at"]
 
@@ -264,7 +264,7 @@ async def test_a_started_campaign_may_change_only_its_name_and_budget(
         json={"name": "renamed", "budget": budget},
         headers={"If-Match": started.headers["etag"]},
     )
-    goal = {**campaign["goal"], "min_effect": 0.05}
+    goal = {**campaign["goal"], "slos": {"ttft_p99_ms": 400}}
     workload = copy.deepcopy(campaign["workload"]) | {"requests_per_point": 2000}
     frozen = await api.patch(
         url,

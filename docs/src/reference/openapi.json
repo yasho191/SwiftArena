@@ -1,100 +1,6 @@
 {
   "components": {
     "schemas": {
-      "AccuracyEval": {
-        "additionalProperties": false,
-        "description": "An accuracy eval through AIPerf: `lossless` matches the baseline, `bounded` allows a drop.",
-        "properties": {
-          "benchmark": {
-            "minLength": 1,
-            "title": "Benchmark",
-            "type": "string"
-          },
-          "dataset": {
-            "$ref": "#/components/schemas/HuggingFaceDataset"
-          },
-          "max_drop": {
-            "default": 0.0,
-            "exclusiveMaximum": 1.0,
-            "minimum": 0.0,
-            "title": "Max Drop",
-            "type": "number"
-          },
-          "mode": {
-            "default": "lossless",
-            "enum": [
-              "lossless",
-              "bounded"
-            ],
-            "title": "Mode",
-            "type": "string"
-          },
-          "split": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Split"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "dataset",
-          "benchmark"
-        ],
-        "title": "AccuracyEval",
-        "type": "object"
-      },
-      "ArtifactRef": {
-        "additionalProperties": false,
-        "description": "One object in the artifact store, addressed by its content digest.",
-        "properties": {
-          "audience": {
-            "enum": [
-              "campaign",
-              "evaluator"
-            ],
-            "title": "Audience",
-            "type": "string"
-          },
-          "digest": {
-            "pattern": "^sha256:[0-9a-f]{64}$",
-            "title": "Digest",
-            "type": "string"
-          },
-          "key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Key"
-          },
-          "media_type": {
-            "minLength": 1,
-            "title": "Media Type",
-            "type": "string"
-          },
-          "size": {
-            "minimum": 0.0,
-            "title": "Size",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "digest",
-          "size",
-          "media_type",
-          "audience"
-        ],
-        "title": "ArtifactRef",
-        "type": "object"
-      },
       "Budget": {
         "additionalProperties": false,
         "description": "The campaign's device hours on its target, and its deadline.\n\nModel spend has no campaign total: each researcher has its own cap, in USD.",
@@ -149,7 +55,22 @@
             "type": "string"
           },
           "goal": {
-            "$ref": "#/components/schemas/Goal"
+            "discriminator": {
+              "mapping": {
+                "latency": "#/components/schemas/LatencySlos",
+                "throughput": "#/components/schemas/ThroughputSlo"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LatencySlos"
+              },
+              {
+                "$ref": "#/components/schemas/ThroughputSlo"
+              }
+            ],
+            "title": "Goal"
           },
           "hardware": {
             "$ref": "#/components/schemas/Hardware-Output"
@@ -267,7 +188,22 @@
             "$ref": "#/components/schemas/Engine"
           },
           "goal": {
-            "$ref": "#/components/schemas/Goal"
+            "discriminator": {
+              "mapping": {
+                "latency": "#/components/schemas/LatencySlos",
+                "throughput": "#/components/schemas/ThroughputSlo"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LatencySlos"
+              },
+              {
+                "$ref": "#/components/schemas/ThroughputSlo"
+              }
+            ],
+            "title": "Goal"
           },
           "hardware": {
             "$ref": "#/components/schemas/Hardware-Input"
@@ -427,12 +363,27 @@
           "goal": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Goal"
+                "discriminator": {
+                  "mapping": {
+                    "latency": "#/components/schemas/LatencySlos",
+                    "throughput": "#/components/schemas/ThroughputSlo"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/LatencySlos"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ThroughputSlo"
+                  }
+                ]
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Goal"
           },
           "hardware": {
             "anyOf": [
@@ -559,55 +510,6 @@
         "title": "FieldError",
         "type": "object"
       },
-      "Goal": {
-        "additionalProperties": false,
-        "description": "What a campaign optimizes, registered before any candidate runs and frozen at start.\n\n`slo` is either latency SLOs, where capacity is maximized, or a throughput to sustain,\nwhere one latency is minimized. `min_effect` is the smallest relative improvement that\ncounts: in capacity, or as a cut in that latency.",
-        "properties": {
-          "accuracy": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/AccuracyEval"
-            },
-            "title": "Accuracy",
-            "type": "array"
-          },
-          "max_blocks": {
-            "default": 8,
-            "exclusiveMinimum": 0.0,
-            "title": "Max Blocks",
-            "type": "integer"
-          },
-          "min_effect": {
-            "exclusiveMinimum": 0.0,
-            "title": "Min Effect",
-            "type": "number"
-          },
-          "slo": {
-            "discriminator": {
-              "mapping": {
-                "latency": "#/components/schemas/LatencySlos",
-                "throughput": "#/components/schemas/ThroughputSlo"
-              },
-              "propertyName": "kind"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/LatencySlos"
-              },
-              {
-                "$ref": "#/components/schemas/ThroughputSlo"
-              }
-            ],
-            "title": "Slo"
-          }
-        },
-        "required": [
-          "slo",
-          "min_effect"
-        ],
-        "title": "Goal",
-        "type": "object"
-      },
       "Hardware-Input": {
         "additionalProperties": false,
         "description": "What a campaign's candidates run on: an accelerator type, the EC2 instance type that\ncarries it, and how many accelerators one engine uses; every candidate uses the same.\n\n`usd_per_hour` is what those accelerators cost: the instance's price times\n`accelerators` over the instance's total. It turns capacity into the cost per 1M output\ntokens that ranks the leaderboard.",
@@ -708,34 +610,6 @@
           "usd_per_hour"
         ],
         "title": "Hardware",
-        "type": "object"
-      },
-      "HuggingFaceDataset": {
-        "additionalProperties": false,
-        "description": "A Hugging Face dataset at a pinned commit; its card on the Hub records its license.",
-        "properties": {
-          "repo": {
-            "pattern": "^[A-Za-z0-9][\\w.-]*/[A-Za-z0-9][\\w.-]*$",
-            "title": "Repo",
-            "type": "string"
-          },
-          "revision": {
-            "pattern": "^[0-9a-f]{40}$",
-            "title": "Revision",
-            "type": "string"
-          },
-          "source": {
-            "const": "huggingface",
-            "default": "huggingface",
-            "title": "Source",
-            "type": "string"
-          }
-        },
-        "required": [
-          "repo",
-          "revision"
-        ],
-        "title": "HuggingFaceDataset",
         "type": "object"
       },
       "LatencySlos": {
@@ -989,30 +863,6 @@
           "usd"
         ],
         "title": "Researcher",
-        "type": "object"
-      },
-      "Split": {
-        "additionalProperties": false,
-        "description": "An accuracy eval's dev and held-out splits, fixed when the campaign starts.",
-        "properties": {
-          "dev": {
-            "$ref": "#/components/schemas/ArtifactRef"
-          },
-          "held_out": {
-            "$ref": "#/components/schemas/ArtifactRef"
-          },
-          "seed_digest": {
-            "pattern": "^sha256:[0-9a-f]{64}$",
-            "title": "Seed Digest",
-            "type": "string"
-          }
-        },
-        "required": [
-          "seed_digest",
-          "dev",
-          "held_out"
-        ],
-        "title": "Split",
         "type": "object"
       },
       "ThroughputSlo": {
