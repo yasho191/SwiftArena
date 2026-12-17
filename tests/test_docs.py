@@ -11,6 +11,7 @@ from typing import NamedTuple
 import pytest
 
 import swiftarena
+import swiftarena.harness
 
 ROOT = Path(__file__).parent.parent
 DOCS = ROOT / "docs" / "src"
@@ -89,6 +90,6 @@ def documented_names() -> set[str]:
 
 
 def test_every_public_name_is_on_a_reference_page() -> None:
-    public = set(swiftarena.__all__) - {"__version__"}
+    public = {*swiftarena.__all__, *swiftarena.harness.__all__} - {"__version__"}
 
     assert sorted(public - documented_names()) == []

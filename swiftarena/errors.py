@@ -21,3 +21,19 @@ class TransientSandboxError(SandboxError):
     """A sandbox failed in a way that may succeed on retry (provider capacity, lost session)."""
 
     retryable = True
+
+
+class TaskError(ItemError):
+    """A harness task's infrastructure failed and retrying will not help."""
+
+    retryable: ClassVar[bool] = False
+
+
+class TransientTaskError(TaskError):
+    """A harness task's infrastructure failed in a way that may succeed on retry."""
+
+    retryable = True
+
+
+class CampaignError(SwiftArenaError):
+    """A campaign file, revision, or submission breaks a rule; the message names the field."""

@@ -1,8 +1,8 @@
 # Harness design
 
 !!! warning "Status: approved, being built"
-    This page is SwiftArena's new direction, and the owner approved it. H.0 is
-    done. Nothing after H.0 is built yet. Outside facts link to pages
+    This page is SwiftArena's new direction, and the owner approved it. H.0 and
+    H.1 are done. Nothing after H.1 is built yet. Outside facts link to pages
     opened on 2026-12-15 and 2026-12-16. A claim marked "unverified" was not
     checked against a source. Numbers in the [worked example](#worked-example)
     are illustrative, not measured.
@@ -94,7 +94,7 @@ Everything else is listed here.
 
 | Piece | Verdict | What changes |
 |---|---|---|
-| `ComponentSpec`, `build`, `spec_of`, fingerprints (`swiftarena/components.py`) | Keep, adapt | Targets, researchers, builders, and executors are components built from specs, and fingerprints key tasks and reports. `build` resolves any import path (`components.py:75`), so specs that arrive through the API may name only registry entries. H.1 adds that allowlist mode. |
+| `ComponentSpec`, `build`, `spec_of`, fingerprints (`swiftarena/components.py`) | Keep, adapt | Targets, researchers, builders, and executors are components built from specs, and fingerprints key tasks and reports. `build` resolves any import path (`components.py:75`), so specs that arrive through the API may name only registry entries. H.1 added that mode, `build(spec, registry_only=True)`. |
 | `BUILTINS` | Keep, edit | Drop the annotate and `jsonl` entries (`components.py:12-13`, `:18-19`, `:21`, `:24-25`, `:30`), and the `fargate_sandbox` and `modal_sandbox` entries (`:16`, `:22`). Add the harness names. |
 | Connector families: abstract bases, fixed templates, contract suites | Keep | The rules in [Connectors](design.md#connectors) apply unchanged to the five new families. |
 | `RetryPolicy`, `PerLoop` (`swiftarena/connectors.py`) | Keep unchanged | `RetryPolicy` paces task retries and API calls. `PerLoop` holds the Kubernetes, HTTP, S3, and SQS clients in the control plane, and the HTTP client in workers. |
@@ -319,7 +319,8 @@ CampaignState = Literal["draft", "baselining", "running", "stopping", "stopped",
 ```
 
 A target is a component, built from a spec in `campaign.yaml`. The spec's
-parameters that every target shares are its record:
+parameters that every target shares are its record. `TargetParams` checks them
+when a campaign loads, and a target kind may add parameters of its own:
 
 ```pyi
 class EngineSpec(BaseModel):                  # everything that decides how the engine runs
@@ -419,6 +420,7 @@ Outcome = Literal["duplicate", "rejected", "no_gain", "held", "verified", "error
 
 class InProgress(BaseModel):  state: Literal["in_progress"]; stage: Stage; queued: bool
 class Finished(BaseModel):    state: Literal["finished"]; outcome: Outcome; rule: str | None
+                              original: ExperimentId | None = None   # set exactly for a duplicate: what it repeats
 
 class Experiment(BaseModel):                  # experiments/EXP-<n>/record.json
     id: ExperimentId
@@ -471,7 +473,7 @@ class LeaderboardEntry(BaseModel):            # generated; nobody writes one
     gain: Interval                            # relative gain on the goal metric
     guardrails: dict[MetricName, Interval]
     accuracy: dict[str, Interval]             # per eval: candidate minus baseline, on the held-out split
-    confirmed_on: str                         # "second device" or "same device"
+    confirmed_on: Literal["second device", "same device"]
     rank: int
 
 class Finding(BaseModel):                     # one notebook entry; append-only
@@ -487,7 +489,7 @@ class Finding(BaseModel):                     # one notebook entry; append-only
 Rules that follow from these records:
 
 - **Registration before results.** A campaign's goal, workloads, targets, and protocol version freeze when it starts. Changing any of them makes a new campaign with a new fingerprint. A campaign that tests hundreds of candidates would otherwise promote some on noise alone.
-- **Duplicates.** A candidate whose fingerprint matches an earlier experiment's in the same campaign becomes `duplicate` and links to the original. No device time is spent on it.
+- **Duplicates.** A candidate whose fingerprint matches an earlier experiment's in the same campaign becomes `duplicate`, and `Finished.original` names the first experiment with that fingerprint. No device time is spent on it.
 - **Hashing.** The API hashes every candidate file at submission. Every report records the digest of the hidden inputs that judged it, so a report says exactly which tests it faced without showing them.
 
 ### Experiment status
@@ -2176,13 +2178,13 @@ before the platform layers.
 - [x] Change: tag `v0.2-rl` on the commit before. Remove the annotate and `jsonl` entries from `BUILTINS`, and `Item` and `Completion` from the core. The design and roadmap keep the core sections and point to this page.
 - [x] Result: the core installs and passes CI with no RL code. The research pages still build.
 - [x] Unit: the remaining suite passes. The layering test checks that no core module imports `swiftarena.harness`. `scripts/check_docs.py` passes.
-- [ ] Live: the existing sandbox and serving live jobs pass unchanged. Perf: n/a.
+- [x] Live: the existing sandbox and serving live jobs pass unchanged. Perf: n/a.
 
 ### H.1 Domain records
-- [ ] Files: `swiftarena/harness/{__init__,model,campaign}.py`, `swiftarena/components.py`, tests.
-- [ ] Change: the records in [Domain model](#domain-model), `campaign.yaml` loading, candidate fingerprints, the duplicate rule, the frozen goal, and an allowlist mode in `build` that accepts registry names only.
-- [ ] Result: a campaign file parses into typed records, or fails with an error that names the field.
-- [ ] Unit: every record round-trips through JSON. An empty `ConfigCandidate` and a `KernelCandidate` without ops are refused. Changing the goal changes the campaign fingerprint, and changing the budget doesn't. `build` in allowlist mode refuses an import path. Live: n/a. Perf: n/a.
+- [x] Files: `swiftarena/harness/{__init__,model,campaign}.py`, `swiftarena/components.py`, `swiftarena/errors.py`, tests.
+- [x] Change: the records in [Domain model](#domain-model), `campaign.yaml` loading, candidate fingerprints, the duplicate rule, the frozen goal, and an allowlist mode in `build` that accepts registry names only.
+- [x] Result: a campaign file parses into typed records, or fails with an error that names the field.
+- [x] Unit: every record round-trips through JSON. An empty `ConfigCandidate` and a `KernelCandidate` without ops are refused. Changing the goal changes the campaign fingerprint, and changing the budget doesn't. `build` in allowlist mode refuses an import path. Live: n/a. Perf: n/a.
 
 ### H.2 Executor, evaluator, and runner
 - [ ] Files: `swiftarena/harness/executors/{base,docker}.py`, `swiftarena/harness/artifacts/{base,file,memory}.py`, `swiftarena/harness/worker.py`, `swiftarena/testing/{executor,contracts/executor,contracts/artifacts}.py`, golden manifests, tests.

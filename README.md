@@ -33,7 +33,7 @@ SwiftArena is under construction. The
 [architecture](https://yasho191.github.io/SwiftArena/architecture/) shows the
 target design, and the [harness design](https://yasho191.github.io/SwiftArena/harness/)
 holds its interfaces and roadmap. What works today is the core the harness
-builds on:
+builds on, and the harness's first layer:
 
 - Untrusted code in `DockerSandbox`, with no network, a read-only root, and
   CPU, memory, and time limits, on a local Docker host or one you reach over
@@ -43,6 +43,10 @@ builds on:
   anonymous request is refused, a keyed structured call works, and an
   [AIPerf](https://github.com/ai-dynamo/aiperf) benchmark meets the entry's
   recorded baseline.
+- Campaign records in `swiftarena.harness`. `load_campaign` parses a
+  `campaign.yaml` into frozen, typed records or names the field that is wrong.
+  Campaigns and candidates are fingerprinted, a started campaign refuses a
+  change to what it registered, and a repeated candidate becomes `duplicate`.
 <!-- --8<-- [end:intro] -->
 
 ## Install

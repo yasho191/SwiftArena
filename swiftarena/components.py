@@ -58,11 +58,15 @@ def spec_of(
     )
 
 
-def build(spec: ComponentSpec) -> Any:
-    """Construct a spec's component, importing the modules it names; build only trusted specs."""
+def build(spec: ComponentSpec, *, registry_only: bool = False) -> Any:
+    """Construct a spec's component; `registry_only` refuses import paths, here and nested."""
+    if registry_only and (spec.type not in BUILTINS or spec.type == "import"):
+        raise ValueError(
+            f"{spec.type!r} is not a registry name, and only registry names may be built"
+        )
     target = resolve(BUILTINS.get(spec.type, spec.type))
-    params = {key: _decode(value) for key, value in spec.params.items()}
-    runtime = {key: _decode(value) for key, value in spec.runtime.items()}
+    params = {key: _decode(value, registry_only) for key, value in spec.params.items()}
+    runtime = {key: _decode(value, registry_only) for key, value in spec.runtime.items()}
     component = target(**params, **runtime)
     version = getattr(component, "version", None)
     if spec.version is not None and version != spec.version:
@@ -101,13 +105,13 @@ def _encode(value: object) -> JsonValue:
     return cast(JsonValue, value)
 
 
-def _decode(value: JsonValue) -> Any:
+def _decode(value: JsonValue, registry_only: bool) -> Any:
     if isinstance(value, dict):
         if _is_spec(value):
-            return build(ComponentSpec.model_validate(value))
-        return {key: _decode(item) for key, item in value.items()}
+            return build(ComponentSpec.model_validate(value), registry_only=registry_only)
+        return {key: _decode(item, registry_only) for key, item in value.items()}
     if isinstance(value, list):
-        return [_decode(item) for item in value]
+        return [_decode(item, registry_only) for item in value]
     return value
 
 
