@@ -248,18 +248,16 @@ class ArtifactRef(BaseModel):                 # one object in the ArtifactStore
     audience: Audience
     key: str | None = None                    # set for a task's evidence, under evaluators/<campaign>/evidence/; see Results in S3
 
-class ModelRef(BaseModel):
+class ModelRef(BaseModel):                    # served in the precision its weights are stored in
     repo: str                                 # Hugging Face repo, such as "meta-llama/Llama-3.1-8B-Instruct"
     revision: str                             # a commit hash, never a branch
-    dtype: Literal["bfloat16", "float16"]
 
 LatencyMetric = Literal["ttft_p50_ms", "ttft_p99_ms", "itl_p50_ms", "itl_p99_ms", "latency_p99_ms"]
 
-class HuggingFaceDataset(BaseModel):          # a Hugging Face dataset, pinned
+class HuggingFaceDataset(BaseModel):          # a Hugging Face dataset, pinned; its card records its license
     source: Literal["huggingface"] = "huggingface"
     repo: str                                 # "openai/gsm8k"; owner/name
     revision: str                             # a commit hash, never a branch
-    license: str                              # an SPDX id, shown on every report
 
 DatasetRef = HuggingFaceDataset               # later a union chosen by `source`; a missing source stays "huggingface"
 
@@ -301,18 +299,19 @@ class Workload(BaseModel):                    # the shape of every request; the 
     warmup_requests: int = 100                # run before each load point, measured by nothing
     requests_per_point: int = 1000            # at least 100: each load point's measured requests
 
-class Hardware(BaseModel):                    # the devices candidates run on; every candidate uses the same
-    name: TargetName                          # "h100"; labels report keys and the leaderboard
-    kind: Literal["nvidia", "neuron"]
-    device: str                               # the device model nodes advertise, such as "NVIDIA-H100-80GB-HBM3"
-    devices: int = 1                          # accelerators one engine uses
-    usd_per_hour: Decimal                     # what those devices cost to run; turns capacity into cost per token
+AcceleratorType = Literal["A10G", "L4", "L40S", "A100", "H100", "H200", "B200", "Trainium", "Trainium2", "Inferentia2"]
+
+class Hardware(BaseModel):                    # what candidates run on; every candidate uses the same
+    accelerator: AcceleratorType              # "H100"; names the maker, and labels report keys and the leaderboard as "h100"
+    instance: str                             # the EC2 instance type, such as "p5.48xlarge"; its family must carry that maker
+    accelerators: int = 1                     # how many of the instance's accelerators one engine uses
+    usd_per_hour: Decimal                     # what those accelerators cost: instance price x accelerators / instance total
 
 class Engine(BaseModel):                      # the pinned baseline, run at its own defaults
-    kind: Literal["vllm", "vllm-neuron"]      # vllm on nvidia hardware, vllm-neuron on neuron
-    image: str                                # pinned by digest, as sandbox images are
-    source: str                               # the engine's git commit inside the image
-    # no flags and no environment: candidates change those; the baseline is the engine as released
+    kind: Literal["vllm", "vllm-neuron"]      # vllm on NVIDIA accelerators, vllm-neuron on Neuron ones
+    image: str                                # pinned by digest, from any registry, such as Docker Hub or ECR
+    # no flags and no environment: candidates change those; the baseline is the engine as released.
+    # Its source commit is read from the image when the baseline is measured: Baseline.engine_commit
 
 class Researcher(BaseModel):                  # one coding agent; its id is researcher-<n>, in list order
     agent: Literal["claude-code", "codex"]
@@ -361,6 +360,7 @@ class Baseline(BaseModel):                    # baseline/<target>/
     campaign: CampaignId
     target: TargetName
     engine: Engine
+    engine_commit: str                        # the engine's git commit, read from the image; patches apply against it
     noise: list[NoiseBar]                     # one per benchmark device and metric
     profile: ArtifactRef                      # op shares of step time, per workload; audience "campaign"
     references: ArtifactRef                   # held-out prompts, greedy outputs, logprobs, eval scores; audience "evaluator"
@@ -419,7 +419,7 @@ class KernelCandidate(BaseModel):             # a replacement for one or more op
 
 class PatchCandidate(BaseModel):              # a change to the engine itself
     kind: Literal["patch"]
-    diff: ArtifactRef                         # a git diff against Engine.source
+    diff: ArtifactRef                         # a git diff against the baseline's engine_commit
     ops: list[str] = []
     config: ConfigChange = ConfigChange()
 
@@ -2071,7 +2071,7 @@ events, which the API reads from the Kubernetes API.
 |---|---|---|
 | Campaigns | state, device hours and model spend used, the best verified gain | create from YAML or a form, set budgets, start, pause, stop |
 | Campaign | goal, datasets, baselines with their noise bars, researchers, a live stage queue | pick datasets before start, with the defaults preselected; add a researcher before start; export |
-| Datasets | the Hugging Face datasets the team's campaigns use, each with its license, revision, and those campaigns | |
+| Datasets | the Hugging Face datasets the team's campaigns use, each with its revision, the license from its card, and those campaigns | |
 | Researchers and sessions | each session's state, tokens, device time, plugins loaded and skipped, and live log | end a session |
 | Plugins | pushed plugins by name and digest, their components, and the campaigns that use them | push a plugin, attach one to a researcher before start |
 | Experiments | a table with filters by status, researcher, and kind; a lineage graph | cancel; accept or reject a `held` experiment |
@@ -2091,18 +2091,18 @@ under a chat trace, without hurting latency or accuracy.
 ```yaml
 team: inference
 name: llama8b-chat
-model: {repo: meta-llama/Llama-3.1-8B-Instruct, revision: <commit>, dtype: bfloat16}
+model: {repo: meta-llama/Llama-3.1-8B-Instruct, revision: <commit>}
 goal:
   slo: {kind: latency, slos: {ttft_p99_ms: 500, itl_p99_ms: 50}}
   min_effect: 0.03
   accuracy:                       # empty would select the defaults
-    - {dataset: {repo: openai/gsm8k, revision: <commit>, license: MIT},
+    - {dataset: {repo: openai/gsm8k, revision: <commit>},
        benchmark: gsm8k, mode: lossless}
-    - {dataset: {repo: TIGER-Lab/MMLU-Pro, revision: <commit>, license: MIT},
+    - {dataset: {repo: TIGER-Lab/MMLU-Pro, revision: <commit>},
        benchmark: mmlu_pro, mode: lossless}
 workload: {name: chat-1k-256, input_tokens: 1024, output_tokens: 256}
-hardware: {name: h100, kind: nvidia, device: NVIDIA-H100-80GB-HBM3, usd_per_hour: "6.88"}
-engine: {kind: vllm, image: "vllm/vllm-openai:v0.35.0@sha256:<digest>", source: <commit>}
+hardware: {accelerator: H100, instance: p5.48xlarge, accelerators: 1, usd_per_hour: "6.88"}
+engine: {kind: vllm, image: "vllm/vllm-openai:v0.35.0@sha256:<digest>"}
 researchers:
   - {agent: claude-code, model: <bedrock model>, usd: "150.00",
      instructions: "Owns the MoE and activation kernels: profile them, then write faster Triton ones."}

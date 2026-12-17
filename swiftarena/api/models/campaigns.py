@@ -5,6 +5,7 @@ from typing import Any, Self
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, NonNegativeInt, model_validator
 
 from swiftarena.harness.model import (
+    AcceleratorType,
     Budget,
     CampaignDefinition,
     CampaignId,
@@ -16,7 +17,6 @@ from swiftarena.harness.model import (
     ModelRef,
     PluginChoice,
     Researcher,
-    TargetName,
     TeamId,
     Workload,
 )
@@ -81,6 +81,6 @@ class CampaignSummary(BaseModel):
     team: TeamId
     name: str
     state: CampaignState
-    hardware: TargetName
+    accelerator: AcceleratorType
     created_at: AwareDatetime
     started_at: AwareDatetime | None

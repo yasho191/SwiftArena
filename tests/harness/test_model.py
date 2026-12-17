@@ -50,8 +50,8 @@ from swiftarena.harness import (
 )
 
 IMAGE = "vllm/vllm-openai:v0.35.0@sha256:" + "ab" * 32
-ENGINE = Engine(kind="vllm", image=IMAGE, source=COMMIT)
-GSM8K = DatasetRef(repo="openai/gsm8k", revision=COMMIT, license="MIT")
+ENGINE = Engine(kind="vllm", image=IMAGE)
+GSM8K = DatasetRef(repo="openai/gsm8k", revision=COMMIT)
 KERNEL = KernelCandidate(
     kind="kernel", ops=["SiluAndMul"], language="triton", package=artifact("b")
 )
@@ -91,6 +91,7 @@ def records(campaign: Campaign) -> list[BaseModel]:
             campaign=campaign.id,
             target=TARGET,
             engine=ENGINE,
+            engine_commit=COMMIT,
             noise=[
                 NoiseBar(
                     device_uuid="GPU-1",
@@ -303,8 +304,14 @@ def test_a_workload_is_only_the_shape_of_its_requests(field: str) -> None:
 
 @pytest.mark.parametrize(
     ("field", "value"),
-    [("repo", "gsm8k"), ("repo", "../etc/x"), ("revision", "main"), ("source", "upload")],
-    ids=["no-owner", "path", "branch", "unknown-source"],
+    [
+        ("repo", "gsm8k"),
+        ("repo", "../etc/x"),
+        ("revision", "main"),
+        ("source", "upload"),
+        ("license", "MIT"),
+    ],
+    ids=["no-owner", "path", "branch", "unknown-source", "license"],
 )
 def test_a_dataset_is_a_hugging_face_repo_at_a_commit(field: str, value: str) -> None:
     with pytest.raises(ValidationError, match=field):
@@ -317,6 +324,11 @@ def test_a_dataset_without_a_source_is_a_hugging_face_dataset() -> None:
 
     assert DatasetRef.model_validate(fields) == GSM8K
     assert GSM8K.source == "huggingface"
+
+
+def test_a_model_sets_no_serving_dtype(campaign: Campaign) -> None:
+    with pytest.raises(ValidationError, match="dtype"):
+        campaign.model.model_validate({**campaign.model.model_dump(), "dtype": "bfloat16"})
 
 
 def test_a_model_repo_names_its_owner(campaign: Campaign) -> None:
@@ -372,9 +384,50 @@ def test_a_throughput_goal_minimizes_one_latency_at_its_rate() -> None:
     assert goal.slo == ThroughputSlo(kind="throughput", request_rate=8, minimize="itl_p99_ms")
 
 
+@pytest.mark.parametrize(
+    ("accelerator", "instance", "kind"),
+    [
+        ("H100", "p5.48xlarge", "nvidia"),
+        ("A100", "p4d.24xlarge", "nvidia"),
+        ("L40S", "g6e.xlarge", "nvidia"),
+        ("Trainium2", "trn2.48xlarge", "neuron"),
+        ("Inferentia2", "inf2.xlarge", "neuron"),
+    ],
+)
+def test_the_accelerator_names_its_maker(accelerator: str, instance: str, kind: str) -> None:
+    hardware = Hardware.model_validate(
+        {"accelerator": accelerator, "instance": instance, "usd_per_hour": "1"}
+    )
+
+    assert (hardware.kind, hardware.label) == (kind, accelerator.lower())
+
+
+@pytest.mark.parametrize("instance", ["m5.large", "c7i.4xlarge", "p5", "NVIDIA-H100-80GB-HBM3"])
+def test_the_instance_is_an_accelerated_ec2_type(instance: str) -> None:
+    with pytest.raises(ValidationError, match="not an EC2 GPU or Trainium instance type"):
+        Hardware(accelerator="H100", instance=instance, usd_per_hour=Decimal("1"))
+
+
+@pytest.mark.parametrize(
+    ("accelerator", "instance"), [("H100", "trn2.48xlarge"), ("Trainium2", "p5.48xlarge")]
+)
+def test_the_instance_carries_the_accelerators_maker(accelerator: str, instance: str) -> None:
+    with pytest.raises(ValidationError, match="doesn't carry"):
+        Hardware.model_validate(
+            {"accelerator": accelerator, "instance": instance, "usd_per_hour": "1"}
+        )
+
+
+def test_an_unknown_accelerator_is_refused() -> None:
+    with pytest.raises(ValidationError, match="accelerator"):
+        Hardware.model_validate(
+            {"accelerator": "TPUv5", "instance": "p5.48xlarge", "usd_per_hour": "1"}
+        )
+
+
 def test_a_target_has_a_positive_price() -> None:
     with pytest.raises(ValidationError, match="usd_per_hour"):
-        Hardware(name=TARGET, kind="nvidia", device="H100", usd_per_hour=Decimal("0"))
+        Hardware(accelerator="H100", instance="p5.48xlarge", usd_per_hour=Decimal("0"))
 
 
 @pytest.mark.parametrize(
@@ -382,9 +435,8 @@ def test_a_target_has_a_positive_price() -> None:
     [
         ("image", "vllm/vllm-openai:v0.35.0"),
         ("image", "vllm/vllm-openai@sha256:short"),
-        ("source", "main"),
     ],
-    ids=["tag-only", "bad-digest", "branch"],
+    ids=["tag-only", "bad-digest"],
 )
 def test_an_engine_is_pinned(field: str, value: str) -> None:
     with pytest.raises(ValidationError, match=field):
@@ -419,13 +471,17 @@ def test_an_interval_is_ordered() -> None:
 
 
 def test_the_engine_suits_the_hardware(campaign: Campaign) -> None:
-    neuron = {**campaign.hardware.model_dump(), "kind": "neuron", "device": "Trainium2"}
+    neuron = {
+        **campaign.hardware.model_dump(),
+        "accelerator": "Trainium2",
+        "instance": "trn2.48xlarge",
+    }
 
     with pytest.raises(ValidationError, match=r"engine\.kind: neuron hardware runs vllm-neuron"):
         Campaign.model_validate({**campaign.model_dump(), "hardware": neuron})
 
 
-@pytest.mark.parametrize("field", ["flags", "env"])
+@pytest.mark.parametrize("field", ["flags", "env", "source"])
 def test_a_campaign_cant_configure_the_baseline_engine(field: str) -> None:
     with pytest.raises(ValidationError, match=field):
         Engine.model_validate({**ENGINE.model_dump(), field: {"max-model-len": 4096}})

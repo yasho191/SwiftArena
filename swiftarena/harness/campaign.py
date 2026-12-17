@@ -1,5 +1,6 @@
 """Campaign files, and the rules that hold a campaign to what it registered."""
 
+import re
 import secrets
 import time
 from collections.abc import Iterable, Sequence
@@ -25,6 +26,8 @@ from swiftarena.harness.model import (
 )
 
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+# A validator that spans fields names the field it faults at the start of its message.
+_PREFIXED = re.compile(r"(?P<field>[A-Za-z_][\w.]*): (?P<message>.+)", re.DOTALL)
 
 
 def new_campaign_id() -> CampaignId:
@@ -140,7 +143,12 @@ def describe(error: ValidationError) -> str:
     """Every problem in `error`, each led by the dotted path of its field."""
     problems = []
     for item in error.errors():
-        where = ".".join(str(part) for part in item["loc"])
+        location = [str(part) for part in item["loc"]]
         message = item["msg"].removeprefix("Value error, ")
+        prefixed = _PREFIXED.fullmatch(message)
+        if prefixed:
+            location.append(prefixed["field"])
+            message = prefixed["message"]
+        where = ".".join(location)
         problems.append(f"{where}: {message}" if where else message)
     return "; ".join(problems)

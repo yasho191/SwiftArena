@@ -191,7 +191,7 @@ async def test_the_list_holds_only_campaigns_the_caller_may_read(
     listed = (await api.get("/v1/campaigns", headers=as_("viewer"))).json()
 
     assert [item["id"] for item in listed["items"]] == [mine["id"]]
-    assert listed["items"][0]["hardware"] == "h100"
+    assert listed["items"][0]["accelerator"] == "H100"
 
 
 async def test_the_list_pages_with_a_cursor_and_filters_by_state(api: httpx2.AsyncClient) -> None:

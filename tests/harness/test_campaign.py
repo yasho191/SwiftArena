@@ -101,7 +101,10 @@ def test_campaign_ids_sort_by_creation_time(monkeypatch: pytest.MonkeyPatch) -> 
         ({"workload__input_tokens": 0}, "workload.input_tokens"),
         ({"workload__request_rate": 4}, "workload.request_rate"),
         ({"hardware__usd_per_hour": "-1"}, "hardware.usd_per_hour"),
-        ({"hardware__devices": 0}, "hardware.devices"),
+        ({"hardware__accelerators": 0}, "hardware.accelerators"),
+        ({"hardware__instance": "m5.large"}, "hardware.instance"),
+        ({"hardware__kind": "nvidia"}, "hardware.kind"),
+        ({"hardware__accelerator": "Trainium2"}, "doesn't carry Trainium2"),
         ({"engine__image": "vllm/vllm-openai:latest"}, "engine.image"),
         ({"engine__flags": {"max-model-len": 4096}}, "engine.flags"),
         ({"target": {}}, "target"),
@@ -180,15 +183,17 @@ def test_what_the_campaign_registered_is_frozen_once_it_starts(
 ) -> None:
     changed: dict[str, Any] = {
         "workload": campaign.workload.model_copy(update={"requests_per_point": 2000}),
-        "hardware": campaign.hardware.model_copy(update={"devices": 2}),
-        "engine": campaign.engine.model_copy(update={"source": "f" * 40}),
+        "hardware": campaign.hardware.model_copy(update={"accelerators": 2}),
+        "engine": campaign.engine.model_copy(
+            update={"image": "vllm/vllm-openai@sha256:" + "e" * 64}
+        ),
         "researchers": [
             campaign.researchers[0].model_copy(update={"instructions": "other"}),
             *campaign.researchers[1:],
         ],
         "plugin": "none",
         "evaluator": "2",
-        "model": campaign.model.model_copy(update={"dtype": "float16"}),
+        "model": campaign.model.model_copy(update={"revision": "f" * 40}),
     }
 
     with pytest.raises(CampaignFrozenError, match=f"{field}: frozen") as raised:

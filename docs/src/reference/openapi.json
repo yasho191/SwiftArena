@@ -329,13 +329,25 @@
       "CampaignSummary": {
         "description": "One campaign in a list.",
         "properties": {
+          "accelerator": {
+            "enum": [
+              "A10G",
+              "L4",
+              "L40S",
+              "A100",
+              "H100",
+              "H200",
+              "B200",
+              "Trainium",
+              "Trainium2",
+              "Inferentia2"
+            ],
+            "title": "Accelerator",
+            "type": "string"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
-            "type": "string"
-          },
-          "hardware": {
-            "title": "Hardware",
             "type": "string"
           },
           "id": {
@@ -381,7 +393,7 @@
           "team",
           "name",
           "state",
-          "hardware",
+          "accelerator",
           "created_at",
           "started_at"
         ],
@@ -502,7 +514,7 @@
       },
       "Engine": {
         "additionalProperties": false,
-        "description": "The pinned baseline engine, run with its own defaults: no campaign sets its flags.\n\nCandidates change flags; the baseline they're measured against is the engine as released,\nso a win can't come from a baseline configured to lose.",
+        "description": "The pinned baseline engine, run with its own defaults: no campaign sets its flags.\n\n`image` is pinned by digest, from any registry, such as Docker Hub or ECR. The engine's\nsource commit is read from the image when the baseline is measured, and recorded with it.\nCandidates change flags; the baseline they're measured against is the engine as released,\nso a win can't come from a baseline configured to lose.",
         "properties": {
           "image": {
             "pattern": "^[^@\\s]+@sha256:[0-9a-f]{64}$",
@@ -516,17 +528,11 @@
             ],
             "title": "Kind",
             "type": "string"
-          },
-          "source": {
-            "pattern": "^[0-9a-f]{40}$",
-            "title": "Source",
-            "type": "string"
           }
         },
         "required": [
           "kind",
-          "image",
-          "source"
+          "image"
         ],
         "title": "Engine",
         "type": "object"
@@ -604,30 +610,36 @@
       },
       "Hardware-Input": {
         "additionalProperties": false,
-        "description": "The devices a campaign's candidates run on; every candidate uses the same ones.\n\n`name` labels results, in report keys and on the leaderboard. `usd_per_hour` is what the\ndevices cost to run, which turns capacity into the cost per 1M output tokens that ranks\nthe leaderboard.",
+        "description": "What a campaign's candidates run on: an accelerator type, the EC2 instance type that\ncarries it, and how many accelerators one engine uses; every candidate uses the same.\n\n`usd_per_hour` is what those accelerators cost: the instance's price times\n`accelerators` over the instance's total. It turns capacity into the cost per 1M output\ntokens that ranks the leaderboard.",
         "properties": {
-          "device": {
-            "minLength": 1,
-            "title": "Device",
+          "accelerator": {
+            "enum": [
+              "A10G",
+              "L4",
+              "L40S",
+              "A100",
+              "H100",
+              "H200",
+              "B200",
+              "Trainium",
+              "Trainium2",
+              "Inferentia2"
+            ],
+            "title": "Accelerator",
             "type": "string"
           },
-          "devices": {
+          "accelerators": {
             "default": 1,
             "exclusiveMinimum": 0.0,
-            "title": "Devices",
+            "title": "Accelerators",
             "type": "integer"
           },
-          "kind": {
-            "enum": [
-              "nvidia",
-              "neuron"
+          "instance": {
+            "examples": [
+              "p5.48xlarge",
+              "trn2.48xlarge"
             ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "name": {
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
-            "title": "Name",
+            "title": "Instance",
             "type": "string"
           },
           "usd_per_hour": {
@@ -644,9 +656,8 @@
           }
         },
         "required": [
-          "name",
-          "kind",
-          "device",
+          "accelerator",
+          "instance",
           "usd_per_hour"
         ],
         "title": "Hardware",
@@ -654,30 +665,36 @@
       },
       "Hardware-Output": {
         "additionalProperties": false,
-        "description": "The devices a campaign's candidates run on; every candidate uses the same ones.\n\n`name` labels results, in report keys and on the leaderboard. `usd_per_hour` is what the\ndevices cost to run, which turns capacity into the cost per 1M output tokens that ranks\nthe leaderboard.",
+        "description": "What a campaign's candidates run on: an accelerator type, the EC2 instance type that\ncarries it, and how many accelerators one engine uses; every candidate uses the same.\n\n`usd_per_hour` is what those accelerators cost: the instance's price times\n`accelerators` over the instance's total. It turns capacity into the cost per 1M output\ntokens that ranks the leaderboard.",
         "properties": {
-          "device": {
-            "minLength": 1,
-            "title": "Device",
+          "accelerator": {
+            "enum": [
+              "A10G",
+              "L4",
+              "L40S",
+              "A100",
+              "H100",
+              "H200",
+              "B200",
+              "Trainium",
+              "Trainium2",
+              "Inferentia2"
+            ],
+            "title": "Accelerator",
             "type": "string"
           },
-          "devices": {
+          "accelerators": {
             "default": 1,
             "exclusiveMinimum": 0.0,
-            "title": "Devices",
+            "title": "Accelerators",
             "type": "integer"
           },
-          "kind": {
-            "enum": [
-              "nvidia",
-              "neuron"
+          "instance": {
+            "examples": [
+              "p5.48xlarge",
+              "trn2.48xlarge"
             ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "name": {
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
-            "title": "Name",
+            "title": "Instance",
             "type": "string"
           },
           "usd_per_hour": {
@@ -686,9 +703,8 @@
           }
         },
         "required": [
-          "name",
-          "kind",
-          "device",
+          "accelerator",
+          "instance",
           "usd_per_hour"
         ],
         "title": "Hardware",
@@ -696,13 +712,8 @@
       },
       "HuggingFaceDataset": {
         "additionalProperties": false,
-        "description": "A Hugging Face dataset at a pinned commit, with its license.",
+        "description": "A Hugging Face dataset at a pinned commit; its card on the Hub records its license.",
         "properties": {
-          "license": {
-            "minLength": 1,
-            "title": "License",
-            "type": "string"
-          },
           "repo": {
             "pattern": "^[A-Za-z0-9][\\w.-]*/[A-Za-z0-9][\\w.-]*$",
             "title": "Repo",
@@ -722,8 +733,7 @@
         },
         "required": [
           "repo",
-          "revision",
-          "license"
+          "revision"
         ],
         "title": "HuggingFaceDataset",
         "type": "object"
@@ -785,16 +795,8 @@
       },
       "ModelRef": {
         "additionalProperties": false,
-        "description": "A Hugging Face model at a pinned commit.",
+        "description": "A Hugging Face model at a pinned commit, served in the precision its weights use.",
         "properties": {
-          "dtype": {
-            "enum": [
-              "bfloat16",
-              "float16"
-            ],
-            "title": "Dtype",
-            "type": "string"
-          },
           "repo": {
             "pattern": "^[A-Za-z0-9][\\w.-]*/[A-Za-z0-9][\\w.-]*$",
             "title": "Repo",
@@ -808,8 +810,7 @@
         },
         "required": [
           "repo",
-          "revision",
-          "dtype"
+          "revision"
         ],
         "title": "ModelRef",
         "type": "object"
