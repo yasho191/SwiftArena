@@ -13,12 +13,6 @@ from swiftarena.records import Record
 AccuracyBenchmark = Literal["gsm8k", "math_500", "mmlu", "mmlu_pro", "hellaswag", "bigbench"]
 
 
-class Evaluator(Record):
-    """What a campaign chooses of its evaluation: the accuracy eval every candidate runs."""
-
-    accuracy: AccuracyBenchmark = "gsm8k"
-
-
 class EvaluatorRules(Record):
     """The rules every campaign is judged by; a campaign sets only its goal, the SLO.
 

@@ -45,8 +45,17 @@
             "$ref": "#/components/schemas/Engine"
           },
           "evaluator": {
-            "$ref": "#/components/schemas/Evaluator",
-            "description": "What the campaign is judged on; frozen at start."
+            "description": "The AIPerf accuracy benchmark every candidate runs; frozen at start.",
+            "enum": [
+              "gsm8k",
+              "math_500",
+              "mmlu",
+              "mmlu_pro",
+              "hellaswag",
+              "bigbench"
+            ],
+            "title": "Evaluator",
+            "type": "string"
           },
           "fingerprint": {
             "description": "Hash of all but id, team, name, and budget.",
@@ -187,10 +196,18 @@
             "$ref": "#/components/schemas/Engine"
           },
           "evaluator": {
-            "$ref": "#/components/schemas/Evaluator",
-            "default": {
-              "accuracy": "gsm8k"
-            }
+            "default": "gsm8k",
+            "description": "The AIPerf accuracy benchmark every candidate runs.",
+            "enum": [
+              "gsm8k",
+              "math_500",
+              "mmlu",
+              "mmlu_pro",
+              "hellaswag",
+              "bigbench"
+            ],
+            "title": "Evaluator",
+            "type": "string"
           },
           "goal": {
             "discriminator": {
@@ -368,12 +385,21 @@
           "evaluator": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Evaluator"
+                "enum": [
+                  "gsm8k",
+                  "math_500",
+                  "mmlu",
+                  "mmlu_pro",
+                  "hellaswag",
+                  "bigbench"
+                ],
+                "type": "string"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Evaluator"
           },
           "goal": {
             "anyOf": [
@@ -501,27 +527,6 @@
           "image"
         ],
         "title": "Engine",
-        "type": "object"
-      },
-      "Evaluator": {
-        "additionalProperties": false,
-        "description": "What a campaign chooses of its evaluation: the accuracy eval every candidate runs.",
-        "properties": {
-          "accuracy": {
-            "default": "gsm8k",
-            "enum": [
-              "gsm8k",
-              "math_500",
-              "mmlu",
-              "mmlu_pro",
-              "hellaswag",
-              "bigbench"
-            ],
-            "title": "Accuracy",
-            "type": "string"
-          }
-        },
-        "title": "Evaluator",
         "type": "object"
       },
       "FieldError": {

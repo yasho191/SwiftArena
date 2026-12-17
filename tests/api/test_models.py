@@ -7,7 +7,6 @@ from samples import definition
 
 from swiftarena.api.models import Campaign, CampaignCreate, CampaignUpdate, Page, Problem
 from swiftarena.campaigns import CampaignDefinition
-from swiftarena.evaluators import Evaluator
 
 NOW = datetime(2026, 12, 17, 9, 30, tzinfo=UTC)
 
@@ -30,11 +29,11 @@ def test_a_campaign_picks_its_accuracy_eval_from_the_supported_benchmarks(accura
     body = definition()
     del body["evaluator"]
 
-    assert CampaignCreate.model_validate(body).evaluator == Evaluator(accuracy="gsm8k")
-    with pytest.raises(ValidationError, match=r"evaluator\.accuracy"):
-        CampaignCreate.model_validate({**body, "evaluator": {"accuracy": accuracy}})
-    with pytest.raises(ValidationError, match=r"evaluator\.accuracy"):
-        CampaignUpdate.model_validate({"evaluator": {"accuracy": accuracy}})
+    assert CampaignCreate.model_validate(body).evaluator == "gsm8k"
+    with pytest.raises(ValidationError, match="evaluator"):
+        CampaignCreate.model_validate({**body, "evaluator": accuracy})
+    with pytest.raises(ValidationError, match="evaluator"):
+        CampaignUpdate.model_validate({"evaluator": accuracy})
 
 
 def test_a_create_body_names_each_bad_field() -> None:
@@ -76,7 +75,7 @@ def test_the_resource_round_trips_through_json() -> None:
             **definition(),
             "id": "cmp-01JF0000000000000000000000",
             "state": "draft",
-            "evaluator": {"accuracy": "mmlu_pro"},
+            "evaluator": "mmlu_pro",
             "fingerprint": "ab" * 32,
             "revision": 1,
             "created_at": NOW,

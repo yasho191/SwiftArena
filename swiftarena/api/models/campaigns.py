@@ -20,7 +20,7 @@ from swiftarena.campaigns.records import (
     ModelRef,
     Workload,
 )
-from swiftarena.evaluators.rules import Evaluator
+from swiftarena.evaluators.rules import AccuracyBenchmark
 from swiftarena.records import CampaignId, TeamId
 from swiftarena.researchers.records import PluginChoice, Researcher
 from swiftarena.targets.records import AcceleratorType, Engine, Hardware
@@ -47,7 +47,7 @@ class CampaignUpdate(BaseModel):
     engine: Engine | None = None
     researchers: list[Researcher] | None = None
     plugin: PluginChoice | None = None
-    evaluator: Evaluator | None = None
+    evaluator: AccuracyBenchmark | None = None
     budget: Budget | None = None
 
     @model_validator(mode="after")
@@ -67,7 +67,9 @@ class Campaign(CampaignDefinition):
 
     id: CampaignId
     state: CampaignState
-    evaluator: Evaluator = Field(description="What the campaign is judged on; frozen at start.")
+    evaluator: AccuracyBenchmark = Field(
+        description="The AIPerf accuracy benchmark every candidate runs; frozen at start."
+    )
     fingerprint: str = Field(description="Hash of all but id, team, name, and budget.")
     revision: NonNegativeInt = Field(description="Raised by every accepted change; the ETag.")
     created_at: AwareDatetime

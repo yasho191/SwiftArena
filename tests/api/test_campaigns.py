@@ -103,7 +103,7 @@ async def test_create_returns_a_draft_with_its_location_and_etag(api: httpx2.Asy
     assert response.headers["etag"] == '"1"'
     assert (body["state"], body["evaluator"], body["revision"]) == (
         "draft",
-        {"accuracy": "mmlu_pro"},
+        "mmlu_pro",
         1,
     )
     assert body["started_at"] is None
@@ -122,7 +122,7 @@ async def test_create_returns_a_draft_with_its_location_and_etag(api: httpx2.Asy
             "researchers.0.agent",
         ),
         ({"surprise": True}, "surprise"),
-        ({"evaluator": {"accuracy": "aime"}}, "evaluator.accuracy"),
+        ({"evaluator": "aime"}, "evaluator"),
     ],
     ids=["no-slo", "researcher-agent", "unknown", "unknown-evaluator"],
 )

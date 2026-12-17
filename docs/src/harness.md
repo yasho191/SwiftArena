@@ -182,7 +182,7 @@ Hugging Face model at one. An owner's private eval is a private Hugging Face
 dataset, which the staging task fetches with the deployment's Hugging Face
 token. Uploads and other sources come later.
 
-**A campaign picks one accuracy eval, from AIPerf's.** `evaluator.accuracy` names
+**A campaign picks one accuracy eval, from AIPerf's.** `evaluator` names
 one of AIPerf's accuracy benchmarks, `gsm8k` when left out. Each benchmark fixes
 its Hugging Face dataset, split, prompt, few-shot count, and grader, so scores stay
 comparable with the published references, as lm-evaluation-harness tasks do. A
@@ -295,9 +295,6 @@ Goal = LatencyGoal | ThroughputGoal           # the campaign's goal, chosen by `
 
 AccuracyBenchmark = Literal["gsm8k", "math_500", "mmlu", "mmlu_pro", "hellaswag", "bigbench"]
 
-class Evaluator(BaseModel):                   # what a campaign chooses of its evaluation
-    accuracy: AccuracyBenchmark = "gsm8k"     # the one AIPerf accuracy eval every candidate runs
-
 class EvaluatorRules(BaseModel):              # the evaluators' rules, the same for every campaign: RULES
     min_effect: float                         # smallest relative improvement that counts: 0.03
     max_blocks: int                           # at most this many ABBA blocks per candidate: 8; see the e2e stage
@@ -347,7 +344,7 @@ class Campaign(BaseModel):                    # campaign.yaml, with its id
     engine: Engine                            # one per campaign
     researchers: list[Researcher] = []        # empty when only outside proposers submit
     plugin: PluginChoice = "swiftarena"       # loaded by every researcher, after the built-in swiftarena-lab tools
-    evaluator: Evaluator = Evaluator()        # the accuracy eval it is judged on
+    evaluator: AccuracyBenchmark = "gsm8k"    # the AIPerf accuracy benchmark every candidate runs
     budget: Budget
     def fingerprint(self) -> str: ...         # everything above except id, team, name, and budget
 
@@ -2121,7 +2118,7 @@ researchers:
   - {agent: codex, model: <bedrock model>, usd: "100.00",
      instructions: "Owns serving flags and tuned kernel configurations; leaves kernel code alone."}
 plugin: {name: triton-tuning, digest: "sha256:<digest>"}
-evaluator: {accuracy: gsm8k}
+evaluator: gsm8k
 budget: {device_hours: 40}
 ```
 

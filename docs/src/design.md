@@ -611,7 +611,7 @@ swiftarena/
   artifacts/       refs.py, keys.py (ReportKey), base.py (ArtifactStore), file.py, memory.py, testing.py
   researchers/     records.py (Researcher, PluginRef, Session)
   targets/         records.py (Hardware, Engine)
-  evaluators/      rules.py (Evaluator, EvaluatorRules, RULES), records.py (Baseline, StageReport, LeaderboardEntry)
+  evaluators/      rules.py (AccuracyBenchmark, EvaluatorRules, RULES), records.py (Baseline, StageReport, LeaderboardEntry)
   campaigns/       records.py (CampaignDefinition, Campaign), campaign.py (load_campaign, revise_campaign)
   experiments/     records.py (candidates, Experiment), submit.py
   executors/       base.py (Executor, TaskSpec), docker.py (DockerExecutor), frame.py, testing.py

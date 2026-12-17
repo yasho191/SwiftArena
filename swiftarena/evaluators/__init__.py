@@ -14,7 +14,6 @@ from swiftarena.evaluators.records import (
 from swiftarena.evaluators.rules import (
     RULES,
     AccuracyBenchmark,
-    Evaluator,
     EvaluatorRules,
 )
 
@@ -24,7 +23,6 @@ __all__ = [
     "AccuracyEval",
     "Baseline",
     "DatasetRef",
-    "Evaluator",
     "EvaluatorRules",
     "HuggingFaceDataset",
     "Interval",
