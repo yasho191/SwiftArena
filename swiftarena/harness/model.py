@@ -49,6 +49,10 @@ _PinnedImage = Annotated[str, Field(pattern=r"^[^@\s]+@sha256:[0-9a-f]{64}$")]
 _Text = Annotated[str, Field(min_length=1)]
 _Usd = Annotated[Decimal, Field(ge=0, decimal_places=6)]
 
+# The constrained forms of two names, for schemas that reuse the records' rules.
+CampaignName = _Name
+ResearcherName = _ResearcherId
+
 # The version of the evaluators that judges new campaigns; a campaign keeps its own once started.
 EVALUATOR_VERSION = "1"
 
@@ -266,14 +270,9 @@ class Researcher(_Record):
     instructions: _Text
 
 
-class Campaign(_Record):
-    """A campaign: `campaign.yaml` with its id and evaluator version.
+class CampaignDefinition(_Record):
+    """What a campaign's owner writes: `campaign.yaml`, and the body that creates a campaign."""
 
-    The fingerprint covers all but id, team, name, and budget, so changing the goal, the
-    workload, the target, the researchers, the plugin, or the evaluator makes a new campaign.
-    """
-
-    id: _CampaignId
     team: _TeamId
     name: _Name
     model: ModelRef
@@ -283,15 +282,6 @@ class Campaign(_Record):
     researchers: dict[_ResearcherId, Researcher]
     plugin: PluginChoice = "swiftarena"
     budget: Budget
-    evaluator: _Text
-
-    def identity(self) -> dict[str, JsonValue]:
-        """What the fingerprint hashes, by field."""
-        return self.model_dump(mode="json", exclude={"id", "team", "name", "budget"})
-
-    def fingerprint(self) -> str:
-        """Stable hash of `identity`: a changed goal, workload, or target makes a new campaign."""
-        return _digest(self.identity())
 
     @model_validator(mode="after")
     def _budgets_name_researchers(self) -> Self:
@@ -301,6 +291,25 @@ class Campaign(_Record):
                 f"budget.per_researcher: {', '.join(unknown)} is not a researcher of this campaign"
             )
         return self
+
+
+class Campaign(CampaignDefinition):
+    """A campaign: its definition, its id, and the evaluators' version that judges it.
+
+    The fingerprint covers all but id, team, name, and budget, so changing the goal, the
+    workload, the target, the researchers, the plugin, or the evaluator makes a new campaign.
+    """
+
+    id: _CampaignId
+    evaluator: _Text
+
+    def identity(self) -> dict[str, JsonValue]:
+        """What the fingerprint hashes, by field."""
+        return self.model_dump(mode="json", exclude={"id", "team", "name", "budget"})
+
+    def fingerprint(self) -> str:
+        """Stable hash of `identity`: a changed goal, workload, or target makes a new campaign."""
+        return _digest(self.identity())
 
 
 class NoiseBar(_Record):

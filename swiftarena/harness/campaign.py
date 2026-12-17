@@ -8,7 +8,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from swiftarena.errors import CampaignError
+from swiftarena.errors import CampaignError, CampaignFrozenError
 from swiftarena.harness.model import (
     EVALUATOR_VERSION,
     Campaign,
@@ -66,9 +66,10 @@ def revise_campaign(campaign: Campaign, state: CampaignState, **changes: object)
         before, after = campaign.identity(), revised.identity()
         frozen = [field for field in after if after[field] != before[field]]
         if frozen:
-            raise CampaignError(
+            raise CampaignFrozenError(
                 f"{campaign.id}: {', '.join(frozen)}: frozen since the campaign started; "
-                "create a new campaign to change it"
+                "create a new campaign to change it",
+                frozen,
             )
     return revised
 

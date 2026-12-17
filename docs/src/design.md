@@ -17,7 +17,7 @@ keeps it.
 |---|---|---|
 | `swiftarena` | Types, errors, component specs and the registry, connector helpers, sandboxes, serving, and the scripted fakes and contract suites in `swiftarena.testing` | `swiftarena.__all__` |
 | `swiftarena.harness` | Campaign records, `campaign.yaml` loading, and the campaign rules; later steps add the evaluators, executors, and the scheduler | `swiftarena.harness.__all__` |
-| `swiftarena.api` | The HTTP API, above the harness: the task routes that trusted pods call, and `TaskServer`, which serves them on per-pod Unix sockets | `swiftarena.api.__all__` |
+| `swiftarena.api` | The HTTP API, above the harness: the campaign routes with their committed OpenAPI contract, the task routes that trusted pods call, and `TaskServer`, which serves the task routes on per-pod Unix sockets | `swiftarena.api.__all__` |
 
 Dependencies point one way: the API imports the harness, the harness imports the
 core, and no layer imports one above it, not even under `TYPE_CHECKING`. `tests/test_layering.py`
@@ -87,6 +87,7 @@ SwiftArenaError
 │   └── TaskError                retryable = False: a harness task's infrastructure failed
 │       └── TransientTaskError   retryable = True
 ├── CampaignError                a campaign file, revision, or submission breaks a rule; the message names the field
+│   └── CampaignFrozenError      a revision changes what a started campaign registered; `fields` names it
 ├── DeployError                  a deploy or teardown step failed; a failed deploy is torn down
 │   └── GateError                a deployed endpoint failed a gate; `gate` names which one
 └── BenchError                   AIPerf could not serve the bench workload; the bench gate raises it as a GateError
@@ -592,7 +593,7 @@ swiftarena/
   sandboxes/       base.py (Sandbox, Session, Job, Limits, JobResult, OutputCapture), docker.py (DockerSandbox)
   serving/         base.py (DeployTarget, Endpoint, ModelEntry, DeployError, GateError, probe), bench.py (the AIPerf adapter), compose.py (ComposeTarget)
   testing/         ScriptedSandbox, ScriptedResult; serving.py (ScriptedTarget, ScriptedEngine, ScriptedBench); contracts/ with one suite per family (SandboxContract, DeployTargetContract)
-  api/             routes/tasks.py (the task routes), sockets.py (TaskServer)
+  api/             app.py (create_app), models/, routes/campaigns.py, routes/tasks.py, services/ (CampaignService), auth.py, errors.py, sockets.py (TaskServer)
   harness/         model.py (the records, ReportKey), campaign.py (load_campaign, revise_campaign, submit), executors/ (Executor, DockerExecutor), artifacts/ (ArtifactStore, FileArtifactStore, MemoryArtifactStore),
                    frame.py, worker.py, cli.py, testing/ (ScriptedExecutor, ExecutorContract, ArtifactStoreContract); later steps add the evaluators and the scheduler
 ```

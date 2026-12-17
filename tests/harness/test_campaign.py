@@ -9,7 +9,7 @@ import pytest
 import yaml
 from records import CAMPAIGN_FILE, CONFIGS, EXP_1, KERNELS, NOW, flag_change
 
-from swiftarena.errors import CampaignError
+from swiftarena.errors import CampaignError, CampaignFrozenError
 from swiftarena.harness import (
     EVALUATOR_VERSION,
     Budget,
@@ -174,8 +174,10 @@ def test_what_the_campaign_registered_is_frozen_once_it_starts(
         "model": campaign.model.model_copy(update={"dtype": "float16"}),
     }
 
-    with pytest.raises(CampaignError, match=f"{field}: frozen"):
+    with pytest.raises(CampaignFrozenError, match=f"{field}: frozen") as raised:
         revise_campaign(campaign, "running", **{field: changed[field]})
+
+    assert raised.value.fields == [field]
 
 
 def test_a_started_campaign_may_change_its_budget(campaign: Campaign) -> None:

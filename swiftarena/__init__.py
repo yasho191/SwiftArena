@@ -3,6 +3,7 @@ from swiftarena.components import ComponentSpec, build
 from swiftarena.connectors import PerLoop, RetryPolicy
 from swiftarena.errors import (
     CampaignError,
+    CampaignFrozenError,
     ItemError,
     SandboxError,
     SwiftArenaError,
@@ -32,6 +33,7 @@ from swiftarena.types import JsonDict
 
 __all__ = [
     "CampaignError",
+    "CampaignFrozenError",
     "ComponentSpec",
     "ComposeTarget",
     "DeployError",

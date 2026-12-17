@@ -53,3 +53,11 @@ class MissingArtifactError(ArtifactError):
 
 class ManifestError(TaskError):
     """A rendered manifest breaks a pod-class rule, so nothing of the task was created."""
+
+
+class CampaignFrozenError(CampaignError):
+    """A revision changes what a started campaign registered; `fields` names what it changed."""
+
+    def __init__(self, message: str, fields: list[str]) -> None:
+        super().__init__(message)
+        self.fields = fields

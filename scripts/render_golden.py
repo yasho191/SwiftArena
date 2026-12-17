@@ -1,15 +1,17 @@
 """Write the golden files: ComposeTarget's for every infra/models.yaml entry under
-tests/serving/golden, and DockerExecutor's manifests for the golden tasks under
-tests/harness/executors/golden.
+tests/serving/golden, DockerExecutor's manifests for the golden tasks under
+tests/harness/executors/golden, and the API's OpenAPI contract, docs/src/reference/openapi.json.
 
 Run it from the repository root after changing a target or an entry, then review the diff:
 `python scripts/render_golden.py`.
 """
 
+import json
 import shutil
 import sys
 from pathlib import Path
 
+from swiftarena.api import MemoryCampaignService, create_app
 from swiftarena.harness.executors.docker import DockerExecutor
 from swiftarena.serving import load_models
 from swiftarena.serving.compose import ComposeTarget
@@ -19,6 +21,13 @@ GOLDEN = ROOT / "tests" / "serving" / "golden" / "compose"
 EXECUTOR_GOLDEN = ROOT / "tests" / "harness" / "executors" / "golden"
 RUN_DIR = "/srv/swiftarena/run"
 DATA_DIR = "/srv/swiftarena/data"
+OPENAPI = ROOT / "docs" / "src" / "reference" / "openapi.json"
+
+
+def openapi() -> str:
+    """The API's contract, as the golden file holds it."""
+    schema = create_app(MemoryCampaignService()).openapi()
+    return json.dumps(schema, indent=2, sort_keys=True) + "\n"
 
 
 def main() -> int:
@@ -40,6 +49,8 @@ def main() -> int:
             written.parent.mkdir(parents=True, exist_ok=True)
             written.write_text(text, encoding="utf-8")
     print(f"rendered {EXECUTOR_GOLDEN.relative_to(ROOT)}")
+    OPENAPI.write_text(openapi(), encoding="utf-8")
+    print(f"rendered {OPENAPI.relative_to(ROOT)}")
     return 0
 
 
