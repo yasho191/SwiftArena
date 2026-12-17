@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -28,6 +29,7 @@ from swiftarena.harness import (
     Experiment,
     Finding,
     Finished,
+    Goal,
     InProgress,
     Interval,
     KernelCandidate,
@@ -40,7 +42,6 @@ from swiftarena.harness import (
     Session,
     Split,
     StageReport,
-    SyntheticTraffic,
     Target,
     Workload,
     candidate_fingerprint,
@@ -48,9 +49,7 @@ from swiftarena.harness import (
 
 IMAGE = "vllm/vllm-openai:v0.35.0@sha256:" + "ab" * 32
 ENGINE = Engine(kind="vllm", image=IMAGE, source=COMMIT, flags={"max-num-seqs": 256})
-GSM8K = DatasetRef(
-    name="gsm8k", source="catalog", uri="openai/gsm8k", revision=COMMIT, license="MIT"
-)
+GSM8K = DatasetRef(repo="openai/gsm8k", revision=COMMIT, license="MIT")
 KERNEL = KernelCandidate(
     kind="kernel", ops=["SiluAndMul"], language="triton", package=artifact("b")
 )
@@ -82,7 +81,8 @@ def records(campaign: Campaign) -> list[BaseModel]:
         AccuracyEval(dataset=GSM8K, benchmark="gsm8k", mode="bounded", max_drop=0.01, split=split),
         Workload(
             name="short-chat",
-            synthetic=SyntheticTraffic(input_tokens=128, output_tokens=256, request_rate=4, seed=7),
+            input_tokens=128,
+            output_tokens=256,
             warmup_s=10,
             duration_s=120,
         ),
@@ -93,7 +93,6 @@ def records(campaign: Campaign) -> list[BaseModel]:
             noise=[
                 NoiseBar(
                     device_uuid="GPU-1",
-                    metric="output_tokens_per_s",
                     value=0.007,
                     blocks=8,
                     measured_at=NOW,
@@ -147,7 +146,8 @@ def records(campaign: Campaign) -> list[BaseModel]:
             experiment=EXP_3,
             researcher=CONFIGS,
             gain=Interval(estimate=0.05, low=0.03, high=0.07),
-            guardrails={"ttft_p99_ms": Interval(estimate=0.01, low=-0.01, high=0.02)},
+            capacity_rps=Interval(estimate=12.6, low=12.4, high=12.8),
+            usd_per_million_tokens=Interval(estimate=0.59, low=0.58, high=0.60),
             accuracy={"gsm8k": Interval(estimate=0.0, low=0.0, high=0.0)},
             confirmed_on="same device",
             rank=1,
@@ -277,23 +277,63 @@ def test_the_accuracy_margin_fits_the_mode(mode: str, max_drop: float) -> None:
         )
 
 
+@pytest.mark.parametrize("field", ["input_tokens", "output_tokens"])
+def test_a_workloads_lengths_are_positive(field: str) -> None:
+    fields: dict[str, Any] = {
+        "name": "w",
+        "input_tokens": 1,
+        "output_tokens": 1,
+        "warmup_s": 0,
+        "duration_s": 1,
+    }
+    with pytest.raises(ValidationError, match=field):
+        Workload.model_validate({**fields, field: 0})
+
+
+@pytest.mark.parametrize("field", ["request_rate", "concurrency", "dataset"])
+def test_a_workload_is_only_the_shape_of_its_requests(field: str) -> None:
+    fields: dict[str, Any] = {
+        "name": "w",
+        "input_tokens": 1,
+        "output_tokens": 1,
+        "warmup_s": 0,
+        "duration_s": 1,
+    }
+    with pytest.raises(ValidationError, match=field):
+        Workload.model_validate({**fields, field: 1})
+
+
 @pytest.mark.parametrize(
-    "traffic",
-    [
-        {},
-        {"trace_format": "mooncake_trace"},
-        {"dataset": GSM8K},
-        {
-            "dataset": GSM8K,
-            "trace_format": "mooncake_trace",
-            "synthetic": {"input_tokens": 1, "output_tokens": 1, "request_rate": 1, "seed": 0},
-        },
-    ],
-    ids=["neither", "format-only", "dataset-only", "both"],
+    ("field", "value"),
+    [("repo", "gsm8k"), ("repo", "../etc/x"), ("revision", "main"), ("source", "upload")],
+    ids=["no-owner", "path", "branch", "unknown-source"],
 )
-def test_a_workload_has_exactly_one_source_of_traffic(traffic: dict[str, Any]) -> None:
-    with pytest.raises(ValidationError, match="trace"):
-        Workload.model_validate({"name": "w", "warmup_s": 0, "duration_s": 1, **traffic})
+def test_a_dataset_is_a_hugging_face_repo_at_a_commit(field: str, value: str) -> None:
+    with pytest.raises(ValidationError, match=field):
+        DatasetRef.model_validate({**GSM8K.model_dump(), field: value})
+
+
+def test_a_dataset_without_a_source_is_a_hugging_face_dataset() -> None:
+    fields = GSM8K.model_dump()
+    del fields["source"]
+
+    assert DatasetRef.model_validate(fields) == GSM8K
+    assert GSM8K.source == "huggingface"
+
+
+def test_a_model_repo_names_its_owner(campaign: Campaign) -> None:
+    with pytest.raises(ValidationError, match="repo"):
+        campaign.model.model_validate({**campaign.model.model_dump(), "repo": "llama"})
+
+
+def test_a_goal_needs_an_slo() -> None:
+    with pytest.raises(ValidationError, match="slos"):
+        Goal.model_validate({"slos": {}, "min_effect": 0.03})
+
+
+def test_a_target_has_a_positive_price() -> None:
+    with pytest.raises(ValidationError, match="usd_per_hour"):
+        Target(name=TARGET, kind="nvidia", device="H100", usd_per_hour=Decimal("0"), engine=ENGINE)
 
 
 @pytest.mark.parametrize(
@@ -339,22 +379,32 @@ def test_an_interval_is_ordered() -> None:
 
 def test_a_target_runs_the_engine_its_hardware_takes() -> None:
     with pytest.raises(ValidationError, match=r"engine\.kind"):
-        Target(name=TARGET, kind="neuron", device="Trainium2", engine=ENGINE)
-
-
-def test_a_budget_names_only_the_campaigns_researchers(campaign: Campaign) -> None:
-    budget = {**campaign.budget.model_dump(), "per_researcher": {"stranger": {"usd": "1"}}}
-
-    with pytest.raises(ValidationError, match="stranger is not a researcher"):
-        Campaign.model_validate({**campaign.model_dump(), "budget": budget})
+        Target(
+            name=TARGET, kind="neuron", device="Trainium2", usd_per_hour=Decimal("1"), engine=ENGINE
+        )
 
 
 @pytest.mark.parametrize("usd", ["-1", "0.0000001"], ids=["negative", "sub-micro"])
-def test_a_dollar_budget_is_a_non_negative_amount(campaign: Campaign, usd: str) -> None:
-    budget = {**campaign.budget.model_dump(), "usd": usd}
+def test_a_researchers_dollar_cap_is_a_non_negative_amount(campaign: Campaign, usd: str) -> None:
+    researchers = [{**campaign.researchers[0].model_dump(), "usd": usd}]
 
     with pytest.raises(ValidationError, match="usd"):
-        Campaign.model_validate({**campaign.model_dump(), "budget": budget})
+        Campaign.model_validate({**campaign.model_dump(), "researchers": researchers})
+
+
+def test_every_researcher_has_a_dollar_cap(campaign: Campaign) -> None:
+    researcher = campaign.researchers[0].model_dump()
+    del researcher["usd"]
+
+    with pytest.raises(ValidationError, match=r"researchers\.0\.usd"):
+        Campaign.model_validate({**campaign.model_dump(), "researchers": [researcher]})
+
+
+def test_a_campaign_budget_has_no_dollar_total(campaign: Campaign) -> None:
+    with pytest.raises(ValidationError, match=r"budget\.usd"):
+        Campaign.model_validate(
+            {**campaign.model_dump(), "budget": {"device_hours": 1, "usd": "10"}}
+        )
 
 
 def test_the_plugin_is_swiftarenas_unless_another_is_named(campaign: Campaign) -> None:

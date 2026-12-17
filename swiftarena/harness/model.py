@@ -47,25 +47,17 @@ _Commit = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 _Revision = Annotated[str, Field(pattern=r"^(?:[0-9a-f]{40}|sha256:[0-9a-f]{64})$")]
 _PinnedImage = Annotated[str, Field(pattern=r"^[^@\s]+@sha256:[0-9a-f]{64}$")]
 _Text = Annotated[str, Field(min_length=1)]
+_HfRepo = Annotated[str, Field(pattern=r"^[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*$")]
 _Usd = Annotated[Decimal, Field(ge=0, decimal_places=6)]
 
-# The constrained forms of two names, for schemas that reuse the records' rules.
+# The constrained form of a campaign's name, for schemas that reuse the records' rules.
 CampaignName = _Name
-ResearcherName = _ResearcherId
 
 # The version of the evaluators that judges new campaigns; a campaign keeps its own once started.
 EVALUATOR_VERSION = "1"
 
 Audience = Literal["campaign", "evaluator"]
-MetricName = Literal[
-    "output_tokens_per_s",
-    "requests_per_s",
-    "goodput_requests_per_s",
-    "ttft_p50_ms",
-    "ttft_p99_ms",
-    "itl_p50_ms",
-    "itl_p99_ms",
-]
+SloMetric = Literal["ttft_p50_ms", "ttft_p99_ms", "itl_p50_ms", "itl_p99_ms", "latency_p99_ms"]
 CampaignState = Literal[
     "draft", "baselining", "running", "paused", "stopping", "stopped", "finished"
 ]
@@ -112,19 +104,24 @@ def _require_audience(field: str, ref: ArtifactRef | None, audience: Audience) -
 class ModelRef(_Record):
     """A Hugging Face model at a pinned commit."""
 
-    repo: _Text
+    repo: _HfRepo
     revision: _Commit
     dtype: Literal["bfloat16", "float16"]
 
 
-class DatasetRef(_Record):
-    """One dataset, pinned to a commit or a digest, with its license."""
+class HuggingFaceDataset(_Record):
+    """A Hugging Face dataset at a pinned commit, with its license."""
 
-    name: _Name
-    source: Literal["catalog", "huggingface", "upload"]
-    uri: _Text
-    revision: _Revision
+    source: Literal["huggingface"] = "huggingface"
+    repo: _HfRepo
+    revision: _Commit
     license: _Text
+
+
+# Where an accuracy eval's items come from. `source` names the kind; a document without it is
+# a Hugging Face dataset. A new kind is a new record with its own `source`, joined here as a
+# union discriminated on `source` that still reads a missing one as "huggingface".
+DatasetRef = HuggingFaceDataset
 
 
 class Split(_Record):
@@ -160,68 +157,48 @@ class AccuracyEval(_Record):
 
 
 class Goal(_Record):
-    """What a campaign optimizes, registered before any candidate runs and frozen at start."""
+    """What a campaign optimizes, registered before any candidate runs and frozen at start.
 
-    metric: MetricName
+    The measured metric is fixed: capacity, the highest request rate at which the engine meets
+    every SLO on the workload. On the campaign's one target, a higher capacity is a lower cost
+    per token, so the cheapest result and the fastest are the same result.
+    """
+
+    slos: dict[SloMetric, PositiveFloat] = Field(min_length=1)
     min_effect: PositiveFloat
-    guardrails: dict[MetricName, NonNegativeFloat] = {}
-    slos: dict[str, PositiveFloat] = {}
     accuracy: list[AccuracyEval] = []
     max_blocks: PositiveInt = 8
 
     @field_validator("accuracy")
     @classmethod
     def _evals_are_distinct(cls, evals: list[AccuracyEval]) -> list[AccuracyEval]:
-        if repeated := _repeated(entry.dataset.name for entry in evals):
+        if repeated := _repeated(entry.dataset.repo for entry in evals):
             raise ValueError(f"more than one eval on {repeated}")
         return evals
 
 
-class SyntheticTraffic(_Record):
-    """AIPerf's synthetic prompts at Poisson arrivals, seeded the same for both sides."""
-
-    input_tokens: PositiveInt
-    output_tokens: PositiveInt
-    request_rate: PositiveFloat
-    seed: NonNegativeInt
-
-
 class Workload(_Record):
-    """A request trace that AIPerf replays, or synthetic traffic: exactly one of the two."""
+    """The shape of every request: fixed input and output lengths, from seeded prompts.
+
+    The load is not part of it: the evaluators search for the highest request rate that meets
+    the goal's SLOs. AIPerf generates the prompts from `seed`, so both sides get the same ones.
+    """
 
     name: _Name
-    dataset: DatasetRef | None = None
-    trace_format: Literal["mooncake_trace", "bailian_trace", "burst_gpt_trace"] | None = None
-    synthetic: SyntheticTraffic | None = None
-    time_scale: PositiveFloat = 1.0
+    input_tokens: PositiveInt
+    output_tokens: PositiveInt
+    seed: NonNegativeInt = 0
     warmup_s: NonNegativeFloat
     duration_s: PositiveFloat
 
-    @model_validator(mode="after")
-    def _one_source_of_traffic(self) -> Self:
-        trace = self.dataset is not None or self.trace_format is not None
-        if trace == (self.synthetic is not None):
-            raise ValueError("set either dataset and trace_format, or synthetic")
-        if trace and (self.dataset is None or self.trace_format is None):
-            raise ValueError("a trace needs both dataset and trace_format")
-        return self
-
-
-class ResearcherBudget(_Record):
-    """What one researcher's sessions may spend on models; a session stops at either cap."""
-
-    usd: _Usd | None = None
-    tokens: NonNegativeInt | None = None
-    sessions_at_once: PositiveInt = 1
-
 
 class Budget(_Record):
-    """The campaign's device hours on its target, and its model spend."""
+    """The campaign's device hours on its target, and its deadline.
+
+    Model spend has no campaign total: each researcher has its own cap, in USD.
+    """
 
     device_hours: NonNegativeFloat
-    usd: _Usd | None = None
-    tokens: NonNegativeInt | None = None
-    per_researcher: dict[_ResearcherId, ResearcherBudget] = {}
     deadline: AwareDatetime | None = None
 
 
@@ -246,12 +223,17 @@ class Engine(_Record):
 
 
 class Target(_Record):
-    """The hardware and baseline engine a campaign's candidates are judged on."""
+    """The hardware and baseline engine a campaign's candidates are judged on.
+
+    `usd_per_hour` is what the target's devices cost to run, which turns capacity into the
+    cost per 1M output tokens that ranks the leaderboard.
+    """
 
     name: _TargetName
     kind: Literal["nvidia", "neuron"]
     device: _Text
     devices: PositiveInt = 1
+    usd_per_hour: Annotated[Decimal, Field(gt=0, decimal_places=6)]
     engine: Engine
 
     @model_validator(mode="after")
@@ -263,11 +245,13 @@ class Target(_Record):
 
 
 class Researcher(_Record):
-    """One coding agent in a campaign: which agent, which Bedrock model, and its brief."""
+    """One coding agent: which agent, which Bedrock model, what it is responsible for, and
+    what its sessions may spend on models, in USD."""
 
     agent: Literal["claude-code", "codex"]
     model: _Text
     instructions: _Text
+    usd: _Usd
 
 
 class CampaignDefinition(_Record):
@@ -279,18 +263,13 @@ class CampaignDefinition(_Record):
     goal: Goal
     workload: Workload
     target: Target
-    researchers: dict[_ResearcherId, Researcher]
+    researchers: list[Researcher] = []
     plugin: PluginChoice = "swiftarena"
     budget: Budget
 
-    @model_validator(mode="after")
-    def _budgets_name_researchers(self) -> Self:
-        unknown = sorted(set(self.budget.per_researcher) - set(self.researchers))
-        if unknown:
-            raise ValueError(
-                f"budget.per_researcher: {', '.join(unknown)} is not a researcher of this campaign"
-            )
-        return self
+    def researcher_ids(self) -> list[ResearcherId]:
+        """Each researcher's id, `researcher-<n>` in list order; frozen with the list at start."""
+        return [ResearcherId(f"researcher-{n}") for n in range(1, len(self.researchers) + 1)]
 
 
 class Campaign(CampaignDefinition):
@@ -313,10 +292,9 @@ class Campaign(CampaignDefinition):
 
 
 class NoiseBar(_Record):
-    """The baseline's spread against itself on one device and metric, from A/A runs."""
+    """The baseline's capacity against itself on one device, from A/A runs."""
 
     device_uuid: _Text
-    metric: MetricName
     value: NonNegativeFloat
     blocks: PositiveInt
     measured_at: AwareDatetime
@@ -534,13 +512,18 @@ class Interval(_Record):
 
 
 class LeaderboardEntry(_Record):
-    """One verified result, generated from reports; nobody writes one by hand."""
+    """One verified result, ranked by cost per 1M output tokens within the SLOs, lowest first.
+
+    `gain` is the relative gain in capacity over the baseline. Generated from reports; nobody
+    writes one by hand.
+    """
 
     campaign: _CampaignId
     experiment: _ExperimentId
     researcher: _ResearcherId | None
     gain: Interval
-    guardrails: dict[MetricName, Interval]
+    capacity_rps: Interval
+    usd_per_million_tokens: Interval
     accuracy: dict[str, Interval]
     confirmed_on: Literal["second device", "same device"]
     rank: PositiveInt

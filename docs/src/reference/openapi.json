@@ -11,7 +11,7 @@
             "type": "string"
           },
           "dataset": {
-            "$ref": "#/components/schemas/DatasetRef"
+            "$ref": "#/components/schemas/HuggingFaceDataset"
           },
           "max_drop": {
             "default": 0.0,
@@ -95,9 +95,9 @@
         "title": "ArtifactRef",
         "type": "object"
       },
-      "Budget-Input": {
+      "Budget": {
         "additionalProperties": false,
-        "description": "The campaign's device hours on its target, and its model spend.",
+        "description": "The campaign's device hours on its target, and its deadline.\n\nModel spend has no campaign total: each researcher has its own cap, in USD.",
         "properties": {
           "deadline": {
             "anyOf": [
@@ -115,104 +115,6 @@
             "minimum": 0.0,
             "title": "Device Hours",
             "type": "number"
-          },
-          "per_researcher": {
-            "default": {},
-            "patternProperties": {
-              "^[a-z0-9][a-z0-9_-]{0,62}$": {
-                "$ref": "#/components/schemas/ResearcherBudget-Input"
-              }
-            },
-            "title": "Per Researcher",
-            "type": "object"
-          },
-          "tokens": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tokens"
-          },
-          "usd": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Usd"
-          }
-        },
-        "required": [
-          "device_hours"
-        ],
-        "title": "Budget",
-        "type": "object"
-      },
-      "Budget-Output": {
-        "additionalProperties": false,
-        "description": "The campaign's device hours on its target, and its model spend.",
-        "properties": {
-          "deadline": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Deadline"
-          },
-          "device_hours": {
-            "minimum": 0.0,
-            "title": "Device Hours",
-            "type": "number"
-          },
-          "per_researcher": {
-            "default": {},
-            "patternProperties": {
-              "^[a-z0-9][a-z0-9_-]{0,62}$": {
-                "$ref": "#/components/schemas/ResearcherBudget-Output"
-              }
-            },
-            "title": "Per Researcher",
-            "type": "object"
-          },
-          "tokens": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tokens"
-          },
-          "usd": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Usd"
           }
         },
         "required": [
@@ -226,7 +128,7 @@
         "description": "A campaign as the API returns it: its definition and the server's own fields.",
         "properties": {
           "budget": {
-            "$ref": "#/components/schemas/Budget-Output"
+            "$ref": "#/components/schemas/Budget"
           },
           "created_at": {
             "format": "date-time",
@@ -275,13 +177,12 @@
             "title": "Plugin"
           },
           "researchers": {
-            "patternProperties": {
-              "^[a-z0-9][a-z0-9_-]{0,62}$": {
-                "$ref": "#/components/schemas/Researcher"
-              }
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Researcher-Output"
             },
             "title": "Researchers",
-            "type": "object"
+            "type": "array"
           },
           "revision": {
             "description": "Raised by every accepted change; the ETag.",
@@ -315,7 +216,7 @@
             "type": "string"
           },
           "target": {
-            "$ref": "#/components/schemas/Target"
+            "$ref": "#/components/schemas/Target-Output"
           },
           "team": {
             "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
@@ -338,7 +239,6 @@
           "goal",
           "workload",
           "target",
-          "researchers",
           "budget",
           "id",
           "state",
@@ -357,7 +257,7 @@
         "description": "The body that creates a campaign: `campaign.yaml`. Unknown fields are refused.",
         "properties": {
           "budget": {
-            "$ref": "#/components/schemas/Budget-Input"
+            "$ref": "#/components/schemas/Budget"
           },
           "goal": {
             "$ref": "#/components/schemas/Goal"
@@ -387,16 +287,15 @@
             "title": "Plugin"
           },
           "researchers": {
-            "patternProperties": {
-              "^[a-z0-9][a-z0-9_-]{0,62}$": {
-                "$ref": "#/components/schemas/Researcher"
-              }
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Researcher-Input"
             },
             "title": "Researchers",
-            "type": "object"
+            "type": "array"
           },
           "target": {
-            "$ref": "#/components/schemas/Target"
+            "$ref": "#/components/schemas/Target-Input"
           },
           "team": {
             "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
@@ -414,7 +313,6 @@
           "goal",
           "workload",
           "target",
-          "researchers",
           "budget"
         ],
         "title": "CampaignCreate",
@@ -489,7 +387,7 @@
           "budget": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Budget-Input"
+                "$ref": "#/components/schemas/Budget"
               },
               {
                 "type": "null"
@@ -549,12 +447,10 @@
           "researchers": {
             "anyOf": [
               {
-                "patternProperties": {
-                  "^[a-z0-9][a-z0-9_-]{0,62}$": {
-                    "$ref": "#/components/schemas/Researcher"
-                  }
+                "items": {
+                  "$ref": "#/components/schemas/Researcher-Input"
                 },
-                "type": "object"
+                "type": "array"
               },
               {
                 "type": "null"
@@ -565,7 +461,7 @@
           "target": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Target"
+                "$ref": "#/components/schemas/Target-Input"
               },
               {
                 "type": "null"
@@ -584,50 +480,6 @@
           }
         },
         "title": "CampaignUpdate",
-        "type": "object"
-      },
-      "DatasetRef": {
-        "additionalProperties": false,
-        "description": "One dataset, pinned to a commit or a digest, with its license.",
-        "properties": {
-          "license": {
-            "minLength": 1,
-            "title": "License",
-            "type": "string"
-          },
-          "name": {
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
-            "title": "Name",
-            "type": "string"
-          },
-          "revision": {
-            "pattern": "^(?:[0-9a-f]{40}|sha256:[0-9a-f]{64})$",
-            "title": "Revision",
-            "type": "string"
-          },
-          "source": {
-            "enum": [
-              "catalog",
-              "huggingface",
-              "upload"
-            ],
-            "title": "Source",
-            "type": "string"
-          },
-          "uri": {
-            "minLength": 1,
-            "title": "Uri",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "source",
-          "uri",
-          "revision",
-          "license"
-        ],
-        "title": "DatasetRef",
         "type": "object"
       },
       "Engine": {
@@ -701,7 +553,7 @@
       },
       "Goal": {
         "additionalProperties": false,
-        "description": "What a campaign optimizes, registered before any candidate runs and frozen at start.",
+        "description": "What a campaign optimizes, registered before any candidate runs and frozen at start.\n\nThe measured metric is fixed: capacity, the highest request rate at which the engine meets\nevery SLO on the workload. On the campaign's one target, a higher capacity is a lower cost\nper token, so the cheapest result and the fastest are the same result.",
         "properties": {
           "accuracy": {
             "default": [],
@@ -711,44 +563,11 @@
             "title": "Accuracy",
             "type": "array"
           },
-          "guardrails": {
-            "additionalProperties": {
-              "minimum": 0.0,
-              "type": "number"
-            },
-            "default": {},
-            "propertyNames": {
-              "enum": [
-                "output_tokens_per_s",
-                "requests_per_s",
-                "goodput_requests_per_s",
-                "ttft_p50_ms",
-                "ttft_p99_ms",
-                "itl_p50_ms",
-                "itl_p99_ms"
-              ]
-            },
-            "title": "Guardrails",
-            "type": "object"
-          },
           "max_blocks": {
             "default": 8,
             "exclusiveMinimum": 0.0,
             "title": "Max Blocks",
             "type": "integer"
-          },
-          "metric": {
-            "enum": [
-              "output_tokens_per_s",
-              "requests_per_s",
-              "goodput_requests_per_s",
-              "ttft_p50_ms",
-              "ttft_p99_ms",
-              "itl_p50_ms",
-              "itl_p99_ms"
-            ],
-            "title": "Metric",
-            "type": "string"
           },
           "min_effect": {
             "exclusiveMinimum": 0.0,
@@ -760,16 +579,59 @@
               "exclusiveMinimum": 0.0,
               "type": "number"
             },
-            "default": {},
+            "minProperties": 1,
+            "propertyNames": {
+              "enum": [
+                "ttft_p50_ms",
+                "ttft_p99_ms",
+                "itl_p50_ms",
+                "itl_p99_ms",
+                "latency_p99_ms"
+              ]
+            },
             "title": "Slos",
             "type": "object"
           }
         },
         "required": [
-          "metric",
+          "slos",
           "min_effect"
         ],
         "title": "Goal",
+        "type": "object"
+      },
+      "HuggingFaceDataset": {
+        "additionalProperties": false,
+        "description": "A Hugging Face dataset at a pinned commit, with its license.",
+        "properties": {
+          "license": {
+            "minLength": 1,
+            "title": "License",
+            "type": "string"
+          },
+          "repo": {
+            "pattern": "^[A-Za-z0-9][\\w.-]*/[A-Za-z0-9][\\w.-]*$",
+            "title": "Repo",
+            "type": "string"
+          },
+          "revision": {
+            "pattern": "^[0-9a-f]{40}$",
+            "title": "Revision",
+            "type": "string"
+          },
+          "source": {
+            "const": "huggingface",
+            "default": "huggingface",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "revision",
+          "license"
+        ],
+        "title": "HuggingFaceDataset",
         "type": "object"
       },
       "JsonValue": {},
@@ -786,7 +648,7 @@
             "type": "string"
           },
           "repo": {
-            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][\\w.-]*/[A-Za-z0-9][\\w.-]*$",
             "title": "Repo",
             "type": "string"
           },
@@ -900,9 +762,9 @@
         "title": "Problem",
         "type": "object"
       },
-      "Researcher": {
+      "Researcher-Input": {
         "additionalProperties": false,
-        "description": "One coding agent in a campaign: which agent, which Bedrock model, and its brief.",
+        "description": "One coding agent: which agent, which Bedrock model, what it is responsible for, and\nwhat its sessions may spend on models, in USD.",
         "properties": {
           "agent": {
             "enum": [
@@ -921,37 +783,6 @@
             "minLength": 1,
             "title": "Model",
             "type": "string"
-          }
-        },
-        "required": [
-          "agent",
-          "model",
-          "instructions"
-        ],
-        "title": "Researcher",
-        "type": "object"
-      },
-      "ResearcherBudget-Input": {
-        "additionalProperties": false,
-        "description": "What one researcher's sessions may spend on models; a session stops at either cap.",
-        "properties": {
-          "sessions_at_once": {
-            "default": 1,
-            "exclusiveMinimum": 0.0,
-            "title": "Sessions At Once",
-            "type": "integer"
-          },
-          "tokens": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tokens"
           },
           "usd": {
             "anyOf": [
@@ -961,52 +792,54 @@
               },
               {
                 "type": "string"
-              },
-              {
-                "type": "null"
               }
             ],
             "title": "Usd"
           }
         },
-        "title": "ResearcherBudget",
+        "required": [
+          "agent",
+          "model",
+          "instructions",
+          "usd"
+        ],
+        "title": "Researcher",
         "type": "object"
       },
-      "ResearcherBudget-Output": {
+      "Researcher-Output": {
         "additionalProperties": false,
-        "description": "What one researcher's sessions may spend on models; a session stops at either cap.",
+        "description": "One coding agent: which agent, which Bedrock model, what it is responsible for, and\nwhat its sessions may spend on models, in USD.",
         "properties": {
-          "sessions_at_once": {
-            "default": 1,
-            "exclusiveMinimum": 0.0,
-            "title": "Sessions At Once",
-            "type": "integer"
-          },
-          "tokens": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
+          "agent": {
+            "enum": [
+              "claude-code",
+              "codex"
             ],
-            "title": "Tokens"
+            "title": "Agent",
+            "type": "string"
+          },
+          "instructions": {
+            "minLength": 1,
+            "title": "Instructions",
+            "type": "string"
+          },
+          "model": {
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
           },
           "usd": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Usd"
+            "title": "Usd",
+            "type": "string"
           }
         },
-        "title": "ResearcherBudget",
+        "required": [
+          "agent",
+          "model",
+          "instructions",
+          "usd"
+        ],
+        "title": "Researcher",
         "type": "object"
       },
       "Split": {
@@ -1033,43 +866,9 @@
         "title": "Split",
         "type": "object"
       },
-      "SyntheticTraffic": {
+      "Target-Input": {
         "additionalProperties": false,
-        "description": "AIPerf's synthetic prompts at Poisson arrivals, seeded the same for both sides.",
-        "properties": {
-          "input_tokens": {
-            "exclusiveMinimum": 0.0,
-            "title": "Input Tokens",
-            "type": "integer"
-          },
-          "output_tokens": {
-            "exclusiveMinimum": 0.0,
-            "title": "Output Tokens",
-            "type": "integer"
-          },
-          "request_rate": {
-            "exclusiveMinimum": 0.0,
-            "title": "Request Rate",
-            "type": "number"
-          },
-          "seed": {
-            "minimum": 0.0,
-            "title": "Seed",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "input_tokens",
-          "output_tokens",
-          "request_rate",
-          "seed"
-        ],
-        "title": "SyntheticTraffic",
-        "type": "object"
-      },
-      "Target": {
-        "additionalProperties": false,
-        "description": "The hardware and baseline engine a campaign's candidates are judged on.",
+        "description": "The hardware and baseline engine a campaign's candidates are judged on.\n\n`usd_per_hour` is what the target's devices cost to run, which turns capacity into the\ncost per 1M output tokens that ranks the leaderboard.",
         "properties": {
           "device": {
             "minLength": 1,
@@ -1097,12 +896,71 @@
             "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
             "title": "Name",
             "type": "string"
+          },
+          "usd_per_hour": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Usd Per Hour"
           }
         },
         "required": [
           "name",
           "kind",
           "device",
+          "usd_per_hour",
+          "engine"
+        ],
+        "title": "Target",
+        "type": "object"
+      },
+      "Target-Output": {
+        "additionalProperties": false,
+        "description": "The hardware and baseline engine a campaign's candidates are judged on.\n\n`usd_per_hour` is what the target's devices cost to run, which turns capacity into the\ncost per 1M output tokens that ranks the leaderboard.",
+        "properties": {
+          "device": {
+            "minLength": 1,
+            "title": "Device",
+            "type": "string"
+          },
+          "devices": {
+            "default": 1,
+            "exclusiveMinimum": 0.0,
+            "title": "Devices",
+            "type": "integer"
+          },
+          "engine": {
+            "$ref": "#/components/schemas/Engine"
+          },
+          "kind": {
+            "enum": [
+              "nvidia",
+              "neuron"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "usd_per_hour": {
+            "title": "Usd Per Hour",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "device",
+          "usd_per_hour",
           "engine"
         ],
         "title": "Target",
@@ -1110,59 +968,33 @@
       },
       "Workload": {
         "additionalProperties": false,
-        "description": "A request trace that AIPerf replays, or synthetic traffic: exactly one of the two.",
+        "description": "The shape of every request: fixed input and output lengths, from seeded prompts.\n\nThe load is not part of it: the evaluators search for the highest request rate that meets\nthe goal's SLOs. AIPerf generates the prompts from `seed`, so both sides get the same ones.",
         "properties": {
-          "dataset": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DatasetRef"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "duration_s": {
             "exclusiveMinimum": 0.0,
             "title": "Duration S",
             "type": "number"
+          },
+          "input_tokens": {
+            "exclusiveMinimum": 0.0,
+            "title": "Input Tokens",
+            "type": "integer"
           },
           "name": {
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
             "title": "Name",
             "type": "string"
           },
-          "synthetic": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SyntheticTraffic"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "time_scale": {
-            "default": 1.0,
+          "output_tokens": {
             "exclusiveMinimum": 0.0,
-            "title": "Time Scale",
-            "type": "number"
+            "title": "Output Tokens",
+            "type": "integer"
           },
-          "trace_format": {
-            "anyOf": [
-              {
-                "enum": [
-                  "mooncake_trace",
-                  "bailian_trace",
-                  "burst_gpt_trace"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Trace Format"
+          "seed": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Seed",
+            "type": "integer"
           },
           "warmup_s": {
             "minimum": 0.0,
@@ -1172,6 +1004,8 @@
         },
         "required": [
           "name",
+          "input_tokens",
+          "output_tokens",
           "warmup_s",
           "duration_s"
         ],

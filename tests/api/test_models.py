@@ -25,9 +25,9 @@ def test_a_create_body_cant_set_the_servers_fields(field: str) -> None:
 
 
 def test_a_create_body_names_each_bad_field() -> None:
-    body = {**definition(), "budget": {"device_hours": 1, "per_researcher": {"ghost": {}}}}
+    body = {**definition(), "researchers": [{"agent": "claude-code", "model": "m"}]}
 
-    with pytest.raises(ValidationError, match=r"budget\.per_researcher: ghost"):
+    with pytest.raises(ValidationError, match=r"researchers\.0\.instructions"):
         CampaignCreate.model_validate(body)
 
 

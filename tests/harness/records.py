@@ -23,8 +23,8 @@ TASK = TaskId("9f" * 32)
 TARGET = TargetName("h100-vllm")
 EXP_1 = ExperimentId("EXP-1")
 EXP_3 = ExperimentId("EXP-3")
-KERNELS = ResearcherId("kernels")
-CONFIGS = ResearcherId("configs")
+KERNELS = ResearcherId("researcher-1")
+CONFIGS = ResearcherId("researcher-2")
 SESSION = SessionId("ses-1")
 
 

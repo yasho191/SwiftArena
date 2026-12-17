@@ -65,7 +65,7 @@ sequenceDiagram
   K->>M: admit, start on a benchmark node, whole GPU
   K->>E: start on the same node
   loop ABBA turns, baseline and candidate
-    E->>M: accuracy evals, then the trace replay
+    E->>M: accuracy evals, then the workload
     M-->>E: responses, timed outside the engine
   end
   E->>API: ask for an upload URL, with its pod token and lease epoch

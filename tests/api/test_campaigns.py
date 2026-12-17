@@ -109,12 +109,15 @@ async def test_create_returns_a_draft_with_its_location_and_etag(api: httpx2.Asy
 @pytest.mark.parametrize(
     ("changes", "field"),
     [
-        ({"goal": {"metric": "speed", "min_effect": 0.03}}, "goal.metric"),
-        ({"budget": {"device_hours": 1, "per_researcher": {"ghost": {}}}}, "budget.per_researcher"),
+        ({"goal": {"slos": {}, "min_effect": 0.03}}, "goal.slos"),
+        (
+            {"researchers": [{"agent": "openhands", "model": "m", "instructions": "x"}]},
+            "researchers.0.agent",
+        ),
         ({"surprise": True}, "surprise"),
         ({"evaluator": "0"}, "evaluator"),
     ],
-    ids=["metric", "per-researcher", "unknown", "server-field"],
+    ids=["no-slo", "researcher-agent", "unknown", "server-field"],
 )
 async def test_a_bad_create_names_the_field(
     api: httpx2.AsyncClient, changes: dict[str, Any], field: str

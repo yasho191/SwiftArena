@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 import yaml
-from records import CAMPAIGN_FILE, CONFIGS, EXP_1, KERNELS, NOW, flag_change
+from records import CAMPAIGN_FILE, EXP_1, KERNELS, NOW, flag_change
 
 from swiftarena.errors import CampaignError, CampaignFrozenError
 from swiftarena.harness import (
@@ -47,13 +47,16 @@ def write_campaign(tmp_path: Path, **overrides: Any) -> Path:
 
 def test_the_worked_example_parses_into_typed_records(campaign: Campaign) -> None:
     assert campaign.name == "llama8b-chat"
-    assert campaign.goal.metric == "output_tokens_per_s"
+    assert campaign.goal.slos == {"ttft_p99_ms": 500, "itl_p99_ms": 50}
     assert campaign.goal.accuracy[1].benchmark == "mmlu_pro"
-    assert campaign.workload.trace_format == "mooncake_trace"
+    assert (campaign.workload.input_tokens, campaign.workload.output_tokens) == (1024, 256)
+    assert campaign.target.usd_per_hour == Decimal("6.88")
     assert campaign.target.engine.flags == {"max-model-len": 32768}
-    assert campaign.researchers[KERNELS].agent == "claude-code"
+    assert [researcher.agent for researcher in campaign.researchers] == ["claude-code", "codex"]
+    assert campaign.researcher_ids() == ["researcher-1", "researcher-2"]
+    assert campaign.researchers[1].usd == Decimal("100.00")
     assert campaign.plugin == "swiftarena"
-    assert campaign.budget.per_researcher[CONFIGS].usd == Decimal("100.00")
+    assert campaign.budget.device_hours == 40
     assert campaign.evaluator == EVALUATOR_VERSION
 
 
@@ -85,14 +88,18 @@ def test_campaign_ids_sort_by_creation_time(monkeypatch: pytest.MonkeyPatch) -> 
     ("overrides", "names"),
     [
         ({"goal__min_effect": 0}, "goal.min_effect"),
-        ({"goal__metric": "speed"}, "goal.metric"),
+        ({"goal__slos": {}}, "goal.slos"),
+        ({"goal__slos": {"throughput": 1}}, "goal.slos.throughput"),
         ({"model__revision": "main"}, "model.revision"),
-        ({"workload__trace_format": "csv"}, "workload.trace_format"),
+        ({"workload__input_tokens": 0}, "workload.input_tokens"),
+        ({"workload__request_rate": 4}, "workload.request_rate"),
+        ({"target__usd_per_hour": "-1"}, "target.usd_per_hour"),
         ({"target__devices": 0}, "target.devices"),
         ({"target__engine__image": "vllm/vllm-openai:latest"}, "target.engine.image"),
-        ({"researchers__kernels__agent": "openhands"}, "researchers.kernels.agent"),
-        ({"budget__usd": "-5"}, "budget.usd"),
-        ({"budget__per_researcher": {"nobody": {"usd": "1"}}}, "nobody"),
+        ({"researchers__0__agent": "openhands"}, "researchers.0.agent"),
+        ({"researchers__1__usd": "-1"}, "researchers.1.usd"),
+        ({"budget__device_hours": -5}, "budget.device_hours"),
+        ({"budget__tokens": 1000}, "budget.tokens"),
         ({"team": "Team A"}, "team"),
         ({"surprise": True}, "surprise"),
     ],
@@ -136,7 +143,7 @@ def test_changing_the_budget_or_name_keeps_the_fingerprint(campaign: Campaign) -
         campaign,
         "draft",
         name="renamed",
-        budget=Budget(device_hours=80, usd=Decimal("10")),
+        budget=Budget(device_hours=80),
     )
 
     assert revised.fingerprint() == campaign.fingerprint()
@@ -165,10 +172,10 @@ def test_what_the_campaign_registered_is_frozen_once_it_starts(
     changed: dict[str, Any] = {
         "workload": campaign.workload.model_copy(update={"duration_s": 600}),
         "target": campaign.target.model_copy(update={"devices": 2}),
-        "researchers": {
-            **campaign.researchers,
-            KERNELS: campaign.researchers[KERNELS].model_copy(update={"instructions": "other"}),
-        },
+        "researchers": [
+            campaign.researchers[0].model_copy(update={"instructions": "other"}),
+            *campaign.researchers[1:],
+        ],
         "plugin": "none",
         "evaluator": "2",
         "model": campaign.model.model_copy(update={"dtype": "float16"}),
@@ -181,7 +188,7 @@ def test_what_the_campaign_registered_is_frozen_once_it_starts(
 
 
 def test_a_started_campaign_may_change_its_budget(campaign: Campaign) -> None:
-    budget = Budget(device_hours=80, usd=Decimal("500"))
+    budget = Budget(device_hours=80)
 
     assert revise_campaign(campaign, "running", budget=budget).budget == budget
 
@@ -192,9 +199,9 @@ def test_a_campaign_keeps_its_id(campaign: Campaign) -> None:
 
 
 def test_a_revision_is_validated(campaign: Campaign) -> None:
-    budget = {"device_hours": 1, "per_researcher": {"nobody": {}}}
+    budget = {"device_hours": -1}
 
-    with pytest.raises(CampaignError, match=r"budget\.per_researcher"):
+    with pytest.raises(CampaignError, match=r"budget\.device_hours"):
         revise_campaign(campaign, "draft", budget=budget)
 
 
@@ -266,8 +273,22 @@ def test_parents_and_researcher_belong_to_the_campaign(campaign: Campaign) -> No
             proposal="",
             earlier=[],
             submitted_at=NOW,
-            researcher=ResearcherId("stranger"),
+            researcher=ResearcherId("researcher-3"),
         )
+
+
+def test_a_researcher_submits_by_its_numbered_id(campaign: Campaign) -> None:
+    experiment = submit(
+        campaign,
+        ExperimentId("EXP-1"),
+        flag_change(a=1),
+        proposal="",
+        earlier=[],
+        submitted_at=NOW,
+        researcher=KERNELS,
+    )
+
+    assert experiment.researcher == "researcher-1"
 
 
 def test_a_naive_submission_time_is_refused(campaign: Campaign) -> None:

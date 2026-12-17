@@ -14,7 +14,6 @@ from swiftarena.harness.model import (
     ModelRef,
     PluginChoice,
     Researcher,
-    ResearcherName,
     Target,
     TargetName,
     TeamId,
@@ -40,7 +39,7 @@ class CampaignUpdate(BaseModel):
     goal: Goal | None = None
     workload: Workload | None = None
     target: Target | None = None
-    researchers: dict[ResearcherName, Researcher] | None = None
+    researchers: list[Researcher] | None = None
     plugin: PluginChoice | None = None
     budget: Budget | None = None
 

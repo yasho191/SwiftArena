@@ -96,7 +96,7 @@ def submit(
         known[experiment.id] = experiment
     if experiment_id in known:
         raise CampaignError(f"id: {experiment_id} already exists in {campaign.id}")
-    if researcher is not None and researcher not in campaign.researchers:
+    if researcher is not None and researcher not in campaign.researcher_ids():
         raise CampaignError(f"researcher: {researcher} is not a researcher of {campaign.id}")
     unknown = [parent for parent in parents if parent not in known]
     if unknown:
