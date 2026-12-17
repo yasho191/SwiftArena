@@ -43,7 +43,7 @@ builds on, and the harness's first layer:
   anonymous request is refused, a keyed structured call works, and an
   [AIPerf](https://github.com/ai-dynamo/aiperf) benchmark meets the entry's
   recorded baseline.
-- Campaign records in `swiftarena.harness`. `load_campaign` parses a
+- Campaign records in `swiftarena.campaigns`. `load_campaign` parses a
   `campaign.yaml` into frozen, typed records or names the field that is wrong.
   Campaigns and candidates are fingerprinted, a started campaign refuses a
   change to what it registered, and a repeated candidate becomes `duplicate`.

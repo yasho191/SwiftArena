@@ -16,13 +16,26 @@ keeps it.
 | Package | Holds | Public API |
 |---|---|---|
 | `swiftarena` | Types, errors, component specs and the registry, connector helpers, sandboxes, serving, and the scripted fakes and contract suites in `swiftarena.testing` | `swiftarena.__all__` |
-| `swiftarena.harness` | Campaign records, `campaign.yaml` loading, and the campaign rules; later steps add the evaluators, executors, and the scheduler | `swiftarena.harness.__all__` |
-| `swiftarena.api` | The HTTP API, above the harness: the campaign routes with their committed OpenAPI contract, the task routes that trusted pods call, and `TaskServer`, which serves the task routes on per-pod Unix sockets | `swiftarena.api.__all__` |
+| `swiftarena.records` | What every record shares: the base, the ids, and their constrained forms | the module |
+| `swiftarena.artifacts` | `ArtifactRef`, `ReportKey`, the artifact stores, and `ArtifactStoreContract` | `swiftarena.artifacts.__all__` |
+| `swiftarena.researchers` | `Researcher`, `PluginRef`, and sessions | `swiftarena.researchers.__all__` |
+| `swiftarena.targets` | `Hardware` and the baseline `Engine` | `swiftarena.targets.__all__` |
+| `swiftarena.evaluators` | The rulebook by version (`RULES`), baselines, splits, stage reports, and the leaderboard | `swiftarena.evaluators.__all__` |
+| `swiftarena.campaigns` | The campaign definition, `campaign.yaml` loading, and the rule that freezes a started campaign | `swiftarena.campaigns.__all__` |
+| `swiftarena.experiments` | Candidates, experiments and their status, and `submit` | `swiftarena.experiments.__all__` |
+| `swiftarena.executors` | `Executor`, `DockerExecutor`, `TaskSpec`, the framed runner report, and `ScriptedExecutor` | `swiftarena.executors.__all__` |
+| `swiftarena.worker`, `swiftarena.cli` | The pod roles, and the `swiftarena` command | the modules |
+| `swiftarena.api` | The HTTP API, above everything else: the campaign routes with their committed OpenAPI contract, the task routes that trusted pods call, and `TaskServer`, which serves the task routes on per-pod Unix sockets | `swiftarena.api.__all__` |
 
-Dependencies point one way: the API imports the harness, the harness imports the
-core, and no layer imports one above it, not even under `TYPE_CHECKING`. `tests/test_layering.py`
-enforces the rule for each layer in two ways. No file imports a layer above its
-own, and importing every module of a layer loads none of the layers above it.
+Dependencies point one way, in three layers. The core imports none of the
+packages above it. Those packages are ranked, and each imports only packages
+ranked below it: `records`, then `artifacts`, then `researchers` and `targets`,
+then `evaluators`, `campaigns`, `experiments`, `executors`, and the `worker`.
+The entrypoints, `api` and `cli`, sit on top, and nothing imports them. No
+import crosses a layer upward, not even under `TYPE_CHECKING`.
+`tests/test_layering.py` enforces every rule: no file imports a package ranked
+at or above its own, importing a layer loads nothing above it, and every
+top-level module belongs to a layer.
 
 The registry is the one place where the core may name a module above it.
 `BUILTINS` maps registry names, such as `docker_sandbox`, to import-path
@@ -594,8 +607,16 @@ swiftarena/
   serving/         base.py (DeployTarget, Endpoint, ModelEntry, DeployError, GateError, probe), bench.py (the AIPerf adapter), compose.py (ComposeTarget)
   testing/         ScriptedSandbox, ScriptedResult; serving.py (ScriptedTarget, ScriptedEngine, ScriptedBench); contracts/ with one suite per family (SandboxContract, DeployTargetContract)
   api/             app.py (create_app), models/, routes/campaigns.py, routes/tasks.py, services/ (CampaignService), auth.py, errors.py, sockets.py (TaskServer)
-  harness/         model.py (the records, ReportKey), campaign.py (load_campaign, revise_campaign, submit), executors/ (Executor, DockerExecutor), artifacts/ (ArtifactStore, FileArtifactStore, MemoryArtifactStore),
-                   frame.py, worker.py, cli.py, testing/ (ScriptedExecutor, ExecutorContract, ArtifactStoreContract); later steps add the evaluators and the scheduler
+  records.py       Record, the ids and their constrained forms
+  artifacts/       refs.py, keys.py (ReportKey), base.py (ArtifactStore), file.py, memory.py, testing.py
+  researchers/     records.py (Researcher, PluginRef, Session)
+  targets/         records.py (Hardware, Engine)
+  evaluators/      rules.py (EvaluatorRules, RULES), records.py (Baseline, StageReport, LeaderboardEntry)
+  campaigns/       records.py (CampaignDefinition, Campaign), campaign.py (load_campaign, revise_campaign)
+  experiments/     records.py (candidates, Experiment), submit.py
+  executors/       base.py (Executor, TaskSpec), docker.py (DockerExecutor), frame.py, testing.py
+  worker.py        the pod roles
+  cli.py           the swiftarena command
 ```
 
 ## Quality bar

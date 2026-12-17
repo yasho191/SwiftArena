@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from samples import definition
 
 from swiftarena.api.models import Campaign, CampaignCreate, CampaignUpdate, Page, Problem
-from swiftarena.harness import CampaignDefinition
+from swiftarena.campaigns import CampaignDefinition
 
 NOW = datetime(2026, 12, 17, 9, 30, tzinfo=UTC)
 

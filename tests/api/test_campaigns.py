@@ -11,7 +11,7 @@ from samples import definition
 from swiftarena.api import MemoryCampaignService, Principal, create_app
 from swiftarena.api.errors import InvalidTransition, Unauthenticated
 from swiftarena.api.models import CampaignCreate
-from swiftarena.harness.model import CampaignId, TeamId
+from swiftarena.records import CampaignId, TeamId
 
 TEAM = TeamId("inference")
 PRINCIPALS = {

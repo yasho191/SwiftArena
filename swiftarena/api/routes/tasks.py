@@ -14,9 +14,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import PlainTextResponse, Response
 
+from swiftarena.artifacts.base import REPORT_MAX_BYTES, ArtifactStore
 from swiftarena.errors import ArtifactError, ArtifactExistsError
-from swiftarena.harness.artifacts.base import REPORT_MAX_BYTES, ArtifactStore
-from swiftarena.harness.executors.base import TaskSpec
+from swiftarena.executors.base import TaskSpec
 
 router = APIRouter(prefix="/v1/tasks")
 

@@ -3,7 +3,7 @@ from typing import Any
 
 import yaml
 
-CAMPAIGN_FILE = Path(__file__).parents[1] / "harness" / "fixtures" / "campaign.yaml"
+CAMPAIGN_FILE = Path(__file__).parents[1] / "fixtures" / "campaign.yaml"
 
 
 def definition() -> dict[str, Any]:

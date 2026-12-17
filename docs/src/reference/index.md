@@ -11,4 +11,8 @@ explains how the pieces fit together.
 | [Serving](serving.md) | `swiftarena.serving` | `DeployTarget`, `ComposeTarget`, the model registry, the probe, the AIPerf bench |
 | [Testing](testing.md) | `swiftarena.testing` | Scripted fakes and the connector contract suites |
 | [API](api.md) | `swiftarena.api` | The campaign routes and their OpenAPI contract, and the task routes that `TaskServer` serves on per-pod sockets |
-| [Harness](harness.md) | `swiftarena.harness` | Campaign records, `campaign.yaml` loading, fingerprints, and the campaign rules |
+| [Campaigns](campaigns.md) | `swiftarena.records`, `swiftarena.campaigns`, `swiftarena.targets`, `swiftarena.researchers` | The shared ids, the campaign definition, `campaign.yaml` loading, hardware and engine, researchers |
+| [Experiments](experiments.md) | `swiftarena.experiments` | Candidates, experiments and their status, `submit` |
+| [Evaluators](evaluators.md) | `swiftarena.evaluators` | The rulebook by version, baselines, stage reports, the leaderboard |
+| [Artifacts](artifacts.md) | `swiftarena.artifacts` | The stores, report and evidence keys, `ArtifactStoreContract` |
+| [Executors and workers](executors.md) | `swiftarena.executors`, `swiftarena.worker`, `swiftarena.cli` | `Executor`, `DockerExecutor`, the framed report, the pod roles, `ExecutorContract` |

@@ -12,7 +12,7 @@ from fastapi import Depends, Request
 from pydantic import BaseModel, ConfigDict
 
 from swiftarena.api.errors import Forbidden, Unauthenticated
-from swiftarena.harness.model import TeamId
+from swiftarena.records import TeamId
 
 Role = Literal["viewer", "member", "admin"]
 _RANK: dict[Role, int] = {"viewer": 1, "member": 2, "admin": 3}

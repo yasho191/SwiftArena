@@ -4,22 +4,18 @@ from typing import Any, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, NonNegativeInt, model_validator
 
-from swiftarena.harness.model import (
-    AcceleratorType,
+from swiftarena.campaigns.records import (
     Budget,
     CampaignDefinition,
-    CampaignId,
     CampaignName,
     CampaignState,
-    Engine,
     Goal,
-    Hardware,
     ModelRef,
-    PluginChoice,
-    Researcher,
-    TeamId,
     Workload,
 )
+from swiftarena.records import CampaignId, TeamId
+from swiftarena.researchers.records import PluginChoice, Researcher
+from swiftarena.targets.records import AcceleratorType, Engine, Hardware
 
 
 class CampaignCreate(CampaignDefinition):

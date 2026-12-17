@@ -28,16 +28,12 @@ from swiftarena.api.models.campaigns import (
     CampaignUpdate,
 )
 from swiftarena.api.models.common import FieldError, Page
+from swiftarena.campaigns.campaign import new_campaign_id, revise_campaign
+from swiftarena.campaigns.records import Campaign as CampaignRecord
+from swiftarena.campaigns.records import CampaignDefinition, CampaignState
 from swiftarena.errors import CampaignError, CampaignFrozenError
-from swiftarena.harness import model as records
-from swiftarena.harness.campaign import new_campaign_id, revise_campaign
-from swiftarena.harness.model import (
-    EVALUATOR_VERSION,
-    CampaignDefinition,
-    CampaignId,
-    CampaignState,
-    TeamId,
-)
+from swiftarena.evaluators.rules import EVALUATOR_VERSION
+from swiftarena.records import CampaignId, TeamId
 
 Action = Literal["start", "pause", "resume", "stop"]
 
@@ -112,7 +108,7 @@ class MemoryCampaignService(CampaignService):
                         f"Idempotency-Key {idempotency_key!r} created another campaign"
                     )
                 return self.campaigns[seen[1]]
-        record = records.Campaign(
+        record = CampaignRecord(
             **dict(definition), id=new_campaign_id(), evaluator=EVALUATOR_VERSION
         )
         moment = self.now()
@@ -226,8 +222,8 @@ def _definition(campaign: Campaign) -> CampaignDefinition:
     return CampaignDefinition.model_validate(fields)
 
 
-def _record(campaign: Campaign) -> records.Campaign:
-    return records.Campaign(
+def _record(campaign: Campaign) -> CampaignRecord:
+    return CampaignRecord(
         **dict(_definition(campaign)), id=campaign.id, evaluator=campaign.evaluator
     )
 

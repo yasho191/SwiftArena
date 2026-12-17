@@ -26,7 +26,7 @@ dependencies = [
 ]
 
 [project.scripts]
-swiftarena = "swiftarena.harness.cli:main"
+swiftarena = "swiftarena.cli:main"
 
 [project.optional-dependencies]
 dev = [
@@ -63,6 +63,11 @@ exclude = ["*.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# Records are pydantic models, which copy mutable defaults per instance. Ruff exempts them from
+# RUF012 only when the BaseModel base is in the same module, and these share one in records.py.
+"swiftarena/*/records.py" = ["RUF012"]
 
 [tool.mypy]
 strict = true

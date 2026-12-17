@@ -14,7 +14,8 @@ from swiftarena.api.models.campaigns import (
 )
 from swiftarena.api.models.common import PROBLEM_MEDIA_TYPE, Page, Problem
 from swiftarena.api.services.campaigns import MAX_PAGE, Action, CampaignService
-from swiftarena.harness.model import CampaignState, TeamId
+from swiftarena.campaigns.records import CampaignState
+from swiftarena.records import TeamId
 
 
 def _problems(*statuses: int) -> dict[int | str, dict[str, Any]]:

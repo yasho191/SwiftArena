@@ -10,8 +10,8 @@ from types import TracebackType
 import uvicorn
 
 from swiftarena.api.routes.tasks import task_app
-from swiftarena.harness.artifacts.base import ArtifactStore
-from swiftarena.harness.executors.base import PODS, SOCKET_NAME, TaskSpec, socket_directory
+from swiftarena.artifacts.base import ArtifactStore
+from swiftarena.executors.base import PODS, SOCKET_NAME, TaskSpec, socket_directory
 
 _MAX_SOCKET_PATH = 107
 

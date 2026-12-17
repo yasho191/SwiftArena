@@ -1,6 +1,6 @@
 """Write the golden files: ComposeTarget's for every infra/models.yaml entry under
 tests/serving/golden, DockerExecutor's manifests for the golden tasks under
-tests/harness/executors/golden, and the API's OpenAPI contract, docs/src/reference/openapi.json.
+tests/executors/golden, and the API's OpenAPI contract, docs/src/reference/openapi.json.
 
 Run it from the repository root after changing a target or an entry, then review the diff:
 `python scripts/render_golden.py`.
@@ -12,13 +12,13 @@ import sys
 from pathlib import Path
 
 from swiftarena.api import MemoryCampaignService, create_app
-from swiftarena.harness.executors.docker import DockerExecutor
+from swiftarena.executors.docker import DockerExecutor
 from swiftarena.serving import load_models
 from swiftarena.serving.compose import ComposeTarget
 
 ROOT = Path(__file__).parent.parent
 GOLDEN = ROOT / "tests" / "serving" / "golden" / "compose"
-EXECUTOR_GOLDEN = ROOT / "tests" / "harness" / "executors" / "golden"
+EXECUTOR_GOLDEN = ROOT / "tests" / "executors" / "golden"
 RUN_DIR = "/srv/swiftarena/run"
 DATA_DIR = "/srv/swiftarena/data"
 OPENAPI = ROOT / "docs" / "src" / "reference" / "openapi.json"
@@ -38,7 +38,7 @@ def main() -> int:
             written.parent.mkdir(parents=True, exist_ok=True)
             written.write_text(text, encoding="utf-8")
     print(f"rendered {GOLDEN.relative_to(ROOT)}")
-    sys.path.insert(0, str(ROOT / "tests" / "harness"))
+    sys.path.insert(0, str(ROOT / "tests"))
     from records import golden_tasks
 
     shutil.rmtree(EXECUTOR_GOLDEN, ignore_errors=True)

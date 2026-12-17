@@ -110,7 +110,7 @@ Everything else is listed here.
 | `RecordStore`, `RunDirectory` (in `swiftarena.annotate`) | Delete the code, keep the ideas | Create-if-absent by temp file and hard link becomes `FileArtifactStore`. The fingerprint conflict check becomes the campaign fingerprint check. Skip-what-is-done resume becomes task ids derived from input fingerprints. DynamoDB's conditional writes replace the group commit. |
 | `swiftarena.annotate`, `tests/annotate/`, `scripts/bench_runner.py` | Delete | Tagged as `v0.2-rl` |
 | Docs: judges and datasets guides, the annotate and sources reference pages, the RL parts of design, roadmap, index, and README | Delete or rewrite | The two research pages stay as the record of the decision. |
-| `scripts/check_docs.py`, `tests/test_layering.py` | Adapt | Drop the annotate `__all__`. The layering test then checks that the core never imports `swiftarena.harness`. |
+| `scripts/check_docs.py`, `tests/test_layering.py` | Adapt | Drop the annotate `__all__`. The layering test then checks that the core never imports the packages above it, and that those packages import only packages ranked below them. |
 
 ## Domain model {#domain-model}
 
@@ -2225,44 +2225,44 @@ before the platform layers.
 - [x] Files: delete `swiftarena/annotate/`, `tests/annotate/`, `swiftarena/sources/`, `swiftarena/testing/contracts/source.py`, `scripts/bench_runner.py`, `docs/src/guides/{judges,datasets}.md`, `docs/src/reference/{annotate,sources}.md`. Delete `swiftarena/sandboxes/{modal,fargate,fargate_stack}.py`, their tests, and `infra/aws/`. Edit `swiftarena/{__init__,components,types}.py`, `scripts/check_docs.py`, `tests/test_layering.py`, `docs/src/{design,roadmap,index,architecture}.md`, `docs/mkdocs.yml`, `README.md`, `pyproject.toml`.
 - [x] Change: tag `v0.2-rl` on the commit before. Remove the annotate and `jsonl` entries from `BUILTINS`, and `Item` and `Completion` from the core. The design and roadmap keep the core sections and point to this page.
 - [x] Result: the core installs and passes CI with no RL code. The research pages still build.
-- [x] Unit: the remaining suite passes. The layering test checks that no core module imports `swiftarena.harness`. `scripts/check_docs.py` passes.
+- [x] Unit: the remaining suite passes. The layering test checks that no core module imports the packages above it. `scripts/check_docs.py` passes.
 - [x] Live: the existing sandbox and serving live jobs pass unchanged. Perf: n/a.
 
 ### H.1 Domain records
-- [x] Files: `swiftarena/harness/{__init__,model,campaign}.py`, `swiftarena/components.py`, `swiftarena/errors.py`, tests.
+- [x] Files: `swiftarena/records.py`, `swiftarena/{campaigns,experiments,evaluators,targets,researchers}/`, `swiftarena/components.py`, `swiftarena/errors.py`, tests.
 - [x] Change: the records in [Domain model](#domain-model), `campaign.yaml` loading, candidate fingerprints, the duplicate rule, the frozen goal, and an allowlist mode in `build` that accepts registry names only.
 - [x] Result: a campaign file parses into typed records, or fails with an error that names the field.
 - [x] Unit: every record round-trips through JSON. An empty `ConfigCandidate` and a `KernelCandidate` without ops are refused. Changing the goal changes the campaign fingerprint, and changing the budget doesn't. `build` in allowlist mode refuses an import path. Live: n/a. Perf: n/a.
 
 ### H.2 Executor, evaluator, and runner
-- [x] Files: `swiftarena/harness/executors/{base,docker}.py`, `swiftarena/harness/artifacts/{base,file,memory}.py`, `swiftarena/api/routes/tasks.py`, `swiftarena/api/sockets.py`, `swiftarena/harness/{frame,worker,cli}.py`, `swiftarena/harness/testing/{executor,contracts/executor,contracts/artifacts}.py`, `infra/images/worker.Dockerfile`, golden manifests, tests. The test helpers live under `swiftarena/harness/testing/`, because the core's `swiftarena.testing` may not import the harness.
+- [x] Files: `swiftarena/executors/{base,docker,frame,testing}.py`, `swiftarena/artifacts/{refs,keys,base,file,memory,testing}.py`, `swiftarena/api/routes/tasks.py`, `swiftarena/api/sockets.py`, `swiftarena/{worker,cli}.py`, `infra/images/worker.Dockerfile`, golden manifests, tests. Each family's test helpers live beside it, in its `testing.py`, because the core's `swiftarena.testing` may not import the packages above the core.
 - [x] Change: `Executor` and its manifest checks, `DockerExecutor` with a per-task internal network for an engine and its evaluator, `ScriptedExecutor`, the worker entrypoint with the `engine`, `evaluator`, and `runner` roles, the runner's framed report, report keys, and `ArtifactStore` with the file and memory stores. Containers upload through a Unix socket that the launching process serves: `gate run` until H.7, then the API.
 - [x] Result: an engine container with no egress and its evaluator run on one GPU, the evaluator's report lands under its task's key, and a new process finds it.
 - [x] Unit: the manifest checks refuse egress from a candidate, a token, root, an AWS role on a data-plane pod, and an unpinned image. A framed runner report with a wrong length or digest is refused. A second launch is a no-op. A second create of one report key fails. `ArtifactStoreContract` passes on both stores.
 - [x] Live (GPU): `ExecutorContract` on Docker. The egress probe fails from a candidate container, the engine container accepts only its own evaluator, and `nvidia-smi -L` inside it shows exactly one device. Perf: container start to the evaluator's first response from the engine, recorded. Measured on 2026-12-17 on one A100-SXM4-40GB with Docker 25.0.18: 66.9 s and 67.4 s from engine start to the evaluator's first answer, for vLLM v0.35.0 serving Qwen3-0.6B. The first egress probe reached the host's SSH port from the internal network, which the network option in [Executor](#executor) closed.
 
 ### C.1 The campaign API contract
-- [x] Files: `swiftarena/api/{app,auth,errors}.py`, `swiftarena/api/models/{common,campaigns}.py`, `swiftarena/api/routes/campaigns.py`, `swiftarena/api/services/campaigns.py`, `docs/src/reference/openapi.json`, tests. The task routes moved from `swiftarena/harness/api/` to `swiftarena/api/` first, with no change in behaviour.
+- [x] Files: `swiftarena/api/{app,auth,errors}.py`, `swiftarena/api/models/{common,campaigns}.py`, `swiftarena/api/routes/campaigns.py`, `swiftarena/api/services/campaigns.py`, `docs/src/reference/openapi.json`, tests. The task routes moved from `swiftarena/api/` to `swiftarena/api/` first, with no change in behaviour.
 - [x] Change: the campaign definition: a `team`; a Hugging Face `model`; a `goal`, either latency SLOs, where capacity within them is measured, or throughput, where the peak is; one `workload` of fixed input and output lengths; `hardware`, an accelerator type on an EC2 instance with its price per hour; a baseline `engine` that is only a kind and a pinned image; `researchers` as a list, each scoped by its instructions and capped in USD; one `plugin`; and a `budget` of device hours. `evaluator` in place of `protocol`, with the minimum effect, the evals, and the accuracy margin in its rulebook. A `paused` state. The campaign routes over a `CampaignService`, with `MemoryCampaignService`, problem details for every error, `ETag` and `If-Match`, `Idempotency-Key`, cursor paging, and an auth dependency that refuses every request until a verifier is configured.
 - [x] Result: the contract is fixed and committed, and later steps build storage behind `CampaignService` without changing a route.
 - [x] Unit: every route and every error, through `httpx2`'s ASGI transport. The committed `openapi.json` matches the app, and every error response in it is a problem. Live: n/a. Perf: n/a.
 
 ### H.3 The e2e stage and `gate run`
-- [ ] Files: `swiftarena/harness/targets/{base,nvidia}.py`, `swiftarena/harness/builders/{base,vllm}.py`, `swiftarena/harness/evaluators/{e2e,stats,supervisor}.py`, `swiftarena/serving/bench.py`, `swiftarena/harness/cli.py`, tests.
+- [ ] Files: `swiftarena/targets/{base,nvidia}.py`, `swiftarena/builders/{base,vllm}.py`, `swiftarena/evaluators/{e2e,stats,supervisor}.py`, `swiftarena/serving/bench.py`, `swiftarena/cli.py`, tests.
 - [ ] Change: `NvidiaTarget`, `VllmBuilder` for configuration candidates, the supervisor and its control port, ABBA turns driven by the evaluator, the concurrency sweep with interpolated capacity and the fixed-rate run, with per-request checks from `profile_export.jsonl`, the statistics and stopping rule, A/A noise bars, and `swiftarena gate run <candidate> --target <spec> --workload <workload>`.
 - [ ] Result: one command judges a configuration candidate against the pinned baseline on one H100 and writes a fingerprinted report.
 - [ ] Unit: the statistics on recorded runs, including the directional rule at 5 runs or fewer. A scripted candidate that leaves a background process is caught before the next baseline turn. A candidate process can't bind the control port, and the supervisor refuses a connection from loopback. The bench adapter reads a recorded AIPerf replay's `profile_export.jsonl` and drops the warmup's requests.
 - [ ] Live (GPU): A/A on the dense 8B model with a chat-shaped workload and a long-prompt one. A flag change with a known effect, such as halving `max-num-seqs`, shows the right sign. Perf: the A/A spread over 10 comparisons, which sets the default block count, and the wall time of one stage.
 
 ### H.4 Datasets, accuracy, and integration
-- [ ] Files: `swiftarena/harness/evaluators/integration.py`, `swiftarena/serving/base.py` (public gates), `swiftarena/harness/evaluators/accuracy.py`, tests.
+- [ ] Files: `swiftarena/evaluators/integration.py`, `swiftarena/serving/base.py` (public gates), `swiftarena/evaluators/accuracy.py`, tests.
 - [ ] Change: the default evals, Hugging Face datasets at pinned commits, seeded dev and held-out splits, AIPerf accuracy evals in both modes with paired statistics from `accuracy_export.jsonl`, the benchmark plugins that load pinned splits, the integration pod with served-output comparison on held-out prompts from AIPerf's raw export, the batch-invariance probe and the eval screen, accuracy evals and fidelity probes inside `e2e`, and the anonymous gate and `probe` called from the evaluator.
 - [ ] Result: a configuration that changes outputs is rejected before any benchmark hour.
 - [ ] Unit: scripted engines that change one token, that depend on batch composition, that answer unkeyed requests, and that answer probes differently from eval traffic each fail with their own rule. A rulebook eval whose split is too small to detect the margin fails the rulebook's own tests. A score far above the baseline's is `held`. The paired bootstrap and McNemar's test on a recorded pair of `accuracy_export.jsonl` files match a hand computation.
 - [ ] Live (GPU): first check that a split plugin sends the same prompts as AIPerf's built-in `gsm8k`, `mmlu_pro`, and `math_500`, and that `profile_export_raw.jsonl` keeps vLLM's logprobs. Then `--kv-cache-dtype fp8` and a known-safe flag on the 8B model. Record both verdicts. Perf: the stage's wall time.
 
 ### H.5 Kernel stages and attribution
-- [ ] Files: `swiftarena/harness/evaluators/{static,correctness,micro,attribution,profile}.py`, protocol fixtures of known-good and known-bad kernels, tests.
+- [ ] Files: `swiftarena/evaluators/{static,correctness,micro,attribution,profile}.py`, protocol fixtures of known-good and known-bad kernels, tests.
 - [ ] Change: the correctness protocol and the micro protocol in full, tuned kernel configuration files and Triton kernels through vLLM's plugin entry point, the baseline profile, attribution, and the early stop on the Amdahl bound.
 - [ ] Result: kernel and tuned-configuration candidates go through the whole ladder, and the report sets the predicted gain against the measured one.
 - [ ] Unit: every fixture in the anti-gaming table fails with its rule: constant output, an input copy, a pointer cache, a precision downgrade, a lazy tensor, work on a hidden stream, and a patched timer. Known-good kernels pass. The Amdahl arithmetic is checked on fixed profiles.
@@ -2275,14 +2275,14 @@ before the platform layers.
 - [ ] Unit: n/a. Live (GPU): the three runs. Perf: each report's interval, run count, and limiter, checked against the benchmark checklist.
 
 ### H.7 Control plane on Docker
-- [ ] Files: `swiftarena/harness/api/`, `swiftarena/harness/scheduler/`, `swiftarena/harness/evaluators/service.py`, `swiftarena/harness/state/{base,dynamo,memory}.py`, `swiftarena/testing/state.py`, tests.
+- [ ] Files: `swiftarena/api/`, `swiftarena/scheduler/`, `swiftarena/evaluators/service.py`, `swiftarena/state/{base,dynamo,memory}.py`, `swiftarena/testing/state.py`, tests.
 - [ ] Change: FastAPI on `StateStore` with `DynamoStateStore` and `MemoryStateStore`, the campaign, experiment, report, notebook, and leaderboard routes, OIDC through Authlib, client-credentials tokens, the startup refusal and the test bypass, the reconcile loop, upload URLs with the epoch check, leases, retries, budgets, the evaluator service, and the Unix-socket identity for `DockerExecutor`.
 - [ ] Result: a campaign created through the API runs its baseline and judges submitted candidates on one GPU machine.
 - [ ] Unit: the scheduler converges after a crash at every step in the crash table, through `ScriptedExecutor`. A stale lease epoch gets no upload URL. A repeated report changes nothing. `StateStoreContract` passes offline and against DynamoDB Local. Every route refuses an anonymous request. The server exits with no issuer, and with the bypass on a non-loopback address.
 - [ ] Live (GPU): an outside script submits EXP-3 from the worked example through the API and reads its report. Perf: the scheduler's loop time with 1,000 open tasks.
 
 ### H.8 Researchers and the first campaign
-- [ ] Files: `swiftarena/harness/researchers/{base,claude_agent,codex}.py`, `swiftarena/harness/plugins.py`, `swiftarena/testing/researcher.py`, `swiftarena/harness/lab.py`, the built-in `swiftarena-lab` plugin, `swiftarena/harness/gateway/`, researcher images, the Box prototype's policy and pod settings, tests.
+- [ ] Files: `swiftarena/researchers/{base,claude_agent,codex}.py`, `swiftarena/plugins.py`, `swiftarena/testing/researcher.py`, `swiftarena/lab.py`, the built-in `swiftarena-lab` plugin, `swiftarena/gateway/`, researcher images, the Box prototype's policy and pod settings, tests.
 - [ ] Box check first: Strands Box in an x86-64 GPU pod on one EKS GPU node, with `hostUsers: false`, `procMount: Unmasked`, an `Unconfined` seccomp profile, and a GPU from the NVIDIA device plugin that works inside the box. Record the node image's containerd and runc versions. Until this passes, the Box flag stays off and researcher pods rely on pod-level isolation.
 - [ ] Change: `Researcher` and its three implementations, plugins (push, pinning by digest, loading per agent), the `swiftarena lab` commands, the Bedrock gateway with per-session keys, metering from Bedrock's counts, and reservations, playground sessions, lineage, evaluator findings, the generated leaderboard, and the Box prototype behind its flag.
 - [ ] Result: the [worked example](#worked-example) runs end to end on one H100 with two real agents.
@@ -2290,7 +2290,7 @@ before the platform layers.
 - [ ] Live (GPU): the worked example's campaign, with real numbers replacing the illustrative ones. Perf: tokens and device-hours per verified experiment.
 
 ### H.9 Kubernetes on EKS, JobSet, and Kueue
-- [ ] Files: `swiftarena/harness/executors/kubernetes.py`, `swiftarena/harness/artifacts/s3.py`, the JobSet and Kueue object renderer, NetworkPolicies, token review in the API, the scheduler's SQS consumer, golden manifests, tests.
+- [ ] Files: `swiftarena/executors/kubernetes.py`, `swiftarena/artifacts/s3.py`, the JobSet and Kueue object renderer, NetworkPolicies, token review in the API, the scheduler's SQS consumer, golden manifests, tests.
 - [ ] Change: `KubernetesExecutor` with one JobSet per engine stage and Jobs for the rest, LocalQueues per campaign, flavors and ClusterQueues per pool and work class, priority classes, the bench-slot request, pod-bound tokens, presigned uploads, completion through S3 events and listing, and `S3ArtifactStore`.
 - [ ] Result: the same campaign runs on a development EKS cluster, queued and preempted by Kueue, and every task completes through its report object. H.10's Terraform later reproduces the cluster.
 - [ ] Unit: golden JobSets, Jobs, NetworkPolicies, and Kueue objects. The scheduler handles eviction without a new attempt. A dropped event is recovered by listing, and a repeated one changes nothing.
@@ -2304,7 +2304,7 @@ before the platform layers.
 - [ ] Live (AWS account): apply, install, run the Helm test, run one campaign, uninstall the chart, and find nothing left behind in the cluster. Read back the bucket's Block Public Access settings and the database's deletion protection. Perf: time from `terraform apply` to the first admitted task.
 
 ### H.11 Benchmark pool and neighbor noise
-- [ ] Files: `deploy/helm/swiftarena/templates/node/`, `swiftarena/harness/node.py`, the benchmark NodePool in `deploy/terraform/aws/`, a study page under `docs/src/reports/`.
+- [ ] Files: `deploy/helm/swiftarena/templates/node/`, `swiftarena/node.py`, the benchmark NodePool in `deploy/terraform/aws/`, a study page under `docs/src/reports/`.
 - [ ] Change: the clock-lock DaemonSet, the bench-slot advertiser, telemetry, preflight checks for the CPU manager and Topology Manager, and the benchmark pool's Karpenter settings.
 - [ ] Result: benchmark nodes lock clocks, refuse untolerated pods, and report their noise bars in the UI.
 - [ ] Unit: the DaemonSet's renders and node checks.
@@ -2317,20 +2317,20 @@ before the platform layers.
 - [ ] Unit: component tests on recorded API responses. The generated client matches the API's schema. Live: the worked example from a browser. Perf: the experiments table with 5,000 rows.
 
 ### H.13 Trainium 2
-- [ ] Files: `swiftarena/harness/targets/neuron.py`, `swiftarena/harness/builders/vllm_neuron.py`, NKI fixtures, tests.
+- [ ] Files: `swiftarena/targets/neuron.py`, `swiftarena/builders/vllm_neuron.py`, NKI fixtures, tests.
 - [ ] Change: dev and benchmark pools of trn2.48xlarge nodes, `NeuronTarget` with `aws.amazon.com/neuron` and the scheduler extension, `VllmNeuronBuilder`, NKI kernels called through `@nki.jit` ([NKI](https://awsdocs-neuron.readthedocs-hosted.com/en/latest/nki/guides/framework_custom_op.html)), Neuron Explorer profiles, and compilation on the compile queue.
 - [ ] Result: the same protocol, models, and traces run on Trainium 2.
 - [ ] Unit: golden Neuron manifests, and NKI fixtures through the correctness protocol on the simulator, for correctness only.
 - [ ] Live (Trainium 2 on Trn2): A/A, then one vllm-neuron change with a public report. Perf: compile time and the A/A spread without clock locking.
 
 ### H.14 Proposer plug-ins
-- [ ] Files: `swiftarena/harness/proposers/{openevolve,shinka}.py`, examples.
+- [ ] Files: `swiftarena/proposers/{openevolve,shinka}.py`, examples.
 - [ ] Change: evaluator functions that submit a candidate through the API and return the verdict and the gain.
 - [ ] Result: an evolutionary search scores its candidates with the evaluators.
 - [ ] Unit: against a scripted API. Live: one short OpenEvolve run on a configuration space. Perf: candidates judged per device-hour.
 
 ### H.15 Compiled patches and the formal tier
-- [ ] Files: `swiftarena/harness/evaluators/{build,formal}.py`, the build image, tests.
+- [ ] Files: `swiftarena/evaluators/{build,formal}.py`, the build image, tests.
 - [ ] Change: a build stage for C++ and CUDA patches on the compile queue, with compiled artifacts cached by fingerprint, and Faial's data-race check on CUDA kernels as evidence in `correctness`.
 - [ ] Result: engine patches that touch compiled sources can be judged.
 - [ ] Unit: a racy fixture fails the formal check. A patch that breaks the build fails with rule `build.compile`.
@@ -2344,7 +2344,7 @@ before the platform layers.
 - [ ] Live (GPU): the worked example's campaign with and without the plugin. Perf: tokens and device-hours per verified experiment, for each.
 
 ### H.17 StrandsResearcher
-- [ ] Files: `swiftarena/harness/researchers/strands.py`, tests.
+- [ ] Files: `swiftarena/researchers/strands.py`, tests.
 - [ ] Change: `StrandsResearcher` on the Strands Agents SDK, with its Bedrock provider pointed at the gateway, and plugin loading under the same rules as the other researchers.
 - [ ] Result: a custom agent built with the SDK runs a session and submits through `swiftarena lab`.
 - [ ] Unit: `ResearcherContract` offline. Live (GPU): one session that submits a configuration candidate, with all of its model traffic going to the gateway. Perf: tokens per submission.

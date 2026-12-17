@@ -151,6 +151,10 @@ nav:
       - Sandboxes: reference/sandboxes.md
       - Serving: reference/serving.md
       - Testing: reference/testing.md
-      - Harness: reference/harness.md
+      - Campaigns: reference/campaigns.md
+      - Experiments: reference/experiments.md
+      - Evaluators: reference/evaluators.md
+      - Artifacts: reference/artifacts.md
+      - Executors and workers: reference/executors.md
       - API: reference/api.md
   - Roadmap: roadmap.md

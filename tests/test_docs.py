@@ -12,7 +12,13 @@ import pytest
 
 import swiftarena
 import swiftarena.api
-import swiftarena.harness
+import swiftarena.artifacts
+import swiftarena.campaigns
+import swiftarena.evaluators
+import swiftarena.executors
+import swiftarena.experiments
+import swiftarena.researchers
+import swiftarena.targets
 
 ROOT = Path(__file__).parent.parent
 DOCS = ROOT / "docs" / "src"
@@ -91,7 +97,18 @@ def documented_names() -> set[str]:
 
 
 def test_every_public_name_is_on_a_reference_page() -> None:
-    public = {*swiftarena.__all__, *swiftarena.harness.__all__, *swiftarena.api.__all__}
+    packages = [
+        swiftarena,
+        swiftarena.api,
+        swiftarena.artifacts,
+        swiftarena.campaigns,
+        swiftarena.evaluators,
+        swiftarena.executors,
+        swiftarena.experiments,
+        swiftarena.researchers,
+        swiftarena.targets,
+    ]
+    public = {name for package in packages for name in package.__all__}
     public -= {"__version__"}
 
     assert sorted(public - documented_names()) == []
