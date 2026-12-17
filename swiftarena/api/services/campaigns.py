@@ -32,7 +32,6 @@ from swiftarena.campaigns.campaign import new_campaign_id, revise_campaign
 from swiftarena.campaigns.records import Campaign as CampaignRecord
 from swiftarena.campaigns.records import CampaignDefinition, CampaignState
 from swiftarena.errors import CampaignError, CampaignFrozenError
-from swiftarena.evaluators.rules import EVALUATOR_VERSION
 from swiftarena.records import CampaignId, TeamId
 
 Action = Literal["start", "pause", "resume", "stop"]
@@ -190,11 +189,6 @@ class MemoryCampaignService(CampaignService):
             raise InvalidTransition(
                 f"can't {action} a campaign that is {current.state}; "
                 f"{action} needs one that is {' or '.join(sorted(allowed))}"
-            )
-        if action == "start" and current.evaluator != EVALUATOR_VERSION:
-            raise InvalidTransition(
-                f"evaluator version {current.evaluator!r} is retired; "
-                f"set evaluator to {EVALUATOR_VERSION!r} before starting"
             )
         started = self.now() if action == "start" else current.started_at
         return self._store(current, state=target, started_at=started)

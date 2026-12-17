@@ -20,7 +20,7 @@ keeps it.
 | `swiftarena.artifacts` | `ArtifactRef`, `ReportKey`, the artifact stores, and `ArtifactStoreContract` | `swiftarena.artifacts.__all__` |
 | `swiftarena.researchers` | `Researcher`, `PluginRef`, and sessions | `swiftarena.researchers.__all__` |
 | `swiftarena.targets` | `Hardware` and the baseline `Engine` | `swiftarena.targets.__all__` |
-| `swiftarena.evaluators` | The rulebook by version (`RULES`), baselines, splits, stage reports, and the leaderboard | `swiftarena.evaluators.__all__` |
+| `swiftarena.evaluators` | The accuracy evals a campaign may pick, the rules it is judged by (`RULES`), baselines, splits, stage reports, and the leaderboard | `swiftarena.evaluators.__all__` |
 | `swiftarena.campaigns` | The campaign definition, `campaign.yaml` loading, and the rule that freezes a started campaign | `swiftarena.campaigns.__all__` |
 | `swiftarena.experiments` | Candidates, experiments and their status, and `submit` | `swiftarena.experiments.__all__` |
 | `swiftarena.executors` | `Executor`, `DockerExecutor`, `TaskSpec`, the framed runner report, and `ScriptedExecutor` | `swiftarena.executors.__all__` |
@@ -611,7 +611,7 @@ swiftarena/
   artifacts/       refs.py, keys.py (ReportKey), base.py (ArtifactStore), file.py, memory.py, testing.py
   researchers/     records.py (Researcher, PluginRef, Session)
   targets/         records.py (Hardware, Engine)
-  evaluators/      rules.py (EvaluatorRules, RULES), records.py (Baseline, StageReport, LeaderboardEntry)
+  evaluators/      rules.py (Evaluator, EvaluatorRules, RULES), records.py (Baseline, StageReport, LeaderboardEntry)
   campaigns/       records.py (CampaignDefinition, Campaign), campaign.py (load_campaign, revise_campaign)
   experiments/     records.py (candidates, Experiment), submit.py
   executors/       base.py (Executor, TaskSpec), docker.py (DockerExecutor), frame.py, testing.py

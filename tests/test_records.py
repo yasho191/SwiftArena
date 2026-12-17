@@ -20,7 +20,6 @@ from records import (
 
 from swiftarena.campaigns import Campaign, Finding, Goal, LatencyGoal, ThroughputGoal, Workload
 from swiftarena.evaluators import (
-    EVALUATOR_VERSION,
     RULES,
     AccuracyEval,
     Baseline,
@@ -122,7 +121,7 @@ def records(campaign: Campaign) -> list[BaseModel]:
             experiment=EXP_3,
             target=TARGET,
             stage="correctness",
-            evaluator="1",
+            rules=RULES,
             verdict="fail",
             rule="correctness.sentinel",
             trust="outside",
@@ -365,11 +364,8 @@ def test_a_throughput_goal_names_nothing_but_its_kind() -> None:
     assert goal.concurrencies == [1, 2, 4, 8, 16, 32, 64, 128, 256]
 
 
-def test_the_current_evaluator_version_has_a_rulebook() -> None:
-    rules = RULES[EVALUATOR_VERSION]
-
-    assert (rules.version, rules.min_effect, rules.max_accuracy_drop) == ("1", 0.03, 0.01)
-    assert sorted(rules.evals) == ["gsm8k", "math_500", "mmlu_pro"]
+def test_every_campaign_is_judged_by_one_set_of_rules() -> None:
+    assert (RULES.min_effect, RULES.max_blocks, RULES.max_accuracy_drop) == (0.03, 8, 0.01)
 
 
 def test_a_campaign_sets_no_evaluation_rules(campaign: Campaign) -> None:

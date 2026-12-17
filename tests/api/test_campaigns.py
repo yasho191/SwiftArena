@@ -101,7 +101,11 @@ async def test_create_returns_a_draft_with_its_location_and_etag(api: httpx2.Asy
     assert response.status_code == 201
     assert response.headers["location"] == f"/v1/campaigns/{body['id']}"
     assert response.headers["etag"] == '"1"'
-    assert (body["state"], body["evaluator"], body["revision"]) == ("draft", "1", 1)
+    assert (body["state"], body["evaluator"], body["revision"]) == (
+        "draft",
+        {"accuracy": "mmlu_pro"},
+        1,
+    )
     assert body["started_at"] is None
     assert len(body["fingerprint"]) == 64
 
@@ -118,7 +122,7 @@ async def test_create_returns_a_draft_with_its_location_and_etag(api: httpx2.Asy
             "researchers.0.agent",
         ),
         ({"surprise": True}, "surprise"),
-        ({"evaluator": "7"}, "evaluator"),
+        ({"evaluator": {"accuracy": "aime"}}, "evaluator.accuracy"),
     ],
     ids=["no-slo", "researcher-agent", "unknown", "unknown-evaluator"],
 )
@@ -355,44 +359,3 @@ async def test_the_platform_moves_only_along_its_own_edges(service: MemoryCampai
 
     with pytest.raises(InvalidTransition, match="from draft to running"):
         await service.advance(campaign.id, "running")
-
-
-async def test_a_started_campaign_keeps_its_evaluator(
-    api: httpx2.AsyncClient, service: MemoryCampaignService, retired_evaluator: str
-) -> None:
-    campaign = await created(api)
-    url = f"/v1/campaigns/{campaign['id']}"
-    await api.post(f"{url}/start")
-    stored = service.campaigns[CampaignId(campaign["id"])]
-    service.campaigns[stored.id] = stored.model_copy(update={"evaluator": retired_evaluator})
-
-    response = await api.patch(
-        url, json={"name": "renamed"}, headers={"If-Match": f'"{stored.revision}"'}
-    )
-
-    assert response.status_code == 200, response.text
-    assert response.json()["evaluator"] == retired_evaluator
-
-
-async def test_a_draft_on_a_retired_evaluator_starts_only_once_moved_to_the_current(
-    api: httpx2.AsyncClient, service: MemoryCampaignService, retired_evaluator: str
-) -> None:
-    campaign = await created(api)
-    url = f"/v1/campaigns/{campaign['id']}"
-    stored = service.campaigns[CampaignId(campaign["id"])]
-    service.campaigns[stored.id] = stored.model_copy(update={"evaluator": retired_evaluator})
-
-    renamed = await api.patch(
-        url, json={"name": "renamed"}, headers={"If-Match": f'"{stored.revision}"'}
-    )
-    refused = await api.post(f"{url}/start")
-    moved = await api.patch(
-        url, json={"evaluator": "1"}, headers={"If-Match": f'"{stored.revision + 1}"'}
-    )
-    started = await api.post(f"{url}/start")
-
-    assert renamed.json()["evaluator"] == retired_evaluator
-    assert "set evaluator to '1'" in problem(refused, 409, "invalid-transition")["detail"]
-    assert moved.json()["evaluator"] == "1"
-    assert moved.json()["fingerprint"] != renamed.json()["fingerprint"]
-    assert started.json()["state"] == "baselining"

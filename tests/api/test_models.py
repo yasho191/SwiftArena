@@ -7,7 +7,7 @@ from samples import definition
 
 from swiftarena.api.models import Campaign, CampaignCreate, CampaignUpdate, Page, Problem
 from swiftarena.campaigns import CampaignDefinition
-from swiftarena.evaluators import EVALUATOR_VERSION
+from swiftarena.evaluators import Evaluator
 
 NOW = datetime(2026, 12, 17, 9, 30, tzinfo=UTC)
 
@@ -25,19 +25,16 @@ def test_a_create_body_cant_set_the_servers_fields(field: str) -> None:
         CampaignCreate.model_validate({**definition(), field: "1"})
 
 
-def test_a_create_body_may_name_only_the_current_evaluator(retired_evaluator: str) -> None:
+@pytest.mark.parametrize("accuracy", ["aime", "lcb_codegeneration", "openai/gsm8k"])
+def test_a_campaign_picks_its_accuracy_eval_from_the_supported_benchmarks(accuracy: str) -> None:
     body = definition()
     del body["evaluator"]
 
-    assert CampaignCreate.model_validate(body).evaluator == EVALUATOR_VERSION
-    with pytest.raises(ValidationError, match="judged by evaluator version '1'"):
-        CampaignCreate.model_validate({**body, "evaluator": retired_evaluator})
-
-
-def test_an_update_may_name_only_the_current_evaluator(retired_evaluator: str) -> None:
-    assert CampaignUpdate(evaluator=EVALUATOR_VERSION).changes() == {"evaluator": "1"}
-    with pytest.raises(ValidationError, match="judged by evaluator version '1'"):
-        CampaignUpdate(evaluator=retired_evaluator)
+    assert CampaignCreate.model_validate(body).evaluator == Evaluator(accuracy="gsm8k")
+    with pytest.raises(ValidationError, match=r"evaluator\.accuracy"):
+        CampaignCreate.model_validate({**body, "evaluator": {"accuracy": accuracy}})
+    with pytest.raises(ValidationError, match=r"evaluator\.accuracy"):
+        CampaignUpdate.model_validate({"evaluator": {"accuracy": accuracy}})
 
 
 def test_a_create_body_names_each_bad_field() -> None:
@@ -79,7 +76,7 @@ def test_the_resource_round_trips_through_json() -> None:
             **definition(),
             "id": "cmp-01JF0000000000000000000000",
             "state": "draft",
-            "evaluator": "1",
+            "evaluator": {"accuracy": "mmlu_pro"},
             "fingerprint": "ab" * 32,
             "revision": 1,
             "created_at": NOW,

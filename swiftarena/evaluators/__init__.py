@@ -12,17 +12,19 @@ from swiftarena.evaluators.records import (
     Verdict,
 )
 from swiftarena.evaluators.rules import (
-    EVALUATOR_VERSION,
     RULES,
+    AccuracyBenchmark,
+    Evaluator,
     EvaluatorRules,
 )
 
 __all__ = [
-    "EVALUATOR_VERSION",
     "RULES",
+    "AccuracyBenchmark",
     "AccuracyEval",
     "Baseline",
     "DatasetRef",
+    "Evaluator",
     "EvaluatorRules",
     "HuggingFaceDataset",
     "Interval",

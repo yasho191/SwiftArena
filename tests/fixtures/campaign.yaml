@@ -24,6 +24,7 @@ researchers:
     instructions: "Owns vLLM serving flags and tuned kernel configurations; leaves kernel code alone."
     usd: "100.00"
 plugin: swiftarena
-evaluator: "1"
+evaluator:
+  accuracy: mmlu_pro
 budget:
   device_hours: 40

@@ -14,7 +14,7 @@ from pydantic import (
     model_validator,
 )
 
-from swiftarena.evaluators import rules
+from swiftarena.evaluators.rules import Evaluator
 from swiftarena.records import (
     CampaignIdField,
     CommitField,
@@ -142,18 +142,8 @@ class CampaignDefinition(Record):
     engine: Engine
     researchers: list[Researcher] = []
     plugin: PluginChoice = "swiftarena"
-    evaluator: TextField = Field(
-        default=rules.EVALUATOR_VERSION,
-        description="The version of the evaluators' rulebook that judges the campaign.",
-    )
+    evaluator: Evaluator = Evaluator()
     budget: Budget
-
-    @field_validator("evaluator")
-    @classmethod
-    def _evaluator_has_a_rulebook(cls, version: str) -> str:
-        if version not in rules.RULES:
-            raise ValueError(f"no evaluator version {version!r}; known: {', '.join(rules.RULES)}")
-        return version
 
     @model_validator(mode="after")
     def _engine_fits_the_hardware(self) -> Self:
