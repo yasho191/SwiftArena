@@ -45,7 +45,7 @@
             "$ref": "#/components/schemas/Engine"
           },
           "evaluator": {
-            "description": "The evaluators' version; set by the server, frozen at start.",
+            "description": "The version of the evaluators' rulebook that judges it; frozen at start.",
             "title": "Evaluator",
             "type": "string"
           },
@@ -164,10 +164,10 @@
           "workload",
           "hardware",
           "engine",
+          "evaluator",
           "budget",
           "id",
           "state",
-          "evaluator",
           "fingerprint",
           "revision",
           "created_at",
@@ -179,13 +179,20 @@
       },
       "CampaignCreate": {
         "additionalProperties": false,
-        "description": "The body that creates a campaign: `campaign.yaml`. Unknown fields are refused.",
+        "description": "The body that creates a campaign: `campaign.yaml`. Unknown fields are refused.\n\n`evaluator` may be left out; given, it must be the current version, so a campaign never\npicks an older rulebook.",
         "properties": {
           "budget": {
             "$ref": "#/components/schemas/Budget"
           },
           "engine": {
             "$ref": "#/components/schemas/Engine"
+          },
+          "evaluator": {
+            "default": "1",
+            "description": "The version of the evaluators' rulebook that judges the campaign.",
+            "minLength": 1,
+            "title": "Evaluator",
+            "type": "string"
           },
           "goal": {
             "discriminator": {
@@ -338,7 +345,7 @@
       },
       "CampaignUpdate": {
         "additionalProperties": false,
-        "description": "The body of `PATCH /v1/campaigns/{id}`: each field given replaces that field whole.\n\nOnce a campaign leaves draft, only `name` and `budget` may change. A field left out keeps\nits value; an explicit null is refused.",
+        "description": "The body of `PATCH /v1/campaigns/{id}`: each field given replaces that field whole.\n\nOnce a campaign leaves draft, only `name` and `budget` may change. A field left out keeps\nits value; an explicit null is refused. `evaluator` moves a draft to the current version.",
         "properties": {
           "budget": {
             "anyOf": [
@@ -359,6 +366,17 @@
                 "type": "null"
               }
             ]
+          },
+          "evaluator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluator"
           },
           "goal": {
             "anyOf": [

@@ -108,15 +108,12 @@ class MemoryCampaignService(CampaignService):
                         f"Idempotency-Key {idempotency_key!r} created another campaign"
                     )
                 return self.campaigns[seen[1]]
-        record = CampaignRecord(
-            **dict(definition), id=new_campaign_id(), evaluator=EVALUATOR_VERSION
-        )
+        record = CampaignRecord(**dict(definition), id=new_campaign_id())
         moment = self.now()
         campaign = Campaign(
             **dict(definition),
             id=record.id,
             state="draft",
-            evaluator=record.evaluator,
             fingerprint=record.fingerprint(),
             revision=1,
             created_at=moment,
@@ -166,11 +163,8 @@ class MemoryCampaignService(CampaignService):
             )
         except ValidationError as error:
             raise invalid(error) from None
-        evaluator = EVALUATOR_VERSION if current.state == "draft" else current.evaluator
         try:
-            record = revise_campaign(
-                _record(current), current.state, **dict(definition), evaluator=evaluator
-            )
+            record = revise_campaign(_record(current), current.state, **dict(definition))
         except CampaignFrozenError as error:
             raise CampaignFrozen(
                 "once a campaign leaves draft, only name and budget may change",
@@ -184,7 +178,6 @@ class MemoryCampaignService(CampaignService):
         return self._store(
             current,
             **dict(definition),
-            evaluator=record.evaluator,
             fingerprint=record.fingerprint(),
         )
 
@@ -197,6 +190,11 @@ class MemoryCampaignService(CampaignService):
             raise InvalidTransition(
                 f"can't {action} a campaign that is {current.state}; "
                 f"{action} needs one that is {' or '.join(sorted(allowed))}"
+            )
+        if action == "start" and current.evaluator != EVALUATOR_VERSION:
+            raise InvalidTransition(
+                f"evaluator version {current.evaluator!r} is retired; "
+                f"set evaluator to {EVALUATOR_VERSION!r} before starting"
             )
         started = self.now() if action == "start" else current.started_at
         return self._store(current, state=target, started_at=started)
@@ -223,9 +221,7 @@ def _definition(campaign: Campaign) -> CampaignDefinition:
 
 
 def _record(campaign: Campaign) -> CampaignRecord:
-    return CampaignRecord(
-        **dict(_definition(campaign)), id=campaign.id, evaluator=campaign.evaluator
-    )
+    return CampaignRecord(**dict(_definition(campaign)), id=campaign.id)
 
 
 def _summary(campaign: Campaign) -> CampaignSummary:

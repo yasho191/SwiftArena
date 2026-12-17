@@ -125,7 +125,7 @@ keys, and the scheduler's lock ([state](#state)).
 
 ```text
 campaigns/<campaign>/            the shared space: everyone in the campaign reads it
-  campaign.yaml                  model, goal (the SLO), workload, hardware, engine, researchers, budget
+  campaign.yaml                  model, goal (the SLO), workload, hardware, engine, researchers, evaluator, budget
   baseline/<target>/             pinned engine, noise bar, profile
   datasets/<name>.yaml           each selected dataset, pinned, and its dev split
   researchers/<id>.yaml          one Researcher spec each
@@ -325,7 +325,7 @@ class Budget(BaseModel):                      # model spend has no campaign tota
 
 PluginChoice = PluginRef | Literal["swiftarena", "none"]
 
-class Campaign(BaseModel):                    # campaign.yaml, with its id and evaluator version
+class Campaign(BaseModel):                    # campaign.yaml, with its id
     id: CampaignId
     team: TeamId                              # owns the campaign; roles and access hang on it
     name: str
@@ -336,12 +336,20 @@ class Campaign(BaseModel):                    # campaign.yaml, with its id and e
     engine: Engine                            # one per campaign
     researchers: list[Researcher] = []        # empty when only outside proposers submit
     plugin: PluginChoice = "swiftarena"       # loaded by every researcher, after the built-in swiftarena-lab tools
+    evaluator: str = EVALUATOR_VERSION        # the rulebook version that judges it, such as "1"; see below
     budget: Budget
-    evaluator: str                            # the evaluators' version, set by the server, such as "1"
     def fingerprint(self) -> str: ...         # everything above except id, team, name, and budget
 
 CampaignState = Literal["draft", "baselining", "running", "paused", "stopping", "stopped", "finished"]
 ```
+
+`evaluator` names a version in `RULES`, the evaluators' rulebook, which sets the
+minimum effect, the paired-block limit, the accuracy evals and the allowed accuracy
+drop. A file may leave it out, and gets the current version. A create or a draft
+update may name only the current version, so no campaign picks an older, laxer
+rulebook. A draft whose version has since been retired can't start until it is
+updated to the current one. Once the campaign starts, its version is frozen with the
+rest of its fingerprint, and a newer rulebook never rejudges it.
 
 A campaign has one piece of hardware and one baseline engine. The `Target`
 connector (H.3) is built from the two records, and gives them device
@@ -2106,6 +2114,7 @@ researchers:
   - {agent: codex, model: <bedrock model>, usd: "100.00",
      instructions: "Owns serving flags and tuned kernel configurations; leaves kernel code alone."}
 plugin: {name: triton-tuning, digest: "sha256:<digest>"}
+evaluator: "1"
 budget: {device_hours: 40}
 ```
 

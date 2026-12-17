@@ -14,6 +14,7 @@ from pydantic import (
     model_validator,
 )
 
+from swiftarena.evaluators import rules
 from swiftarena.records import (
     CampaignIdField,
     CommitField,
@@ -141,7 +142,18 @@ class CampaignDefinition(Record):
     engine: Engine
     researchers: list[Researcher] = []
     plugin: PluginChoice = "swiftarena"
+    evaluator: TextField = Field(
+        default=rules.EVALUATOR_VERSION,
+        description="The version of the evaluators' rulebook that judges the campaign.",
+    )
     budget: Budget
+
+    @field_validator("evaluator")
+    @classmethod
+    def _evaluator_has_a_rulebook(cls, version: str) -> str:
+        if version not in rules.RULES:
+            raise ValueError(f"no evaluator version {version!r}; known: {', '.join(rules.RULES)}")
+        return version
 
     @model_validator(mode="after")
     def _engine_fits_the_hardware(self) -> Self:
@@ -156,7 +168,7 @@ class CampaignDefinition(Record):
 
 
 class Campaign(CampaignDefinition):
-    """A campaign: its definition, its id, and the evaluators' version that judges it.
+    """A campaign: its definition and its id.
 
     The fingerprint covers all but id, team, name, and budget, so changing the goal, the
     workload, the hardware, the engine, the researchers, the plugin, or the evaluator makes a
@@ -164,7 +176,6 @@ class Campaign(CampaignDefinition):
     """
 
     id: CampaignIdField
-    evaluator: TextField
 
     def identity(self) -> dict[str, JsonValue]:
         """What the fingerprint hashes, by field."""

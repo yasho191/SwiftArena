@@ -9,7 +9,6 @@ from pydantic import ValidationError
 
 from swiftarena.campaigns.records import Campaign, CampaignState
 from swiftarena.errors import CampaignError, CampaignFrozenError
-from swiftarena.evaluators.rules import EVALUATOR_VERSION
 from swiftarena.records import CampaignId
 
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -37,9 +36,7 @@ def load_campaign(path: str | Path) -> Campaign:
     if not isinstance(document, dict):
         raise CampaignError(f"{path}: expected a mapping of campaign fields")
     try:
-        return Campaign.model_validate(
-            {"id": new_campaign_id(), "evaluator": EVALUATOR_VERSION, **document}
-        )
+        return Campaign.model_validate({"id": new_campaign_id(), **document})
     except ValidationError as error:
         raise CampaignError(f"{path}: {describe(error)}") from error
 

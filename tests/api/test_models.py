@@ -7,6 +7,7 @@ from samples import definition
 
 from swiftarena.api.models import Campaign, CampaignCreate, CampaignUpdate, Page, Problem
 from swiftarena.campaigns import CampaignDefinition
+from swiftarena.evaluators import EVALUATOR_VERSION
 
 NOW = datetime(2026, 12, 17, 9, 30, tzinfo=UTC)
 
@@ -18,10 +19,25 @@ def test_campaign_yaml_is_the_create_body() -> None:
     assert created.plugin == "swiftarena"
 
 
-@pytest.mark.parametrize("field", ["id", "evaluator", "state", "revision", "fingerprint"])
+@pytest.mark.parametrize("field", ["id", "state", "revision", "fingerprint"])
 def test_a_create_body_cant_set_the_servers_fields(field: str) -> None:
     with pytest.raises(ValidationError, match=field):
         CampaignCreate.model_validate({**definition(), field: "1"})
+
+
+def test_a_create_body_may_name_only_the_current_evaluator(retired_evaluator: str) -> None:
+    body = definition()
+    del body["evaluator"]
+
+    assert CampaignCreate.model_validate(body).evaluator == EVALUATOR_VERSION
+    with pytest.raises(ValidationError, match="judged by evaluator version '1'"):
+        CampaignCreate.model_validate({**body, "evaluator": retired_evaluator})
+
+
+def test_an_update_may_name_only_the_current_evaluator(retired_evaluator: str) -> None:
+    assert CampaignUpdate(evaluator=EVALUATOR_VERSION).changes() == {"evaluator": "1"}
+    with pytest.raises(ValidationError, match="judged by evaluator version '1'"):
+        CampaignUpdate(evaluator=retired_evaluator)
 
 
 def test_a_create_body_names_each_bad_field() -> None:
