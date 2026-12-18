@@ -139,9 +139,6 @@ nav:
       - Harness design: harness.md
       - Architecture: architecture.md
       - Design: design.md
-      - Research:
-          - Reward trust survey: research/reward-trust-survey.md
-          - RL stack gaps: research/rl-stack-gaps.md
   - Extending:
       - Writing a connector: connectors.md
       - Contributing: contributing.md

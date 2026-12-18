@@ -28,11 +28,8 @@ workers that run experiments on real hardware, and the evaluators, which decide 
 counts. The evaluators are built first, because every other part depends on
 trusting their verdicts.
 
-The [RL stack gap study](research/rl-stack-gaps.md) records why the owner chose
-this direction, and its
-[build plan](research/rl-stack-gaps.md#build-the-gate-first-and-keep-the-control-plane-thin)
-shapes this page. The existing [design](design.md) describes the core that this
-design reuses.
+The plan is to build the gate first and keep the control plane thin. The
+existing [design](design.md) describes the core that this design reuses.
 
 ## Summary
 
@@ -60,7 +57,7 @@ design reuses.
 | Build | Reuse | Don't build |
 |---|---|---|
 | The evaluators: a versioned protocol of stages, each with a written procedure and a report | AIPerf for serving benchmarks and accuracy evals, vLLM for the engine, Kueue for queues, JobSet for an engine and its evaluator, DynamoDB for state, Amazon Bedrock for the researchers' models | Agents of our own. Existing coding agents and evolutionary searches are the proposers. |
-| The campaign model: goals registered before any candidate runs, budgets, lineage, the notebook, and the leaderboard | The anti-cheat checks of KernelBench, robust-kbench, and GPU MODE's evaluator, written down in the [gap study](research/rl-stack-gaps.md#evaluator-design-how-evaluators-get-gamed-and-the-defenses) | A formal verifier. Volta and Faial are called where they apply. |
+| The campaign model: goals registered before any candidate runs, budgets, lineage, the notebook, and the leaderboard | The anti-cheat checks of KernelBench, robust-kbench, and GPU MODE's evaluator | A formal verifier. Volta and Faial are called where they apply. |
 | A scheduler that turns campaigns into JobSets and Jobs, enforces budgets, and converges after crashes | The no-network sandbox rules, the deploy gates, fingerprinted specs, and contract suites from the [core](design.md#core) | A Kubernetes operator or custom resources, until the [conditions in Decisions](#decisions) hold |
 | Connector families for executors, hardware targets, researchers, engine builders, artifact stores, and state stores | FlashInfer-Bench's trace format for kernel workloads, and AIPerf's seeded synthetic traffic for request workloads | Volcano, KubeRay, or LeaderWorkerSet in the first release |
 | A Helm chart, Terraform for the AWS side, and a single-machine path | The NVIDIA GPU Operator and the Neuron device plugin, as prerequisites. The community terraform-aws-modules for the AWS side. | Engine rewrites as a candidate class, before the simpler classes work |
@@ -79,13 +76,12 @@ design reuses.
 | KernelBench, robust-kbench, GPU MODE | Kernel benchmarks and competitions | Kernel level only | Their anti-cheat checks become our `correctness` and `micro` protocol |
 
 Our edge is a harness that is neutral across hardware vendors, self-hostable,
-and shared by several teams on one cluster, with evaluators whose protocol is published and
-versioned.
+and shared by several teams on one cluster, with evaluators whose rules are published, and never
+change once a campaign names them.
 The code is not the moat, because AMD, AWS, or vLLM could write it. Neutrality,
 a protocol that reviewers learn to trust, and a record of public reports on real
-pull requests are the moat. The gap study scored this direction fifth of six,
-mainly on defensibility, so the roadmap puts public reports before platform
-work.
+pull requests are the moat. Defensibility is this direction's weak point, so
+the roadmap puts public reports before platform work.
 
 ## The existing core: kept, adapted, and deleted {#prune}
 
@@ -676,7 +672,7 @@ arrive later (H.15).
 a reference on the same inputs. The reference is the op's PyTorch path, such as
 a CustomOp's native forward, evaluated in float64. A trusted runner process in
 the kernel pod generates the inputs and the reference. The candidate runs in a
-child process that the runner starts. The anti-gaming table in the gap study becomes this
+child process that the runner starts. The known ways a kernel games a benchmark become this
 protocol:
 
 | Check | Defends against | Source |
@@ -841,7 +837,7 @@ and each report's `summary`, with the rule a failing candidate broke and the
 public class of the failing case, such as "a shape above 4096 rows". They never
 see hidden prompts, references, seeds, the `detail` artifact, or the logs of
 candidate pods. Coding agents mine repository history and the filesystem for
-answers when they can ([survey](research/reward-trust-survey.md#25-coding-agents-test-tampering-and-special-casing)),
+answers when they can ([METR](https://metr.org/blog/2025-06-05-recent-reward-hacking/)),
 so the engine source in a researcher's image ends at the pinned commit, and the
 image holds none of the evaluators' code or data.
 
@@ -1634,7 +1630,7 @@ can run a command:
 | `swiftarena lab show EXP-n` | shows an experiment and its report summaries |
 | `swiftarena lab notebook add`, `list` | writes and reads findings |
 | `swiftarena lab leaderboard` | reads the leaderboard |
-| `swiftarena lab report-problem` | reports a broken campaign, such as a baseline that crashes. Giving agents a way out cut cheating in ImpossibleBench ([survey](research/reward-trust-survey.md#29-mitigations-and-their-evidence)). |
+| `swiftarena lab report-problem` | reports a broken campaign, such as a baseline that crashes. Giving agents a way out cut GPT-5's cheating from 54% to 9% in [ImpossibleBench](https://arxiv.org/abs/2510.20270). |
 
 | Implementation | Runs | Reaches the gateway through |
 |---|---|---|
@@ -2259,8 +2255,7 @@ H.0 → H.1 → H.2 → H.3 → H.4 → H.5 → H.6 (decision) → H.7 ┬→ H.
                                                            └→ H.14
 ```
 
-H.6 is a decision point with the gap study's
-[decision rule](research/rl-stack-gaps.md#the-single-cheapest-experiment):
+H.6 is a decision point:
 continue if at least one report materially corrects a claimed gain and an author
 or maintainer says they would use the gate. Otherwise narrow the scope or stop
 before the platform layers.
@@ -2433,7 +2428,7 @@ clusters, MultiKueue across clusters, and engine rewrites as a candidate class.
 | FlashInfer-Trace for kernel workloads, and fixed input and output lengths for request workloads | FlashInfer-Trace exists and is maintained. A request workload of fixed lengths at a rate or a concurrency is reproducible, and its shape is the whole definition. |
 | Patches limited to Python and Triton in the first release | Compiled patches need image builds with no network. Most early classes, tuned configurations, flags, and Triton kernels, need no build. |
 | Formal verification reused, starting with Faial | Volta, Revolta, Faial, and GPUVerify exist. ProofWright, KCert, and Gimlet publish no code. A formal check is evidence for a class where it applies, never a promise for all. |
-| Optimization classes in order: tuned kernel configurations, serving flags, kernel swaps, correctness fixes, engine rewrites | The order follows how easy each class is to verify and to upstream. vLLM ships 408 tuned fused-MoE files, and Hyperloom's largest merged gain replaced an untuned Triton default ([gap study](research/rl-stack-gaps.md#first-optimization-classes-and-targets)). |
+| Optimization classes in order: tuned kernel configurations, serving flags, kernel swaps, correctness fixes, engine rewrites | The order follows how easy each class is to verify and to upstream. vLLM ships 408 tuned fused-MoE files ([configs](https://github.com/vllm-project/vllm/tree/main/vllm/model_executor/layers/fused_moe/configs)), and Hyperloom's largest merged gain, +314%, replaced an untuned Triton default on MI300X ([sglang#41071](https://github.com/sgl-project/sglang/pull/41071)). |
 | NVIDIA with vLLM first, on one dense 8B model and one MoE model, under a chat trace and an agentic trace; Trainium 2 second | The owner has NVIDIA GPUs now. Trainium 2 shows that one protocol works across vendors, which no vendor's harness offers. |
 | AWS only in the first releases: EKS, S3, SQS, DynamoDB, Bedrock, ECR, and EC2 GPU and Trainium instances | The owner's GPUs and Trainium 2 are on AWS. One provider lets the design use S3's conditional writes and events, DynamoDB's conditional writes, Pod Identity, and VPC endpoints directly, instead of a lowest common denominator. Other clouds come later behind the same chart. |
 | No Volcano, KubeRay, or LeaderWorkerSet in the first release | Kueue, JobSet, and Jobs cover one-node stages. LeaderWorkerSet returns when a target spans nodes. |
@@ -2484,4 +2479,4 @@ clusters, MultiKueue across clusters, and engine rewrites as a candidate class.
 | GPU and Trainium capacity is scarce | NodeClaims that stay pending, or Capacity Blocks sold out in the region | Reserve Capacity Blocks for benchmark pools, keep dev pools small, and let Kueue queue the rest |
 | AWS first ties the design to one provider | a self-hoster on another cloud or on premises | Keep S3 behind `ArtifactStore`, DynamoDB behind `StateStore`, and SQS behind one event-source module in the scheduler, so another provider means new implementations, not a new design |
 | Strands Box changes or stalls in preview | a breaking release, or the H.8 check failing on x86-64 GPU pods | The flag stays off, and researcher pods keep pod-level isolation |
-| Demand for a neutral gate is weak | H.6's decision rule fails | Stop before the platform layers. The gap study puts confidence in the narrow gate at about 50%. |
+| Demand for a neutral gate is weak | H.6's decision rule fails | Stop before the platform layers. |

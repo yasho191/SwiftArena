@@ -29,8 +29,7 @@ layer, with each entry's full checklist. Tag `v0.1-legacy` holds v0.1.
 
 The old roadmap's unbuilt entries were dropped when the owner chose the harness
 direction. They were the reward trust, Lean, and modality tracks, the AWS and
-Modal deploy targets, `RunPodSandbox`, and the labeling platform. The
-[RL stack gap study](research/rl-stack-gaps.md) records why.
+Modal deploy targets, `RunPodSandbox`, and the labeling platform.
 
 Later, the owner dropped LiteLLM. The core no longer calls hosted models.
 Researchers reach Amazon Bedrock through the harness's
