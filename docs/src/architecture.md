@@ -13,8 +13,8 @@ The platform orchestrates the rest.
 
 The harness is being built. These diagrams show the target design, and the
 [harness design](harness.md) holds the interfaces, protocols, and roadmap behind
-each one. The campaign and evaluator API, the Docker executor, the artifact
-stores, and the AWS clients exist; the evaluation stages, the scheduler, and the
+each one. The campaign and evaluator API, the executor's manifest checks,
+the S3 artifact store, and the AWS clients exist; the evaluation stages, the scheduler, and the
 researchers come next. The last part shows the core that already ships. Every diagram uses
 the same colors: purple for the control plane, teal for the data plane, amber
 for hardware, and blue for what you bring.
@@ -249,33 +249,29 @@ on EKS.
       pods prove who they are with pod-bound tokens. Control-plane components
       reach AWS through EKS Pod Identity, one least-privilege role each, and
       data-plane pods get no AWS role at all.
-    - A single EC2 GPU instance without Kubernetes runs the same harness through
-      the Docker executor, for development and first campaigns.
+    - No pod reaches the internet. The subnets have no NAT or internet gateway,
+      and pods reach AWS only through VPC endpoints, whose policies allow only
+      SwiftArena's bucket and table.
 
 See [Deployment](harness.md#deployment) and [Security](harness.md#security).
 
-## The core the harness builds on
+## Every connector fills in the same template
 
-These parts ship today. The harness reuses them.
-
-### Every connector fills in the same template
-
-Two families of connectors. Each family has one abstract base. The base owns
-the parts that must never be skipped, and an integration writes only the hooks.
-See [Connectors](design.md#connectors) in the design, and the
-[connector guide](connectors.md) for a skeleton of each family.
+Each connector family has one abstract base. The base owns the parts that must
+never be skipped, and an integration writes only the hooks. See
+[Connector families](design.md#connectors) in the design.
 
 ```mermaid
 flowchart LR
   subgraph base["Family base: you never override these"]
     direction TB
-    b1["Sandbox.run / session<br/>pinned image · limits · timeout · teardown"]
-    b2["DeployTarget.deploy<br/>render · apply · security gates"]
+    b1["Executor.launch<br/>render · read pod facts back · check pod classes · create"]
+    b2["ArtifactStore.put / create / get<br/>hash · cap · create-only · digest check"]
   end
   subgraph hooks["Hooks: the only code an integration writes"]
     direction TB
-    h1["_create · _write · _exec · _destroy"]:::you
-    h2["_render · _apply · _endpoint · _destroy"]:::you
+    h1["_render · _pods · _create · _status · _read_log · _delete"]:::you
+    h2["_put · _get · _head · _list"]:::you
   end
   b1 --> h1
   b2 --> h2
@@ -287,49 +283,9 @@ flowchart LR
 
 !!! note "Notice"
 
-    - Retries, error mapping, and the security gates live once, in the base. A
-      new integration cannot forget them.
+    - The pod-class checks run on the rendered manifest, before anything is
+      created, so an executor can't launch a candidate pod with egress, a token,
+      or an AWS role.
     - A contract suite earns a registry entry. A new integration's test module
-      subclasses its family's contract and supplies a `connector` fixture. The
-      fixture returns a factory, so the suite can open a second handle onto one
-      deploy.
-
-```mermaid
-flowchart TB
-  caller["any code that runs untrusted commands"] --> sb["Sandbox<br/>run(Job) → JobResult<br/>session(image, limits)"]
-  sb --> docker["DockerSandbox<br/>local socket or ssh:// host<br/>--network none · read-only root"]
-  docker --> probe["contract suite<br/>egress probe · limits · fresh per session"]:::good
-  classDef good fill:#e6f4ea,stroke:#2e7d32,color:#1f2328
-```
-
-!!! note "Notice"
-
-    - There is no switch that turns networking on. Each sandbox proves its
-      isolation with an egress probe in its contract suite. If the probe can
-      connect, that implementation doesn't ship.
-
-### Our open-source inference infra
-
-One YAML file describes every model we serve. A deploy target renders its own
-files from it and passes three gates.
-See [Inference infra](design.md#inference-infra) in the design.
-
-```mermaid
-flowchart TB
-  yaml[("infra/models.yaml<br/>model · engine · GPU · context · tokenizer · bench baseline")] --> dt["DeployTarget.deploy(model)<br/>render → apply → gates"]
-  dt --> compose["ComposeTarget<br/>vLLM on GPU · Ollama on CPU/Mac<br/>127.0.0.1 only"]
-  compose --> gates{"three gates"}
-  gates --> c1["anonymous request refused<br/>or keyless on loopback"] & c2["keyed structured call<br/>reports output tokens"] & c3["AIPerf bench<br/>meets baseline"]
-  gates -- "any gate fails" --> down["teardown"]:::bad
-  c1 & c2 & c3 --> ok(["Endpoint<br/>model id · /v1 base URL · key variable"]):::good
-  classDef good fill:#e6f4ea,stroke:#2e7d32,color:#1f2328
-  classDef bad fill:#fde7e9,stroke:#c62828,color:#1f2328
-```
-
-!!! note "Notice"
-
-    - Private by default. Compose publishes ports on `127.0.0.1` only. vLLM
-      requires its API key. Ollama has no key auth, so its anonymous gate
-      requires a loopback address instead.
-    - The gates are part of the `DeployTarget` template. A deploy that fails one
-      is torn down, so nothing is left half verified.
+      subclasses its family's contract in `tests/contracts/` and supplies a
+      `connector` fixture.

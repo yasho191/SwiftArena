@@ -40,8 +40,8 @@ existing [design](design.md) describes the core that this design reuses.
 5. **Baseline and candidate alternate on the same device, in one model deployment, on a tainted benchmark node.** Each engine stage is one JobSet of two pods, the engine and its evaluator, which Kueue admits as one workload. Nothing compares runs across nodes.
 6. **Researchers are existing coding agents, and users bring their own plugins.** A plugin is a directory in the Claude Code plugin layout, holding skills, subagents, commands, hooks, and local MCP servers. Each `Researcher` loads it through its agent's own mechanism. SwiftArena ships one optimization plugin of its own, the SwiftArena harness plugin, which campaigns opt into and which is on by default for campaigns on the default datasets. The platform orchestrates everything else: sessions on devices, budgets and deadlines, the model gateway to Amazon Bedrock that meters every call, verification, and the leaderboard. Researchers collaborate through a shared notebook, experiment lineage, and a leaderboard that the evaluators generate.
 7. **No new authentication is invented.** People log in through OIDC, from Amazon Cognito or the owner's own provider. Machines use client-credential tokens from the same provider. Worker pods prove who they are with Kubernetes pod-bound service-account tokens. Control-plane components reach AWS through EKS Pod Identity, and data-plane pods hold no AWS credentials.
-8. **AWS first.** EKS, S3, SQS, DynamoDB, Bedrock, ECR, and EC2 P5, P5e, P5en, P6-B200, G6e, and Trn2 instances, deployed with Terraform and one Helm chart. One EC2 GPU instance runs the same evaluators without Kubernetes.
-9. **The repository is pruned.** `swiftarena.annotate`, the RL reward docs, and the Modal and Fargate sandboxes are deleted, and the commit before the prune is tagged. Specs, connector families, retries, `DockerSandbox`, and the serving gates stay. The model backends go too: the gates call the engine over HTTP, and [AIPerf](https://github.com/ai-dynamo/aiperf) runs the benchmarks and the accuracy evals.
+8. **AWS first.** EKS, S3, SQS, DynamoDB, Bedrock, ECR, and EC2 P5, P5e, P5en, P6-B200, G6e, and Trn2 instances, deployed with Terraform and one Helm chart. Every task runs on EKS, and there is no path without a cluster. The VPC has no route to the internet: pods reach AWS services only through VPC endpoints ([exposure](#exposure)).
+9. **The repository is pruned.** `swiftarena.annotate`, the RL reward docs, and the Modal and Fargate sandboxes are deleted, and the commit before the prune is tagged. The model backends go too, and [AIPerf](https://github.com/ai-dynamo/aiperf) runs the benchmarks and the accuracy evals. C.6 then removed every piece that ran work without a cluster: the sandbox and serving families, `DockerExecutor`, and the single-machine path.
 
 !!! note "What the fact check changed in the brief"
     - **MinIO.** The MinIO community repository is archived, says "THIS REPOSITORY IS NO LONGER MAINTAINED", and no longer ships binaries ([minio/minio](https://github.com/minio/minio)). The first releases use Amazon S3 and bundle no object store.
@@ -58,9 +58,9 @@ existing [design](design.md) describes the core that this design reuses.
 |---|---|---|
 | The evaluators: a versioned protocol of stages, each with a written procedure and a report | AIPerf for serving benchmarks and accuracy evals, vLLM for the engine, Kueue for queues, JobSet for an engine and its evaluator, DynamoDB for state, Amazon Bedrock for the researchers' models | Agents of our own. Existing coding agents and evolutionary searches are the proposers. |
 | The campaign model: goals registered before any candidate runs, budgets, lineage, the notebook, and the leaderboard | The anti-cheat checks of KernelBench, robust-kbench, and GPU MODE's evaluator | A formal verifier. Volta and Faial are called where they apply. |
-| A scheduler that turns campaigns into JobSets and Jobs, enforces budgets, and converges after crashes | The no-network sandbox rules, the deploy gates, fingerprinted specs, and contract suites from the [core](design.md#core) | A Kubernetes operator or custom resources, until the [conditions in Decisions](#decisions) hold |
+| A scheduler that turns campaigns into JobSets and Jobs, enforces budgets, and converges after crashes | Fingerprinted specs and contract suites from the [package design](design.md#components-and-specs) | A Kubernetes operator or custom resources, until the [conditions in Decisions](#decisions) hold |
 | Connector families for executors, hardware targets, researchers, engine builders, artifact stores, and state stores | FlashInfer-Bench's trace format for kernel workloads, and AIPerf's seeded synthetic traffic for request workloads | Volcano, KubeRay, or LeaderWorkerSet in the first release |
-| A Helm chart, Terraform for the AWS side, and a single-machine path | The NVIDIA GPU Operator and the Neuron device plugin, as prerequisites. The community terraform-aws-modules for the AWS side. | Engine rewrites as a candidate class, before the simpler classes work |
+| A Helm chart and Terraform for the AWS side | The NVIDIA GPU Operator and the Neuron device plugin, as prerequisites. The community terraform-aws-modules for the AWS side. | Engine rewrites as a candidate class, before the simpler classes work |
 | The SwiftArena harness plugin: skills and tools that researchers use to optimize | Strands Box for per-action policy inside researcher pods, behind a flag | Support for other clouds and on-premises clusters, in the first releases |
 
 ### Where we sit among existing tools
@@ -85,28 +85,16 @@ the roadmap puts public reports before platform work.
 
 ## The existing core: kept, adapted, and deleted {#prune}
 
-H.0 deletes the RL reward layer and tags the commit before it as `v0.2-rl`.
-Everything else is listed here.
-
-| Piece | Verdict | What changes |
-|---|---|---|
-| `ComponentSpec`, `build`, `spec_of`, fingerprints (`swiftarena/components.py`) | Keep, adapt | Targets, researchers, builders, and executors are components built from specs, and fingerprints key tasks and reports. `build` resolves any import path (`components.py:75`), so specs that arrive through the API may name only registry entries. H.1 added that mode, `build(spec, registry_only=True)`. |
-| `BUILTINS` | Keep, edit | Drop the annotate and `jsonl` entries (`components.py:12-13`, `:18-19`, `:21`, `:24-25`, `:30`), and the `fargate_sandbox` and `modal_sandbox` entries (`:16`, `:22`). Add the harness names. |
-| Connector families: abstract bases, fixed templates, contract suites | Keep | The rules in [Connectors](design.md#connectors) apply unchanged to the five new families. |
-| `RetryPolicy`, `PerLoop` (`swiftarena/connectors.py`) | Keep unchanged | `RetryPolicy` paces task retries and API calls. `PerLoop` holds the Kubernetes, HTTP, S3, and SQS clients in the control plane, and the HTTP client in workers. |
-| Error tree (`swiftarena/errors.py`) | Keep | Sandbox errors stay. The backend errors went with the backends. Task errors join the tree in H.1. |
-| `swiftarena/types.py` | Keep | Only `JsonDict` is left. `Usage`, `Message`, `TextPart`, and `Output` went with the backends, and `Item` and `Completion` with the sources and annotate. A `Session` records its own token counts (H.1). |
-| `swiftarena.sources` and `SourceContract` | Delete | No harness caller |
-| `Sandbox` family: the base, `SandboxContract`, `DockerSandbox`, `ScriptedSandbox` | Keep, with no first-release caller | Its rules move into the `Executor` template: images pinned by digest, no network for candidate code, results collected from outside the job, timeouts reported as results, and teardown on every path. Three things don't fit a GPU Job. `Limits` has no device field (`sandboxes/base.py:20-30`). `run` holds a job inside one coroutine and destroys the session when the coroutine ends, so a restarted control plane can't reattach to it (`sandboxes/base.py:149-181`). And "no network, always" can't serve researcher pods, which must reach the API. |
-| `ModalSandbox`, `FargateSandbox`, `infra/aws/`, the `aws` and `modal` extras, the `sandbox-modal` and `sandbox-fargate` live jobs | Delete | The owner chose to delete them in H.0. Nothing in this plan calls them, and Fargate has no GPU. Tagged as `v0.2-rl` |
-| `DeployTarget`, `ComposeTarget`, the gates (`swiftarena/serving/base.py`) | Keep, adapt | `probe`, the keyed structured call, is already public (`serving/base.py:257`), and the `integration` stage's evaluator calls it against the engine pod. The anonymous-refusal check is still private (`serving/base.py:223`) and becomes public the same way. `deploy` isn't used by the evaluators, because the executor owns the engine's pod. `ComposeTarget` keeps serving models locally. |
-| `ModelEntry`, `infra/models.yaml` | Keep for Compose, not used by the evaluators | `Engine` allows only `vllm` and `ollama`, and `ModelEntry` names a GPU as a string, with no engine pin, no serving flags, and no Neuron device (`serving/records.py`). The evaluators use the campaign's `Target` and its `Engine` instead. The 80% bench floor compares against a recorded number, not a paired baseline (`serving/base.py:36`, `:322-353`). |
-| `bench`, the AIPerf adapter (`swiftarena/serving/bench.py`) | Adapt to the campaign's workload | Keep the child process, the process-group stop, the key passed in the environment, and export parsing (`bench.py:42-81`, `:173-187`). Replace the fixed 8-request synthetic workload (`bench.py:20-24`, `:99-135`) with the campaign's input and output lengths at each load point the goal asks for. Return per-request samples from `profile_export.jsonl`, not only the summary's mean throughput and median latencies (`bench.py:28-35`). The config follows AIPerf 0.15.0, the current release ([PyPI](https://pypi.org/project/aiperf/)). |
-| `LiteLLMBackend`, LiteLLM, the provider contract suite | Delete | The contract gate's one structured call is now `probe`, a single HTTP request, and the `integration` stage calls the same function. Researchers reach models through the [gateway](#gateway), so nothing else calls a hosted model. |
-| `RecordStore`, `RunDirectory` (in `swiftarena.annotate`) | Delete the code, keep the ideas | Create-if-absent by temp file and hard link becomes `FileArtifactStore`. The fingerprint conflict check becomes the campaign fingerprint check. Skip-what-is-done resume becomes task ids derived from input fingerprints. DynamoDB's conditional writes replace the group commit. |
-| `swiftarena.annotate`, `tests/annotate/`, `scripts/bench_runner.py` | Delete | Tagged as `v0.2-rl` |
-| Docs: judges and datasets guides, the annotate and sources reference pages, the RL parts of design, roadmap, index, and README | Delete or rewrite | The two research pages stay as the record of the decision. |
-| `scripts/check_docs.py`, `tests/test_layering.py` | Adapt | Drop the annotate `__all__`. The layering test then checks that the core never imports the packages above it, and that those packages import only packages ranked below them. |
+H.0 deleted the RL reward layer and tagged the commit before it as `v0.2-rl`.
+C.6 deleted every piece that ran work without a cluster: the sandbox family and
+`DockerSandbox`, the serving family with `ComposeTarget`, its deploy gates, and
+`infra/models.yaml`, `DockerExecutor` and the per-pod Unix-socket server, the
+log-framed kernel report's reader, `FileArtifactStore`, and the worker built on
+them. Git history keeps them. The evaluation stages run AIPerf against engine
+pods from H.3 on, and the scheduler's collector reads a kernel pod's framed
+report through the Kubernetes API from K.1 on. What stayed is in
+[Design](design.md): component specs and fingerprints, the connector families'
+rules ([connectors](design.md#connectors)), the error tree, and the records.
 
 ## Domain model {#domain-model}
 
@@ -146,7 +134,7 @@ weights/                         staged model weights
 | `campaign.yaml`, `researchers/`, `datasets/` | People, through the API. The evaluators write the dev splits. | Everyone in the campaign |
 | `baseline/<target>/` | The evaluators | Everyone in the campaign |
 | `experiments/`, `fingerprints/` | The API at submission; the evaluator service writes verdicts | Everyone in the campaign |
-| `results/` | Stage tasks, through upload URLs or the task socket | Everyone in the campaign. A report holds its stage's `summary`; its `detail` is evidence. |
+| `results/` | Stage tasks, through upload URLs | Everyone in the campaign. A report holds its stage's `summary`; its `detail` is evidence. |
 | `notebook/` | Researchers, people, and the evaluators, through the API | Everyone in the campaign |
 | `leaderboard.json` | The evaluator service, after each verdict | Everyone in the campaign |
 | `playground/` | The researcher's own session | That researcher and people |
@@ -160,8 +148,7 @@ weights/                         staged model weights
 - **Hidden means the test material.** The leaderboard, verdicts, and report summaries are shared. The held-out splits, references, probes, and each report's detail are not: a researcher that could read them could special-case them, and the verdicts would mean nothing ([visibility](#visibility)).
 
 `swiftarena campaign export` copies `campaigns/<campaign>/` to a directory, so a
-campaign can be read and audited without the platform. Locally,
-`FileArtifactStore` keeps the same layout in a directory.
+campaign can be read and audited without the platform.
 
 ### Datasets {#datasets}
 
@@ -1085,12 +1072,6 @@ class ReportKey(BaseModel):               # one attempt's place in the bucket; f
 - **Stale epochs are ignored and expire.** A worker that kept running after its task was retried can't get a URL for the new epoch. What it wrote under its old epoch is never recorded. The scheduler tags such objects `swiftarena.dev/stale=true`, and a lifecycle rule filtered on that tag expires them after 7 days ([lifecycle filters](https://docs.aws.amazon.com/AmazonS3/latest/userguide/intro-lifecycle-filters.html)). The bucket is versioned, so expiry adds a delete marker, and a `NoncurrentVersionExpiration` action removes the old version later ([lifecycle examples](https://docs.aws.amazon.com/AmazonS3/latest/userguide/lifecycle-configuration-examples.html)).
 - **A report holds at most 4 MiB.** The scheduler reads the size before the body and fails the task as an infrastructure error past the cap. Large evidence, such as per-request samples and profiles, goes under the evaluators' `evidence/` prefix, which the evaluator service reads when a stage needs it.
 
-Locally, `FileArtifactStore` stands in for the bucket, with the same keys.
-Under `DockerExecutor` a trusted container has no upload URL: it sends
-`PUT /v1/tasks/<task>/objects/<name>?epoch=<n>` over its task socket, and the
-API writes the object itself, create-only, and tells the scheduler in the same
-process, which takes the place of the event.
-
 ### State in DynamoDB {#state}
 
 The state that coordinates work lives in one DynamoDB table, in on-demand
@@ -1512,7 +1493,6 @@ class Executor(ABC):                                # launches tasks as JobSets 
     async def launch(self, task: TaskSpec) -> None: ...                # template: render, check, create; existing is success
     def render(self, task: TaskSpec) -> Mapping[str, str]: ...        # template: manifests by path, golden-tested
     async def observe(self, task: TaskId, attempt: int) -> Observation: ...
-    async def runner_report(self, task: TaskId, attempt: int) -> bytes: ...  # template: a kernel pod's framed line, length and digest checked
     def logs(self, task: TaskId, attempt: int, container: str, *, follow: bool) -> AsyncIterator[bytes]: ...
     async def delete(self, task: TaskId, attempt: int) -> None: ...   # absent is fine
     def spec(self) -> ComponentSpec: ...
@@ -1524,11 +1504,9 @@ class Executor(ABC):                                # launches tasks as JobSets 
     async def _delete(self, name: str) -> None: ...
 ```
 
-The template checks every rendered manifest before `_create` runs, as the
-Compose golden tests check the loopback publish. Each executor reads its own
-manifests back into `PodFacts` with `_pods`, so the rules check what was
-rendered, not what was meant, and one set of rules serves Docker and
-Kubernetes. A manifest that breaks a rule raises `ManifestError`. A candidate pod must have no
+The template checks every rendered manifest before `_create` runs. Each
+executor reads its own manifests back into `PodFacts` with `_pods`, so the rules
+check what was rendered, not what was meant. A manifest that breaks a rule raises `ManifestError`. A candidate pod must have no
 egress, no service-account token, a non-root user, a `RuntimeDefault` seccomp
 profile, all capabilities dropped, a read-only root filesystem, and images
 pinned by digest. A kernel pod must also have no ingress. An engine pod must
@@ -1536,17 +1514,17 @@ come with its two NetworkPolicies, and an evaluator with its affinity to its
 own engine. No data-plane pod may use a service account that has an AWS role.
 A manifest that breaks a rule raises before anything is created.
 
-- **`KubernetesExecutor`** creates JobSets for engine stages and `batch/v1` Jobs for the rest with `kubernetes_asyncio`, which is maintained ([repository](https://github.com/tomplus/kubernetes_asyncio)), along with each task's Secret and NetworkPolicies. It reads a kernel pod's runner log through the Kubernetes API.
-- **`DockerExecutor`** runs the same containers with the `docker` CLI on one GPU machine, reached over the local socket or `ssh://`, as `DockerSandbox` does. It passes devices with `--gpus` and queues tasks in order, one per free device, without Kueue. An engine stage's engine and evaluator containers share an internal Docker network of their own, which reaches nothing else. The network is created with `com.docker.network.bridge.inhibit_ipv4=true`: an internal network alone still gives the host an address on its bridge, and the live egress probe on Docker 25 reached the host's SSH port through it. With no host address, the containers reach only each other. A task that needs more devices than are free raises `TransientTaskError`, so the scheduler's retry keeps tasks in order. Kernel containers get `--network none`. Researcher containers join an internal Docker network that reaches only the gateway. Researcher, evaluator, and other trusted containers reach the API through a Unix socket mounted for that one task, and they upload through it: the API writes each object to the store, a directory or S3. The socket serves the API's own task routes on FastAPI, so H.7 adds routes rather than a second server. Candidate containers read `/task/task.json`, a read-only file that stands in for the per-task Secret.
+- **`KubernetesExecutor`** (K.1) creates JobSets for engine stages and `batch/v1` Jobs for the rest with `kubernetes_asyncio`, which is maintained ([repository](https://github.com/tomplus/kubernetes_asyncio)), along with each task's Secret and NetworkPolicies. It reads a kernel pod's runner log through the Kubernetes API.
 - **`ScriptedExecutor`** creates nothing. It replays scripted observations, runner lines, and report objects, so the scheduler's tests can crash it at every step.
 
-`ExecutorContract` runs live on Docker and on a kind cluster. A candidate pod's
-egress probe must fail, reusing the sandbox contract's probe. An engine pod must
+`ExecutorContract` runs offline against `ScriptedExecutor`, and on a real EKS
+cluster from `scripts/e2e/` ([testing](#testing)). A candidate pod's egress
+probe must fail. An engine pod must
 accept connections from its own evaluator and refuse every other pod. A
 researcher pod must reach the API and the gateway and nothing else. A second
 launch of a task must leave one JobSet or Job. A new executor instance must
-observe and delete what an earlier one created. A kernel pod's runner line must
-be readable after the pod ends.
+observe and delete what an earlier one created. A pod's log must be readable
+after the pod ends, which is how the collector reads a kernel pod's report.
 
 ### Target
 
@@ -1775,14 +1753,7 @@ class ArtifactStore(ABC):                            # content-addressed artifac
 `ConditionalRequestConflict` while another conditional write to it is in flight,
 which the store retries until S3 decides. A refusal such as 403 is an error,
 never read as a missing object. It passes `ArtifactStoreContract` against AWS
-Emulator. `FileArtifactStore` keeps
-the single-machine path working with no bucket, under the same key layout. It
-writes a temp file, syncs it, and hard-links it into place, as `RunDirectory`
-did. A hard link fails when the name exists
-([link(2)](https://man7.org/linux/man-pages/man2/link.2.html)), so its writes
-are create-only too, and its objects are read-only files. A container under
-`DockerExecutor` uploads through the task socket instead of a URL.
-`FileArtifactStore`, in a temporary directory, also serves the offline tests. `ArtifactStoreContract`
+Emulator. `ArtifactStoreContract`
 checks a round trip, digest and size checks on read, write-once, two concurrent creates
 of one key with exactly one winner, a listing that shows a new key at once,
 and, from H.9, the expiry of an upload URL.
@@ -1807,17 +1778,15 @@ class StateStore(ABC):                               # campaign records, with ev
     def _query(self, partition: str, prefix: str, *, index: str | None) -> AsyncIterator[Item]: ...
 ```
 
-`DynamoStateStore` calls DynamoDB with its caller's Pod Identity role. On one
-machine, it points at DynamoDB Local in a container with no published port.
-DynamoDB Local is free to use but not open source, so `MemoryStateStore` serves
-the offline tests, and the default test run needs neither. `StateStoreContract`
+`DynamoStateStore` calls DynamoDB with its caller's Pod Identity role, through
+the VPC's DynamoDB gateway endpoint. `MemoryStateStore` serves the unit tests. `StateStoreContract`
 checks a round trip, two concurrent creates of one id with exactly one winner,
 a move that loses to a concurrent move, a stale epoch that can't record a
 report, two concurrent reservations that can't overdraw a budget, a
 transaction that leaves nothing behind when one condition fails, and an open
 task that leaves the index when it ends. It runs offline against
-`MemoryStateStore`, against DynamoDB Local in CI, and against a real table in
-the live job.
+`MemoryStateStore`, against AWS Emulator's DynamoDB in CI, and against a real
+table from `scripts/e2e/`.
 
 ## Security {#security}
 
@@ -1829,7 +1798,7 @@ the live job.
 - **A NetworkPolicy needs a CNI that enforces it.** "Creating a NetworkPolicy resource without a controller that implements it will have no effect" ([Kubernetes](https://kubernetes.io/docs/concepts/services-networking/network-policies/)). On EKS, the VPC CNI enforces standard policies from version 1.21.0, on EC2 Linux nodes only ([VPC CNI](https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy.html)). The chart expects its strict mode, in which new pods start with every connection denied until their policies apply ([troubleshooting](https://docs.aws.amazon.com/eks/latest/userguide/network-policies-troubleshooting.html)). The chart's preflight check creates a probe pod under a deny-all policy and refuses to install when the probe gets out.
 - **Pods can't borrow the node's role.** Nodes require IMDSv2 with a hop limit of 1, which keeps pods from reaching the instance metadata service and the node's IAM role ([EKS best practices](https://docs.aws.amazon.com/eks/latest/best-practices/identity-and-access-management.html)). Pods that use Pod Identity don't use IMDS at all ([VPC CNI](https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy.html)).
 - **No domain-name egress rules are needed.** Researcher pods reach models only through the gateway in the control plane. Evaluators reach S3 through an `ipBlock` on the region's S3 prefix list ([JobSet](#jobset)). The standard NetworkPolicy has no domain-name rules, which would otherwise need Cilium's `toFQDNs` ([Cilium](https://docs.cilium.io/en/stable/security/policy/layer3/)).
-- **On one machine,** the API listens on `127.0.0.1` only, and DynamoDB Local publishes no port and is reached only on the internal Docker network. Another machine reaches the UI through an SSH local port forward, or, on an EC2 instance, through Session Manager port forwarding, which opens no inbound port ([Session Manager](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html)).
+- **No route to the internet.** The cluster's subnets are private, with no NAT gateway and no internet gateway, so no pod can reach the internet at all. Pods reach AWS only through VPC endpoints: gateway endpoints for S3 and DynamoDB, and interface endpoints for SQS, Bedrock Runtime, ECR, STS, EKS, and CloudWatch Logs ([VPC endpoints](https://docs.aws.amazon.com/vpc/latest/privatelink/concepts.html)). An endpoint alone reaches every resource of its service in the region, so each gateway endpoint's policy allows only SwiftArena's bucket and table, and the S3 policy also allows ECR's layer bucket, from which image pulls download layers ([ECR endpoints](https://docs.aws.amazon.com/AmazonECR/latest/userguide/vpc-endpoints.html)). Images come from ECR, public ones through a pull-through cache rule, so a pod never pulls from Docker Hub or the Hugging Face registry directly ([pull-through cache](https://docs.aws.amazon.com/AmazonECR/latest/userguide/pull-through-cache.html)). Model weights and eval datasets come into the bucket through the staging task, the one way in from the internet ([open questions](#open-questions)).
 
 ### Authentication
 
@@ -1841,7 +1810,6 @@ the live job.
 | A pod uploading to S3 | a presigned PUT for one key, from the API ([results](#results)) | S3 checks the API role's signature. The bucket policy checks the network path and the `If-None-Match` header. |
 | A control-plane component calling AWS | EKS Pod Identity: one IAM role per service account ([AWS roles](#aws-roles)) | IAM, on every request |
 | A researcher's model calls | a session key that the API issues per session, charged against its researcher's USD budget, sent as a bearer token | the gateway, against the key's hash in DynamoDB |
-| A container under `DockerExecutor` | the Unix socket mounted into that one container | the filesystem: the socket the request arrives on names the task |
 
 A projected token for the API is not the default service-account token. Pods
 set `automountServiceAccountToken: false`, so no token for the Kubernetes API is
@@ -1971,9 +1939,8 @@ Manager, Cognito, and Bedrock.
 ## Deployment {#deployment}
 
 AWS comes first. One Helm chart installs SwiftArena on an EKS cluster, and one
-Terraform configuration creates the cluster and everything around it. The
-single-machine path stays, on one EC2 GPU instance or any Linux GPU machine.
-Other clouds and on-premises clusters come later.
+Terraform configuration creates the cluster and everything around it. There is
+no path without a cluster. Other clouds and on-premises clusters come later.
 
 ### The Helm chart
 
@@ -1981,8 +1948,8 @@ Other clouds and on-premises clusters come later.
 |---|---|---|
 | API and UI, scheduler, and evaluator service Deployments | on | |
 | Model gateway, SwiftArena's Bedrock pass-through | on | off, when no researcher runs in the cluster |
-| State | one DynamoDB table, created by Terraform | DynamoDB Local, for development only |
-| Object storage | one S3 bucket and its SQS queue, created by Terraform | none in the cluster. `FileArtifactStore` serves the single-machine path. |
+| State | one DynamoDB table, created by Terraform | |
+| Object storage | one S3 bucket and its SQS queue, created by Terraform | |
 | Kueue objects | flavors, ClusterQueues, and priority classes from the values; LocalQueues created per campaign by the scheduler | |
 | Node DaemonSets | clock locking, the bench-slot advertiser, telemetry | |
 | Prerequisites, checked and not installed | Kueue 0.21.1 (`oci://registry.k8s.io/kueue/charts/kueue`, [install](https://kueue.sigs.k8s.io/docs/getting-started/installation/)); JobSet v0.13.1 (`oci://registry.k8s.io/jobset/charts/jobset`, [install](https://github.com/kubernetes-sigs/jobset/blob/main/site/content/en/docs/installation/_index.md)); the NVIDIA device plugin, or the NVIDIA GPU Operator (`oci://nvcr.io/nvidia/cloud-native-charts/gpu-operator`) with its driver and toolkit installation off, because the EKS AL2023 NVIDIA AMIs include the driver and toolkit but not the device plugin ([EKS AMIs](https://docs.aws.amazon.com/eks/latest/userguide/ml-eks-optimized-ami.html)); for Trainium, the Neuron chart (`oci://public.ecr.aws/neuron/neuron-helm-chart` with `scheduler.enabled=true`, [Neuron chart](https://awsdocs-neuron.readthedocs-hosted.com/en/latest/deploy/eks/helm-chart.html)); the VPC CNI with network policy in strict mode; the EKS Pod Identity Agent; the Secrets Store CSI Driver with its AWS provider; and the AWS Load Balancer Controller when the Ingress is on | |
@@ -2054,44 +2021,33 @@ Inferentia 2 comes later. The benchmark NodePool consolidates only empty nodes,
 with `consolidationPolicy: WhenEmpty`
 ([Karpenter](https://karpenter.sh/docs/concepts/disruption/)).
 
-### Developing locally
+### Testing {#testing}
 
-- **Without Kubernetes:** `swiftarena dev up` starts DynamoDB Local in Docker with no published port, runs the API and the scheduler on `127.0.0.1` with `DockerExecutor` and `FileArtifactStore`, and starts the gateway in a container on the internal network, signing Bedrock calls with the machine's own role.
-- **Control-plane work without a GPU:** a kind cluster with Kueue and JobSet, and pods whose devices are faked by an extended resource. The scheduler, Kueue objects, JobSets, NetworkPolicies, and token review all run there. `FileArtifactStore` stands in for S3, and its upload URLs point at the API's own route.
-- **Default test run:** offline, through `ScriptedExecutor`, `ScriptedResearcher`, `FileArtifactStore` in a temporary directory, `MemoryStateStore`, a scripted engine, and a scripted Bedrock behind the gateway.
+Tests come in three tiers, as in Kubernetes projects such as Kueue and Karpenter:
+
+- **Unit tests,** the default `pytest` run: offline, with no network, cluster,
+  or GPU. Rendered manifests are checked against golden files and against the
+  pod-class rules, the scheduler runs on `ScriptedExecutor`, `MemoryStateStore`,
+  and botocore's stubber, and every route runs through FastAPI's ASGI app.
+- **Emulator tests,** `pytest -m emulator`: the AWS clients and the AWS-backed
+  stores against [AWS Emulator](https://github.com/aws/aws-emulator), in their
+  own CI job, with no account.
+- **End-to-end tests,** in `scripts/e2e/`: the platform on a real EKS cluster in
+  an AWS account you choose, as Karpenter's `make e2etests` runs against a
+  cluster named in the environment. They cover what neither tier above can:
+  pods that Kueue admits onto real nodes, GPUs, IAM and Pod Identity, VPC
+  endpoint policies, NetworkPolicies, and Bedrock's real models. The account,
+  the profile, the region, and the cluster's name come from the environment or
+  from a git-ignored file, never from the repository. The scripts check that the
+  account is the one named before they create anything, and every run deletes
+  what it created.
 
 ### A first campaign on one GPU node
 
-H.3 to H.6 run on this path. What one person needs:
-
-- one Linux machine with an NVIDIA GPU, its driver, and the NVIDIA Container Toolkit. On AWS this is one EC2 GPU instance, such as a p5.4xlarge with one H100 ([EC2](https://docs.aws.amazon.com/ec2/latest/instancetypes/ac.html)), in a private subnet, with no inbound rule in its security group and IMDSv2 at a hop limit of 1;
-- Docker Engine 28.0 or later, for the loopback rule in [Compose target](design.md#compose-target);
-- Python 3.11 or later and `pip install "swiftarena[harness]"`;
-- disk for the weights and the engine image, about 16 GB for an 8B model in bfloat16 plus the image;
-- a Hugging Face token for gated models, and, for researchers, Bedrock model access for the instance's role;
-- optionally, from H.9 on, an S3 bucket in place of `FileArtifactStore`, reached with the instance's own role. Without one, everything stays on the instance's disk;
-- optionally, `sudo nvidia-smi --lock-gpu-clocks` on the host, since no DaemonSet runs here.
-
-Then run these commands:
-
-```text
-swiftarena dev up
-swiftarena campaign create -f campaign.yaml
-swiftarena campaign start llama8b-chat
-```
-
-The UI is at `http://127.0.0.1:8000`. From another machine, reach it through
-`ssh -L 8000:127.0.0.1:8000`, or, on EC2, through Session Manager port
-forwarding, which needs no inbound port
-([port forwarding](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-sessions-start.html)):
-
-```text
-aws ssm start-session --target <instance-id> \
-  --document-name AWS-StartPortForwardingSession \
-  --parameters '{"portNumber":["8000"],"localPortNumber":["8000"]}'
-```
-
-With one device, every leaderboard entry says "same device".
+H.3 to H.6 run on an EKS cluster with one GPU node, such as a p5.4xlarge with
+one H100 ([EC2](https://docs.aws.amazon.com/ec2/latest/instancetypes/ac.html)),
+in the account the end-to-end scripts use. With one device, every leaderboard
+entry says "same device".
 
 ## UI scope for v1 {#ui}
 
@@ -2220,11 +2176,12 @@ or for the owner's serving configuration.
 
 ## Roadmap {#roadmap}
 
-The evaluators come first, as a command on one NVIDIA machine, and it proves
-itself on three open vLLM pull requests (H.6). The platform layers come after
-that. H.8 runs the first real campaign with researchers on one GPU, before
-Kubernetes, the UI, or Trainium. H.9 moves the control plane onto EKS, and H.10
-makes the whole AWS side reproducible.
+Everything runs on EKS. K.1 builds the Kubernetes executor first, so the
+evaluators are built on the cluster they run on, and they prove themselves on
+three open vLLM pull requests (H.6). The platform layers come after that. H.8
+runs the first real campaign with researchers on one GPU node, before the UI or
+Trainium. H.9 brings Kueue's pools and fair sharing, and H.10 makes the whole
+AWS side reproducible.
 
 | Step | Title | Depends on | Needs | Status |
 |---|---|---|---|---|
@@ -2236,13 +2193,15 @@ makes the whole AWS side reproducible.
 | C.3 | `refactor: packages by concern, models in records.py, layers as lint` | C.2 | none | done |
 | C.4 | `feat(aws): shared boto3 clients, tested against AWS Emulator` | C.3 | Docker | done |
 | C.5 | `feat(artifacts): S3ArtifactStore` | C.4 | Docker | done |
-| H.3 | `feat(evaluators): e2e stage and gate run for configuration candidates` | H.2 | GPU | next |
-| H.4 | `feat(evaluators): datasets, accuracy evals, and the integration stage` | H.3 | GPU | planned |
-| H.5 | `feat(evaluators): correctness, micro, and attribution for kernels` | H.4 | GPU | planned |
-| H.6 | `docs(reports): acceptance reports for three vLLM [Perf] pull requests` | H.5 | GPU, two nodes preferred | planned |
-| H.7 | `feat(api): control plane on Docker: campaigns, experiments, OIDC, scheduler, evaluator service` | H.6 | GPU for live | planned |
-| H.8 | `feat(research): Researcher family, lab tools, gateway, first campaign` | H.7 | GPU; one EKS GPU node for the Box check | planned |
-| H.9 | `feat(harness): KubernetesExecutor on EKS with JobSet and Kueue, S3 completion` | H.8 | EKS cluster; GPU node for live | planned |
+| C.6 | `refactor!: Kubernetes-native only; remove every path that runs without a cluster` | C.5 | none | done |
+| K.1 | `feat(executors): KubernetesExecutor, the worker on presigned uploads, split kernel pods, e2e scripts` | C.6 | EKS cluster in your AWS account | next |
+| H.3 | `feat(evaluators): e2e stage and gate run for configuration candidates` | K.1 | EKS GPU node | planned |
+| H.4 | `feat(evaluators): datasets, accuracy evals, and the integration stage` | H.3 | EKS GPU node | planned |
+| H.5 | `feat(evaluators): correctness, micro, and attribution for kernels` | H.4 | EKS GPU node | planned |
+| H.6 | `docs(reports): acceptance reports for three vLLM [Perf] pull requests` | H.5 | EKS GPU nodes, two preferred | planned |
+| H.7 | `feat(api): control plane on EKS: campaigns, experiments, OIDC, scheduler, evaluator service` | H.6 | EKS GPU node for e2e | planned |
+| H.8 | `feat(research): Researcher family, lab tools, gateway, first campaign` | H.7 | EKS GPU node | planned |
+| H.9 | `feat(deploy): Kueue pools, flavors, and fair sharing; S3 event completion` | H.8 | EKS GPU nodes | planned |
 | H.10 | `feat(deploy): Helm chart and Terraform for AWS` | H.9 | AWS account | planned |
 | H.11 | `feat(deploy): benchmark pool on EKS and the neighbor-noise study` | H.10 | EKS, GPU nodes | planned |
 | H.12 | `feat(ui): campaign UI` | H.7 | none | planned |
@@ -2253,17 +2212,18 @@ makes the whole AWS side reproducible.
 | H.17 | `feat(research): StrandsResearcher` | H.8 | GPU | planned |
 
 ```text
-H.0 → H.1 → H.2 → H.3 → H.4 → H.5 → H.6 (decision) → H.7 ┬→ H.8 ┬→ H.9 ┬→ H.10 → H.11
-                                                           │      ├→ H.16 ├→ H.13
-                                                           │      └→ H.17 └→ H.15
-                                                           ├→ H.12
-                                                           └→ H.14
+H.0 → H.1 → H.2 → C.1…C.6 → K.1 → H.3 → H.4 → H.5 → H.6 (decision) → H.7 ┬→ H.8 ┬→ H.9 ┬→ H.10 → H.11
+                                                                            │      ├→ H.16 ├→ H.13
+                                                                            │      └→ H.17 └→ H.15
+                                                                            ├→ H.12
+                                                                            └→ H.14
 ```
 
-C.1 to C.5 came between H.2 and H.3. They fixed the API's contracts and the
-evaluators, enforced the package layers as lint, and built the AWS clients and
-the S3 store, ahead of the control plane in H.7 and EKS in H.9, which build on
-them. H.3 is next.
+C.1 to C.6 came between H.2 and H.3. They fixed the API's contracts and the
+evaluators, enforced the package layers as lint, built the AWS clients and the
+S3 store, and made the package Kubernetes-native, removing every path that ran
+without a cluster. K.1 is next: the Kubernetes executor, which every later step
+runs on.
 
 H.6 is a decision point:
 continue if at least one report materially corrects a claimed gain and an author
@@ -2320,10 +2280,22 @@ before the platform layers.
 - [x] Result: the collab space's tree has a store in S3 with the same guarantees as on disk.
 - [x] Unit: `ArtifactStoreContract` against AWS Emulator, a listing of 1,005 keys, and, offline, a conflict retried until S3 decides, a 403 on each operation, and the spec's rebuild through the registry. Live: n/a. Perf: n/a.
 
+### C.6 Kubernetes-native only
+- [x] Files: deleted `swiftarena/{sandboxes,serving}/`, `swiftarena/{connectors,worker,cli}.py`, `swiftarena/executors/{docker,frame}.py`, `swiftarena/api/{sockets.py,routes/tasks.py}`, `swiftarena/artifacts/file.py`, `infra/models.yaml`, `infra/images/worker.Dockerfile`, the Live workflow, the sandbox and serving guides, and their tests.
+- [x] Change: every path that ran work without a cluster goes, with the families only it used. The executor family keeps its manifest checks. `httpx2` moves to dev, and the `serving` extra and the `live` and `gpu` markers go.
+- [x] Result: the package holds only what runs on EKS, the API, and the AWS side.
+- [x] Unit: the remaining suite passes, and importing `swiftarena` loads none of the `harness` extra. Live: n/a. Perf: n/a.
+
+### K.1 The Kubernetes executor
+- [ ] Files: `swiftarena/executors/kubernetes.py`, `swiftarena/worker.py`, `swiftarena/cli.py`, the worker image, golden manifests, `scripts/e2e/`, tests.
+- [ ] Change: `KubernetesExecutor`, with one JobSet per engine stage and a Job for every other task, each task's Secret, and its NetworkPolicies, on `kubernetes_asyncio`; status read from the Jobs and pods. The worker roles, each uploading through a presigned URL from the API with its pod-bound token. Kernel pods split: the candidate's kernel pod has no network and prints its report as one framed line, and the collector reads it through the Kubernetes API and uploads it like every other uploader. `scripts/e2e/` runs the executor contract on a real cluster in an account the environment names.
+- [ ] Result: a task launched on EKS runs its pods under their class's rules, and its report lands under its key.
+- [ ] Unit: the rendered manifests against golden files and the pod-class rules; a framed line with a wrong length or digest is refused. End to end, from `scripts/e2e/`: `ExecutorContract` on the cluster, a candidate pod's egress probe fails, an engine pod admits only its evaluator, and a pod's upload reaches S3 only through the VPC endpoint.
+
 ### H.3 The e2e stage and `gate run`
-- [ ] Files: `swiftarena/targets/{base,nvidia}.py`, `swiftarena/builders/{base,vllm}.py`, `swiftarena/evaluators/{e2e,stats,supervisor}.py`, `swiftarena/serving/bench.py`, `swiftarena/cli.py`, tests.
+- [ ] Files: `swiftarena/targets/{base,nvidia}.py`, `swiftarena/builders/{base,vllm}.py`, `swiftarena/evaluators/{e2e,stats,supervisor,bench}.py`, `swiftarena/cli.py`, tests.
 - [ ] Change: `NvidiaTarget`, `VllmBuilder` for configuration candidates, the supervisor and its control port, ABBA turns driven by the evaluator, the concurrency sweep with interpolated capacity and the fixed-rate run, with per-request checks from `profile_export.jsonl`, the statistics and stopping rule, A/A noise bars, and `swiftarena gate run <candidate> --target <spec> --workload <workload>`.
-- [ ] Result: one command judges a configuration candidate against the pinned baseline on one H100 and writes a fingerprinted report.
+- [ ] Result: one command judges a configuration candidate against the pinned baseline on one EKS GPU node and writes a fingerprinted report.
 - [ ] Unit: the statistics on recorded runs, including the directional rule at 5 runs or fewer. A scripted candidate that leaves a background process is caught before the next baseline turn. A candidate process can't bind the control port, and the supervisor refuses a connection from loopback. The bench adapter reads a recorded AIPerf replay's `profile_export.jsonl` and drops the warmup's requests.
 - [ ] Live (GPU): A/A on the dense 8B model with a chat-shaped workload and a long-prompt one. A flag change with a known effect, such as halving `max-num-seqs`, shows the right sign. Perf: the A/A spread over 10 comparisons, which sets the default block count, and the wall time of one stage.
 
@@ -2347,11 +2319,11 @@ before the platform layers.
 - [ ] Result: three public reports, and the decision rule applied.
 - [ ] Unit: n/a. Live (GPU): the three runs. Perf: each report's interval, run count, and limiter, checked against the benchmark checklist.
 
-### H.7 Control plane on Docker
+### H.7 Control plane on EKS
 - [ ] Files: `swiftarena/api/`, `swiftarena/scheduler/`, `swiftarena/evaluators/service.py`, `swiftarena/state/{base,dynamo,memory}.py`, `swiftarena/testing/state.py`, tests.
-- [ ] Change: FastAPI on `StateStore` with `DynamoStateStore` and `MemoryStateStore`, the campaign, experiment, report, notebook, and leaderboard routes, OIDC through Authlib, client-credentials tokens, the startup refusal and the test bypass, the reconcile loop, upload URLs with the epoch check, leases, retries, budgets, the evaluator service, and the Unix-socket identity for `DockerExecutor`.
-- [ ] Result: a campaign created through the API runs its baseline and judges submitted candidates on one GPU machine.
-- [ ] Unit: the scheduler converges after a crash at every step in the crash table, through `ScriptedExecutor`. A stale lease epoch gets no upload URL. A repeated report changes nothing. `StateStoreContract` passes offline and against DynamoDB Local. Every route refuses an anonymous request. The server exits with no issuer, and with the bypass on a non-loopback address.
+- [ ] Change: FastAPI on `StateStore` with `DynamoStateStore` and `MemoryStateStore`, the campaign, experiment, report, notebook, and leaderboard routes, OIDC through Authlib, client-credentials tokens, the startup refusal and the test bypass, the reconcile loop, upload URLs with the epoch check, leases, retries, budgets, and the evaluator service.
+- [ ] Result: a campaign created through the API runs its baseline and judges submitted candidates on one EKS GPU node.
+- [ ] Unit: the scheduler converges after a crash at every step in the crash table, through `ScriptedExecutor`. A stale lease epoch gets no upload URL. A repeated report changes nothing. `StateStoreContract` passes offline and against AWS Emulator's DynamoDB. Every route refuses an anonymous request. The server exits with no issuer, and with the bypass on a non-loopback address.
 - [ ] Live (GPU): an outside script submits EXP-3 from the worked example through the API and reads its report. Perf: the scheduler's loop time with 1,000 open tasks.
 
 ### H.8 Researchers and the first campaign
@@ -2362,9 +2334,9 @@ before the platform layers.
 - [ ] Unit: `ResearcherContract` offline. A session past its researcher's USD budget gets a 429 and ends. A streamed response reaches the agent byte for byte. A model outside the campaign's list is refused. A researcher sees summaries and never sees `evaluator` artifacts. A Codex session records a plugin's hooks as skipped. An MCP server with a `url` is refused. With Box on, the agent sees only a placeholder for its session key, and a policy that caps `swiftarena lab bench` calls per hour refuses the next call.
 - [ ] Live (GPU): the worked example's campaign, with real numbers replacing the illustrative ones. Perf: tokens and device-hours per verified experiment.
 
-### H.9 Kubernetes on EKS, JobSet, and Kueue
-- [ ] Files: `swiftarena/executors/kubernetes.py`, the JobSet and Kueue object renderer, NetworkPolicies, token review in the API, the scheduler's SQS consumer, golden manifests, tests.
-- [ ] Change: `KubernetesExecutor` with one JobSet per engine stage and Jobs for the rest, LocalQueues per campaign, flavors and ClusterQueues per pool and work class, priority classes, the bench-slot request, pod-bound tokens, presigned uploads, and completion through S3 events and listing. `S3ArtifactStore` landed early, with the AWS clients; H.9 adds its upload URLs.
+### H.9 Kueue pools and S3 completion
+- [ ] Files: the Kueue object renderer, the scheduler's SQS consumer, golden manifests, tests.
+- [ ] Change: LocalQueues per campaign, flavors and ClusterQueues per pool and work class, priority classes, the bench-slot request, pod-bound tokens, presigned uploads, and completion through S3 events and listing. `S3ArtifactStore` landed early, with the AWS clients; H.9 adds its upload URLs.
 - [ ] Result: the same campaign runs on a development EKS cluster, queued and preempted by Kueue, and every task completes through its report object. H.10's Terraform later reproduces the cluster.
 - [ ] Unit: golden JobSets, Jobs, NetworkPolicies, and Kueue objects. The scheduler handles eviction without a new attempt. A dropped event is recovered by listing, and a repeated one changes nothing.
 - [ ] Live (EKS, then GPU node): `ExecutorContract` on kind with faked devices, then on EKS with one GPU node. A candidate pod's egress probe fails. An engine pod refuses every pod but its evaluator. A researcher pod's token works on the API and fails on the Kubernetes API. An upload URL fails from outside the VPC. Perf: time from JobSet creation to admission with an idle queue, and from report upload to `done`.
@@ -2445,7 +2417,7 @@ clusters, MultiKueue across clusters, and engine rewrites as a candidate class.
 | Clocks locked by a platform DaemonSet | Locking needs root, and candidate pods never get root |
 | Amazon S3 for reports, evidence, and artifacts, with no bundled object store | The first releases run on AWS, and the completion protocol uses S3's conditional writes, event notifications, and lifecycle rules. MinIO's community repository is archived and ships no binaries, and a bundled store would be one more stateful service to secure. |
 | Amazon Bedrock as the only model provider, through a small gateway of our own | Bedrock returns token counts with every call, so metering needs no proxy product, and the gateway's role replaces every provider key. Claude Code speaks Bedrock's format natively, so the gateway passes requests through unchanged. A proxy such as LiteLLM's would need its own Postgres for per-key budgets. Researcher egress still needs one destination, so plain NetworkPolicy works without domain-name rules. |
-| DynamoDB for state, in one table | The design needs conditional creates, fenced moves, reservations, and a few small transactions, which DynamoDB does natively. It has no server, password, or network listener to secure, and in on-demand mode an idle install pays only for storage. Ranking and reporting are per campaign, so no cross-campaign query needs SQL. DynamoDB Local serves one machine, though it isn't open source. |
+| DynamoDB for state, in one table | The design needs conditional creates, fenced moves, reservations, and a few small transactions, which DynamoDB does natively. It has no server, password, or network listener to secure, and in on-demand mode an idle install pays only for storage. Ranking and reporting are per campaign, so no cross-campaign query needs SQL. AWS Emulator's DynamoDB serves the tests that need a table. |
 | Pod-bound service-account tokens for workers, OIDC for people, client credentials for machines, and EKS Pod Identity for control-plane components | Each is a maintained mechanism native to its context. A token scheme of our own would be authentication we invented and would have to secure. Data-plane pods hold no AWS credential, so a candidate or an agent that escapes its process still can't call AWS. |
 | The evaluators measure two axes, accuracy and performance, and verifies only when both pass | A faster engine that answers worse is not an optimization. Measuring both against the same engine pod, on the same engine process, keeps a candidate from being fast for one and correct for the other. |
 | Campaigns select their datasets, with defaults for generic optimizations | Accuracy and performance depend on the model's traffic, so the owner chooses. Most early candidates, such as kernels and flags, should help any chat model, so a default set lets a first campaign start without dataset work. |
@@ -2456,9 +2428,8 @@ clusters, MultiKueue across clusters, and engine rewrites as a candidate class.
 | `StrandsResearcher` after H.8, for custom agents | People who build their own agent with the Strands Agents SDK get the same gateway, budgets, and plugin rules. It waits until the first researchers prove the family. |
 | Strands Box in researcher pods, behind a flag, prototyped in H.8 | Pod isolation decides where an agent's traffic can go, but not which commands, tool calls, and requests it makes. Box checks each one against a policy, keeps the gateway key out of the agent's sight, and limits actions over time. It is in preview and needs relaxed pod settings, so it waits for the H.8 check, and it never wraps engine or kernel pods. |
 | Researcher pods stay on GPU dev nodes | An agent validates a change fastest with a GPU in its own pod: `swiftarena lab bench`, `profile`, and `eval` run against its own engine with no hop. A split, with agents on Graviton or CPU nodes and their GPU work in separate pods, was considered and rejected: every check would become a remote call, and we would own a protocol between the two pods. The cost is that Box's tutorial uses ARM64 workers, so Box must first pass on x86-64 GPU nodes. |
-| `KubernetesExecutor`, `DockerExecutor`, and `ScriptedExecutor` as one family | One machine without Kubernetes is the first user's setup. A scripted executor lets the scheduler's crash tests run offline. Each base ships with two real implementations, as before. |
-| `DockerSandbox` stays with no first-release caller, and the Modal and Fargate sandboxes are deleted | The owner chose this in H.0. Nothing in this plan calls the Modal or Fargate sandboxes, Fargate has no GPU, and tag `v0.2-rl` keeps both. The family's rules shaped the `Executor` template. Its shape, one coroutine per job, can't survive a restart of the control plane. |
-| AIPerf's synthetic workloads for `e2e`'s load tests, with `vllm bench serve` as a cross-check | AIPerf generates seeded, fixed-length traffic at a concurrency or a request rate, and writes per-request records for the SLO checks. It also runs the accuracy evals and the deploy gate's bench, so the harness depends on one benchmark tool. A second client on the first runs catches a measurement bug in either. |
+| Kubernetes-native, with no single-machine path | A task's isolation, scheduling, and state come from the cluster: NetworkPolicies, Kueue, and the status of Jobs and pods. A second path without a cluster needed its own isolation, its own state, and its own tests, and couldn't prove what the cluster enforces. `ScriptedExecutor` keeps the scheduler's crash tests offline. |
+| AIPerf's synthetic workloads for `e2e`'s load tests, with `vllm bench serve` as a cross-check | AIPerf generates seeded, fixed-length traffic at a concurrency or a request rate, and writes per-request records for the SLO checks. It also runs the accuracy evals, so the harness depends on one benchmark tool. A second client on the first runs catches a measurement bug in either. |
 | FlashInfer-Trace for kernel workloads, and fixed input and output lengths for request workloads | FlashInfer-Trace exists and is maintained. A request workload of fixed lengths at a rate or a concurrency is reproducible, and its shape is the whole definition. |
 | Patches limited to Python and Triton in the first release | Compiled patches need image builds with no network. Most early classes, tuned configurations, flags, and Triton kernels, need no build. |
 | Formal verification reused, starting with Faial | Volta, Revolta, Faial, and GPUVerify exist. ProofWright, KCert, and Gimlet publish no code. A formal check is evidence for a class where it applies, never a promise for all. |
@@ -2471,7 +2442,7 @@ clusters, MultiKueue across clusters, and engine rewrites as a candidate class.
 ## Open questions {#open-questions}
 
 1. **Object storage.** Resolved: the first releases use Amazon S3 and bundle no object store ([results](#results)).
-2. **Sandboxes.** Resolved: the owner chose to delete `ModalSandbox` and `FargateSandbox` in H.0 and keep `DockerSandbox`. Tag `v0.2-rl` keeps both, so either can come back if a caller needs it.
+2. **Sandboxes.** Resolved: H.0 deleted `ModalSandbox` and `FargateSandbox`, and C.6 deleted `DockerSandbox` with every path that runs without a cluster.
 3. **The API token in pods.** Does a projected token for the API, which the Kubernetes API refuses, meet the intent of "no service-account token mounted"?
 4. **Tenancy.** Is several teams on one install, as ClusterQueues and namespaces, the target for the first release, or is one team per install enough?
 5. **Idle devices.** One measured pod per node leaves the other GPUs of a multi-GPU benchmark node idle until H.11 measures neighbor noise. A p5.48xlarge has 8 H100s, so 7 sit idle, while a p5.4xlarge has 1 ([EC2](https://docs.aws.amazon.com/ec2/latest/instancetypes/ac.html)). Accept that cost, or benchmark on p5.4xlarge?
@@ -2490,6 +2461,7 @@ clusters, MultiKueue across clusters, and engine rewrites as a candidate class.
 18. **Box's pod settings.** Is an `Unconfined` seccomp profile, an unmasked `/proc`, and a user namespace acceptable for researcher pods on dev-pool nodes, in a namespace at the `privileged` level that an admission policy guards?
 19. **Long-context accuracy.** AIPerf has no long-context eval, so the default set has none since RULER left it. Attention and KV-cache changes break first at long context, and a workload with long prompts reaches them only if its campaign asks for one. What covers it: a RULER-style AIPerf benchmark plugin of our own, fidelity probes at the traces' lengths, or the owner's own long-context eval?
 20. **Proof-carrying kernels.** A Lachesis proof can show a kernel candidate safe and accurate, but it is written by hand for each build. Can a researcher write or repair one within a campaign's budget, for example adapting the FlashAttention-4 proof to a changed tile schedule? Who writes the theorem statement for each op: the protocol, or the campaign's owner?
+21. **The way in for weights and datasets.** No pod has a route to the internet, but model weights and eval datasets come from Hugging Face. The proposal: the staging task, a trusted pod, is the only pod with egress, through a proxy that allows only Hugging Face's hosts, and it writes what it fetches into the bucket's `weights/` and `datasets/` prefixes at pinned commits, for every other pod to read. The alternative is a job outside the cluster that fills the bucket.
 
 ## Risks {#risks}
 
