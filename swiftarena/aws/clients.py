@@ -30,15 +30,14 @@ _DONE = object()
 class AwsClients:
     """One client per service, made on first use from one `AwsConfig` and shared after.
 
-    boto3's clients are safe to share across threads; its sessions are not, so a lock guards
-    the session while a client is made.
+    The boto3 session, and so the profile and credentials, are resolved on first use too, so
+    making `AwsClients` needs no AWS configuration. boto3's clients are safe to share across
+    threads; its sessions are not, so a lock guards the session while a client is made.
     """
 
     def __init__(self, config: AwsConfig, *, session: boto3.Session | None = None) -> None:
         self.config = config
-        self._session = session or boto3.Session(
-            profile_name=config.profile, region_name=config.region
-        )
+        self._session = session
         self._lock = threading.Lock()
         self._clients: dict[Service, Any] = {}
 
@@ -60,6 +59,10 @@ class AwsClients:
     def client(self, service: Service) -> Any:
         """The shared client for `service`, made on first use."""
         with self._lock:
+            if self._session is None:
+                self._session = boto3.Session(
+                    profile_name=self.config.profile, region_name=self.config.region
+                )
             if service not in self._clients:
                 self._clients[service] = self._session.client(
                     service,

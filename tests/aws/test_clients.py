@@ -6,6 +6,7 @@ from typing import Any
 
 import boto3
 import pytest
+from botocore.exceptions import ProfileNotFound
 from botocore.stub import Stubber
 from pydantic import ValidationError
 
@@ -109,7 +110,16 @@ def test_a_profile_comes_from_the_aws_config(
 
     clients = AwsClients(AwsConfig(region="us-east-1", profile="swiftarena-dev"))
 
+    assert clients.sqs.meta.region_name == "us-east-1"
+    assert clients._session is not None
     assert clients._session.profile_name == "swiftarena-dev"
+
+
+def test_a_missing_profile_fails_on_first_use_not_when_the_clients_are_made() -> None:
+    clients = AwsClients(AwsConfig(region="us-east-1", profile="nowhere"))
+
+    with pytest.raises(ProfileNotFound):
+        clients.client("s3")
 
 
 async def test_bedrock_calls_go_through_the_shared_client() -> None:
