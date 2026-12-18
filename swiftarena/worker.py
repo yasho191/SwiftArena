@@ -19,7 +19,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Annotated, Literal, TypeVar
+from typing import Annotated, Any, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, ValidationError
 
@@ -48,8 +48,19 @@ def read_task(task_id: str) -> TaskSpec:
 
 def engine_url(task: TaskSpec) -> str:
     """The experiment pod's address: JobSet names it `<jobset>-<job>-0-0` under its subdomain."""
-    default = f"http://{task.name}-experiment-0-0.{task.name}:{ENGINE_PORT}"
-    return os.environ.get("SWIFTARENA_ENGINE_URL", default)
+    return f"http://{task.name}-experiment-0-0.{task.name}:{ENGINE_PORT}"
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_: object) -> None:
+        return None
+
+
+def _open(request: urllib.request.Request | str, timeout: float) -> Any:
+    """Open with no proxy from the environment and no redirects: a request goes only where its
+    URL says, and a 3xx is an answer, not a new destination."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    return opener.open(request, timeout=timeout)
 
 
 class Command(BaseModel):
@@ -110,7 +121,7 @@ def upload(url: str, body: bytes) -> int:
     upload already wrote it, which is success."""
     request = urllib.request.Request(url, data=body, method="PUT", headers={"If-None-Match": "*"})
     try:
-        with urllib.request.urlopen(request, timeout=_HTTP_TIMEOUT_S):
+        with _open(request, _HTTP_TIMEOUT_S):
             return 0
     except urllib.error.HTTPError as error:
         if error.code == 412:
@@ -122,9 +133,9 @@ def upload(url: str, body: bytes) -> int:
 
 
 def _wait_for_engine(url: str, started: float, wait_s: float) -> float | None:
-    while time.monotonic() - started < wait_s:
+    while (remaining := wait_s - (time.monotonic() - started)) > 0:
         try:
-            with urllib.request.urlopen(url, timeout=_HTTP_TIMEOUT_S) as response:
+            with _open(url, min(_HTTP_TIMEOUT_S, remaining)) as response:
                 if response.status == 200:
                     return round(time.monotonic() - started, 3)
         except OSError:

@@ -58,9 +58,20 @@ PINNED_IMAGE = re.compile(r"(?:[^@\s]+@)?sha256:[0-9a-f]{64}")
 _MOUNT_PATH = re.compile(r"/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*")
 
 
+# A task id's first 160 bits name its pods: as unique as the whole id for any campaign, and
+# short enough that `sa-<id>-<attempt>-experiment-0-0`, JobSet's pod hostname, is a DNS label.
+_ID_CHARS = 40
+MAX_ATTEMPT = 999
+
+
+def task_label(task: TaskId) -> str:
+    """The task's label value on everything an attempt creates."""
+    return task[:_ID_CHARS]
+
+
 def task_name(task: TaskId, attempt: int) -> str:
-    """The deterministic name of one attempt's JobSet, Job, or containers: `sa-<id[:12]>-<n>`."""
-    return f"sa-{task[:12]}-{attempt}"
+    """The deterministic name of one attempt's JobSet, Job, or containers: `sa-<id>-<n>`."""
+    return f"sa-{task_label(task)}-{attempt}"
 
 
 class Container(BaseModel):
@@ -85,7 +96,7 @@ class TaskSpec(BaseModel):
 
     key: ReportKey
     kind: TaskKind
-    attempt: PositiveInt
+    attempt: Annotated[int, Field(ge=1, le=MAX_ATTEMPT)]
     pods: dict[PodName, Container]
     deadline_s: PositiveInt
     secret: dict[str, JsonValue] = {}
@@ -119,10 +130,41 @@ def _cidr(value: str) -> str:
     return str(ipaddress.ip_network(value, strict=True))
 
 
+# Addresses inside a VPC or a host: the cluster's pods and nodes, the instance metadata service,
+# loopback. A public endpoint's block overlaps none of them.
+_INTERNAL = tuple(
+    ipaddress.ip_network(block)
+    for block in (
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "::/128",
+        "::1/128",
+        "::ffff:0:0/96",
+        "fc00::/7",
+        "fe80::/10",
+        "fd00:ec2::/32",
+    )
+)
+
+
+def _public_cidr(value: str) -> str:
+    network = ipaddress.ip_network(_cidr(value))
+    for block in _INTERNAL:
+        if network.version == block.version and network.overlaps(block):
+            raise ValueError(f"{network} overlaps {block}, which is inside the VPC or the host")
+    return str(network)
+
+
 # A Kubernetes object name (an RFC 1123 label), a label value, and a CIDR block.
 Name = Annotated[str, Field(pattern=r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]
 LabelValue = Annotated[str, Field(pattern=r"^[A-Za-z0-9]([-_.A-Za-z0-9]{0,61}[A-Za-z0-9])?$")]
 Cidr = Annotated[str, AfterValidator(_cidr)]
+PublicCidr = Annotated[str, AfterValidator(_public_cidr)]
 
 
 class KubernetesConfig(BaseModel):
@@ -145,10 +187,16 @@ class KubernetesConfig(BaseModel):
     gateway_labels: dict[str, str] = {"app.kubernetes.io/name": "swiftarena-gateway"}
     api_port: PositiveInt = 8000
     gateway_port: PositiveInt = 8080
-    s3_cidrs: list[Cidr] = Field(min_length=1, description="The region's S3 prefix list.")
+    s3_cidrs: list[PublicCidr] = Field(min_length=1, description="The region's S3 prefix list.")
     staging_cidrs: list[Cidr] = Field(
         default_factory=list, description="The staging proxy's addresses, the one way out."
     )
     task_service_account: Name = "swiftarena-task"
     staging_service_account: Name = "swiftarena-staging"
     data_claim: Name = "swiftarena-data"
+
+    @model_validator(mode="after")
+    def _tasks_apart_from_the_control_plane(self) -> Self:
+        if self.namespace == self.control_namespace:
+            raise ValueError("namespace: tasks run outside the control plane's namespace")
+        return self

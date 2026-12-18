@@ -249,7 +249,7 @@ def a_policy_for_every_pod(documents: dict[str, Any]) -> None:
 def mount_the_evaluators_secret(documents: dict[str, Any]) -> None:
     spec = template(documents, "experiment")["spec"]
     spec["volumes"].append(
-        {"name": "loot", "secret": {"secretName": "sa-9f9f9f9f9f9f-1-evaluator"}}
+        {"name": "loot", "secret": {"secretName": f"{TASKS['aa'].name}-evaluator"}}
     )
     spec["containers"][0]["volumeMounts"].append(
         {"name": "loot", "mountPath": "/loot", "readOnly": True}
@@ -344,10 +344,174 @@ def a_config_map(documents: dict[str, Any]) -> None:
     }
 
 
+def same_task(documents: dict[str, Any], pod: str) -> dict[str, Any]:
+    return {"podSelector": {"matchLabels": dict(template(documents, pod)["metadata"]["labels"])}}
+
+
+def experiment_connects_to_its_evaluator(documents: dict[str, Any]) -> None:
+    documents["policy-experiment.yaml"]["spec"]["egress"] = [
+        {"to": [same_task(documents, "evaluator")]}
+    ]
+
+
+def evaluator_admits_its_experiment(documents: dict[str, Any]) -> None:
+    documents["policy-evaluator.yaml"]["spec"]["ingress"] = [
+        {"from": [same_task(documents, "experiment")]}
+    ]
+
+
+def a_peer_of_another_attempt(documents: dict[str, Any]) -> None:
+    peer = same_task(documents, "experiment")
+    peer["podSelector"]["matchLabels"]["swiftarena.dev/attempt"] = "2"
+    documents["policy-evaluator.yaml"]["spec"]["egress"][0]["to"] = [peer]
+
+
+def a_peer_by_task_alone(documents: dict[str, Any]) -> None:
+    peer = same_task(documents, "experiment")
+    del peer["podSelector"]["matchLabels"]["swiftarena.dev/role"]
+    documents["policy-evaluator.yaml"]["spec"]["egress"][0]["to"] = [peer]
+
+
+def the_evaluators_part_in_the_experiments_secret(documents: dict[str, Any]) -> None:
+    data = documents["secret-experiment.yaml"]["stringData"]
+    task = json.loads(data["task.json"])
+    task["secret"]["evaluator"] = {"uploads": {"report.json": "https://s3.example/report"}}
+    data["task.json"] = json.dumps(task)
+
+
+def secret_data(documents: dict[str, Any]) -> None:
+    documents["secret-experiment.yaml"]["data"] = {"extra": "eA=="}
+
+
+def a_second_secret_entry(documents: dict[str, Any]) -> None:
+    documents["secret-experiment.yaml"]["stringData"]["extra"] = "x"
+
+
+def a_secret_of_no_pod(documents: dict[str, Any]) -> None:
+    documents["secret-experiment.yaml"]["metadata"]["name"] = "loot"
+
+
+def env_from_a_secret(documents: dict[str, Any]) -> None:
+    template(documents, "experiment")["spec"]["containers"][0]["env"].append(
+        {"name": "LOOT", "valueFrom": {"secretKeyRef": {"name": "x", "key": "y"}}}
+    )
+
+
+def an_api_token_for_the_experiment(documents: dict[str, Any]) -> None:
+    spec = template(documents, "experiment")["spec"]
+    spec["volumes"].append(
+        {
+            "name": "api-token",
+            "projected": {
+                "sources": [{"serviceAccountToken": {"audience": "swiftarena-api", "path": "t"}}]
+            },
+        }
+    )
+
+
+def the_evaluator_on_the_bench_pool(documents: dict[str, Any]) -> None:
+    template(documents, "evaluator")["spec"]["nodeSelector"] = {POOL_LABEL: "bench"}
+
+
+def no_node_selector(documents: dict[str, Any]) -> None:
+    del template(documents, "experiment")["spec"]["nodeSelector"]
+
+
+def a_second_node_selector(documents: dict[str, Any]) -> None:
+    template(documents, "experiment")["spec"]["nodeSelector"]["kubernetes.io/hostname"] = "n1"
+
+
+def tolerate_every_taint(documents: dict[str, Any]) -> None:
+    template(documents, "evaluator")["spec"]["tolerations"] = [{"operator": "Exists"}]
+
+
+def an_affinity_to_another_task(documents: dict[str, Any]) -> None:
+    (term,) = template(documents, "evaluator")["spec"]["affinity"]["podAffinity"][
+        "requiredDuringSchedulingIgnoredDuringExecution"
+    ]
+    term["labelSelector"]["matchLabels"]["swiftarena.dev/task"] = "f" * 40
+
+
+def an_affinity_for_the_experiment(documents: dict[str, Any]) -> None:
+    template(documents, "experiment")["spec"]["affinity"] = {
+        "nodeAffinity": {"preferredDuringSchedulingIgnoredDuringExecution": []}
+    }
+
+
+def a_jobset_network(documents: dict[str, Any]) -> None:
+    documents["jobset.yaml"]["spec"]["network"] = {"subdomain": "elsewhere"}
+
+
+def a_jobset_managed_elsewhere(documents: dict[str, Any]) -> None:
+    documents["jobset.yaml"]["spec"]["managedBy"] = "example.com/controller"
+
+
+def a_replicated_job_dependency(documents: dict[str, Any]) -> None:
+    documents["jobset.yaml"]["spec"]["replicatedJobs"][1]["dependsOn"] = []
+
+
+def a_jobs_pod_failure_policy(documents: dict[str, Any]) -> None:
+    documents["jobset.yaml"]["spec"]["replicatedJobs"][1]["template"]["spec"][
+        "podFailurePolicy"
+    ] = {"rules": []}
+
+
+def another_api_version(documents: dict[str, Any]) -> None:
+    documents["jobset.yaml"]["apiVersion"] = "jobset.x-k8s.io/v1"
+
+
+def the_api_servers_label(documents: dict[str, Any]) -> None:
+    template(documents, "experiment")["metadata"]["labels"]["app.kubernetes.io/name"] = "x"
+
+
+def another_tasks_label(documents: dict[str, Any]) -> None:
+    template(documents, "experiment")["metadata"]["labels"]["swiftarena.dev/task"] = "f" * 40
+
+
+def an_unknown_role(documents: dict[str, Any]) -> None:
+    template(documents, "experiment")["metadata"]["labels"]["swiftarena.dev/role"] = "shadow"
+
+
+def a_misnamed_workload(documents: dict[str, Any]) -> None:
+    documents["jobset.yaml"]["metadata"]["name"] = "sa-other-1"
+
+
+def an_evaluator_annotation(documents: dict[str, Any]) -> None:
+    template(documents, "evaluator")["metadata"]["annotations"] = {
+        "karpenter.sh/do-not-disrupt": "true"
+    }
+
+
 @pytest.mark.parametrize(
     ("change", "error"),
     [
         (another_namespace, "outside sa-team-a"),
+        (experiment_connects_to_its_evaluator, "experiment: has egress"),
+        (evaluator_admits_its_experiment, "evaluator: has egress"),
+        (a_peer_of_another_attempt, "evaluator: has egress"),
+        (a_peer_by_task_alone, "evaluator: has egress"),
+        (the_evaluators_part_in_the_experiments_secret, "experiment: its Secret holds another"),
+        (secret_data, "a Secret sets data"),
+        (a_second_secret_entry, r"experiment: its Secret holds \['extra', 'task.json'\]"),
+        (a_secret_of_no_pod, "the Secret 'loot' isn't one of this task's"),
+        (env_from_a_secret, "experiment: the env 'LOOT' isn't a plain value"),
+        (an_api_token_for_the_experiment, "experiment: the volume 'api-token'"),
+        (the_evaluator_on_the_bench_pool, "evaluator: the pod selects the nodes"),
+        (no_node_selector, "experiment: the pod selects the nodes"),
+        (a_second_node_selector, "experiment: the pod selects the nodes"),
+        (tolerate_every_taint, "evaluator: the pod tolerates"),
+        (an_affinity_to_another_task, "evaluator: the pod's affinity"),
+        (an_affinity_for_the_experiment, "experiment: the pod's affinity"),
+        (a_jobset_network, "the JobSet sets network"),
+        (a_jobset_managed_elsewhere, "the JobSet sets managedBy"),
+        (a_replicated_job_dependency, "a replicated job sets dependsOn"),
+        (a_jobs_pod_failure_policy, "a replicated job's Job sets podFailurePolicy"),
+        (another_api_version, "a JobSet is jobset.x-k8s.io/v1alpha2"),
+        (the_api_servers_label, "experiment: the pod's labels aren't exactly"),
+        (another_tasks_label, "experiment: the pod's labels aren't exactly"),
+        (an_unknown_role, "the role 'shadow'"),
+        (a_misnamed_workload, "isn't named for task"),
+        (an_evaluator_annotation, "evaluator: the pod's annotations"),
         (a_second_open_policy, "experiment: has egress"),
         (an_open_policy_listed_first, "experiment: has egress"),
         (a_policy_for_every_pod, "has egress"),
@@ -382,8 +546,24 @@ def test_a_manifest_the_reading_doesnt_understand_is_refused(change: Any, error:
         {"s3_cidrs": []},
         {"namespace": "Team A"},
         {"staging_cidrs": ["10.0.0.0/33"]},
+        {"s3_cidrs": ["10.0.0.0/8"]},
+        {"s3_cidrs": ["169.254.169.254/32"]},
+        {"s3_cidrs": ["0.0.0.0/1"]},
+        {"s3_cidrs": ["fd00:ec2::254/128"]},
+        {"namespace": "swiftarena-system"},
     ],
-    ids=["cidr", "host-bits", "no-s3", "namespace", "prefix"],
+    ids=[
+        "cidr",
+        "host-bits",
+        "no-s3",
+        "namespace",
+        "prefix",
+        "s3-in-the-vpc",
+        "s3-at-the-metadata-service",
+        "s3-spanning-the-vpc",
+        "s3-at-the-ipv6-metadata-service",
+        "the-control-plane",
+    ],
 )
 def test_a_bad_config_is_refused(fields: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
@@ -399,3 +579,36 @@ def test_the_stage_has_one_deadline_and_each_job_its_own() -> None:
     assert {
         job["template"]["spec"]["activeDeadlineSeconds"] for job in jobset["spec"]["replicatedJobs"]
     } == {600}
+
+
+def test_a_job_sets_only_the_fields_the_reading_knows() -> None:
+    def a_pod_failure_policy(documents: dict[str, Any]) -> None:
+        documents["job.yaml"]["spec"]["podFailurePolicy"] = {"rules": []}
+
+    with pytest.raises(ManifestError, match="the Job sets podFailurePolicy"):
+        pod_facts(tampered("static", a_pod_failure_policy), CONFIG)
+
+
+def test_tasks_that_share_a_long_prefix_get_their_own_names_and_labels() -> None:
+    first, second = (
+        TASKS["static"].model_copy(
+            update={"key": TASKS["static"].key.model_copy(update={"task": "a" * 39 + c * 25})}
+        )
+        for c in "01"
+    )
+    labels = [
+        template(docs(render(t, CONFIG)), "static")["metadata"]["labels"] for t in (first, second)
+    ]
+
+    assert first.name != second.name
+    assert labels[0]["swiftarena.dev/task"] != labels[1]["swiftarena.dev/task"]
+
+
+def test_the_last_attempt_keeps_the_pod_hostname_a_dns_label() -> None:
+    from swiftarena.executors.records import MAX_ATTEMPT
+
+    last = TASKS["aa"].model_copy(update={"attempt": MAX_ATTEMPT})
+
+    assert len(f"{last.name}-experiment-0-0") <= 63
+    with pytest.raises(ValidationError):
+        TaskSpec.model_validate({**TASKS["aa"].model_dump(), "attempt": MAX_ATTEMPT + 1})

@@ -9,7 +9,7 @@ that names everything it may reach.
 
 import json
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from swiftarena.errors import ManifestError
 from swiftarena.executors.base import CONTROL_PORT, ENGINE_PORT, PodFacts
@@ -20,6 +20,7 @@ from swiftarena.executors.records import (
     KubernetesConfig,
     PodName,
     TaskSpec,
+    task_label,
 )
 
 TASK_LABEL = "swiftarena.dev/task"
@@ -78,20 +79,35 @@ def pod_facts(manifests: Mapping[str, str], config: KubernetesConfig) -> dict[st
     if len(workloads) != 1:
         raise ManifestError(f"a task holds one JobSet or Job, not {len(workloads)}")
     (workload,) = workloads
-    templates: dict[str, dict[str, Any]] = {}
+    name, own = _identity(workload)
+    templates: dict[PodName, dict[str, Any]] = {}
     for template in _templates(workload):
-        role = template["metadata"]["labels"][ROLE_LABEL]
+        role = _template_role(template, own)
         if role in templates:
             raise ManifestError(f"{role}: the workload holds two templates for it")
         templates[role] = template
+    for doc in docs:
+        if doc["kind"] == "Secret":
+            _check_secret(doc, name, templates)
     policies = [doc for doc in docs if doc["kind"] == "NetworkPolicy"]
-    name = workload["metadata"]["name"]
     return {
         role: _facts(role, name, template, policies, config) for role, template in templates.items()
     }
 
 
 _KINDS = frozenset({"JobSet", "Job", "Secret", "NetworkPolicy"})
+_API_VERSIONS = {"JobSet": "jobset.x-k8s.io/v1alpha2", "Job": "batch/v1"}
+_JOB_FIELDS = frozenset(
+    {"suspend", "backoffLimit", "activeDeadlineSeconds", "ttlSecondsAfterFinished", "template"}
+)
+_JOBSET_FIELDS = frozenset(
+    {"suspend", "activeDeadlineSeconds", "successPolicy", "failurePolicy", "replicatedJobs"}
+)
+_REPLICATED_JOB_FIELDS = frozenset({"name", "replicas", "template"})
+_JOB_TEMPLATE_FIELDS = frozenset({"backoffLimit", "activeDeadlineSeconds", "template"})
+_DO_NOT_DISRUPT = {"karpenter.sh/do-not-disrupt": "true"}
+_BENCH_TOLERATION = {"key": BENCH_TAINT, "value": "true", "effect": "NoSchedule"}
+_ZONE = "topology.kubernetes.io/zone"
 _POD_FIELDS = frozenset(
     {
         "restartPolicy",
@@ -115,17 +131,83 @@ _CANDIDATES = frozenset(
 )
 
 
+def _closed(what: str, value: Mapping[str, Any], allowed: frozenset[str]) -> None:
+    unknown = sorted(set(value) - allowed)
+    if unknown:
+        raise ManifestError(f"{what} sets {', '.join(unknown)}, which a task may not")
+
+
+def _identity(doc: dict[str, Any]) -> tuple[str, dict[str, str]]:
+    """The workload's name, which must be the one its task and attempt labels give, and those
+    labels."""
+    _closed(doc["kind"], doc, frozenset({"apiVersion", "kind", "metadata", "spec"}))
+    if doc.get("apiVersion") != _API_VERSIONS[doc["kind"]]:
+        raise ManifestError(f"a {doc['kind']} is {_API_VERSIONS[doc['kind']]}")
+    labels = doc["metadata"].get("labels", {})
+    task, attempt = labels.get(TASK_LABEL), labels.get(ATTEMPT_LABEL)
+    name = doc["metadata"].get("name")
+    if name != f"sa-{task}-{attempt}":
+        raise ManifestError(f"the workload {name!r} isn't named for task {task}, attempt {attempt}")
+    return name, {TASK_LABEL: str(task), ATTEMPT_LABEL: str(attempt)}
+
+
 def _templates(doc: dict[str, Any]) -> list[dict[str, Any]]:
-    if doc["kind"] == "JobSet":
-        jobs = doc["spec"]["replicatedJobs"]
-        if any(job.get("replicas", 1) != 1 for job in jobs):
+    spec = doc["spec"]
+    if doc["kind"] == "Job":
+        _closed("the Job", spec, _JOB_FIELDS)
+        return [spec["template"]]
+    _closed("the JobSet", spec, _JOBSET_FIELDS)
+    templates = []
+    for job in spec["replicatedJobs"]:
+        _closed("a replicated job", job, _REPLICATED_JOB_FIELDS)
+        if job.get("replicas", 1) != 1:
             raise ManifestError("every replicated job runs one pod")
-        return [job["template"]["spec"]["template"] for job in jobs]
-    return [doc["spec"]["template"]]
+        _closed("a replicated job's template", job["template"], frozenset({"spec"}))
+        _closed("a replicated job's Job", job["template"]["spec"], _JOB_TEMPLATE_FIELDS)
+        templates.append(job["template"]["spec"]["template"])
+    return templates
+
+
+def _template_role(template: dict[str, Any], own: Mapping[str, str]) -> PodName:
+    """The pod's role; its labels must be its task's, its attempt's, and a known role's."""
+    metadata = template.get("metadata", {})
+    _closed("a pod template's metadata", metadata, frozenset({"labels", "annotations"}))
+    labels = metadata.get("labels", {})
+    role = labels.get(ROLE_LABEL)
+    if role not in GROUPS:
+        raise ManifestError(f"a pod template has the role {role!r}, which isn't a task's pod")
+    if labels != {**own, ROLE_LABEL: role}:
+        raise ManifestError(f"{role}: the pod's labels aren't exactly its task's")
+    annotations = metadata.get("annotations", {})
+    if annotations and (annotations != _DO_NOT_DISRUPT or GROUPS[role] != "experiment"):
+        raise ManifestError(f"{role}: the pod's annotations aren't ones a task's pod may carry")
+    return cast(PodName, role)
+
+
+def _check_secret(doc: dict[str, Any], name: str, templates: Mapping[PodName, Any]) -> None:
+    """A Secret is one pod's, and holds that pod's part of the task's secret and no other's."""
+    _closed("a Secret", doc, frozenset({"apiVersion", "kind", "metadata", "type", "stringData"}))
+    secret = doc["metadata"].get("name", "")
+    owner = next((role for role in templates if secret == f"{name}-{role}"), None)
+    if owner is None or doc.get("apiVersion") != "v1" or doc.get("type") != "Opaque":
+        raise ManifestError(f"the Secret {secret!r} isn't one of this task's pods' Secrets")
+    data = doc.get("stringData", {})
+    if set(data) != {"task.json"}:
+        raise ManifestError(f"{owner}: its Secret holds {sorted(data)}, not task.json alone")
+    try:
+        parts = json.loads(data["task.json"]).get("secret", {})
+    except (ValueError, AttributeError):
+        raise ManifestError(f"{owner}: its Secret's task.json isn't a task") from None
+    if not isinstance(parts, dict) or set(parts) - {owner}:
+        raise ManifestError(f"{owner}: its Secret holds another pod's part of the task's secret")
 
 
 def _labels(task: TaskSpec, pod: str) -> dict[str, str]:
-    return {TASK_LABEL: task.key.task[:12], ATTEMPT_LABEL: str(task.attempt), ROLE_LABEL: pod}
+    return {
+        TASK_LABEL: task_label(task.key.task),
+        ATTEMPT_LABEL: str(task.attempt),
+        ROLE_LABEL: pod,
+    }
 
 
 def _pool(task: TaskSpec, config: KubernetesConfig, pod: PodName) -> str:
@@ -225,22 +307,19 @@ def _pod_template(
         "volumes": volumes,
     }
     if bench:
-        spec["tolerations"] = [{"key": BENCH_TAINT, "value": "true", "effect": "NoSchedule"}]
+        spec["tolerations"] = [dict(_BENCH_TOLERATION)]
     if pod == "evaluator":
         experiment = {**_labels(task, "experiment")}
         spec["affinity"] = {
             "podAffinity": {
                 "requiredDuringSchedulingIgnoredDuringExecution": [
-                    {
-                        "labelSelector": {"matchLabels": experiment},
-                        "topologyKey": "topology.kubernetes.io/zone",
-                    }
+                    {"labelSelector": {"matchLabels": experiment}, "topologyKey": _ZONE}
                 ]
             }
         }
     metadata: dict[str, Any] = {"labels": _labels(task, pod)}
     if GROUPS[pod] == "experiment":
-        metadata["annotations"] = {"karpenter.sh/do-not-disrupt": "true"}
+        metadata["annotations"] = dict(_DO_NOT_DISRUPT)
     return {"metadata": metadata, "spec": spec}
 
 
@@ -249,7 +328,7 @@ def _workload_metadata(task: TaskSpec, config: KubernetesConfig) -> dict[str, An
         "name": task.name,
         "namespace": config.namespace,
         "labels": {
-            TASK_LABEL: task.key.task[:12],
+            TASK_LABEL: task_label(task.key.task),
             ATTEMPT_LABEL: str(task.attempt),
             QUEUE_LABEL: config.queue,
         },
@@ -390,7 +469,7 @@ def _policy(task: TaskSpec, config: KubernetesConfig, pod: PodName) -> dict[str,
 
 
 def _facts(
-    role: str,
+    role: PodName,
     name: str,
     template: dict[str, Any],
     policies: list[dict[str, Any]],
@@ -406,6 +485,11 @@ def _facts(
     unknown = sorted(set(container) - _CONTAINER_FIELDS)
     if unknown:
         raise ManifestError(f"{role}: the container sets {', '.join(unknown)}, which it may not")
+    for item in container.get("env", []):
+        if set(item) != {"name", "value"} or not isinstance(item["value"], str):
+            raise ManifestError(f"{role}: the env {item.get('name')!r} isn't a plain value")
+    labels = template["metadata"]["labels"]
+    _check_placement(role, labels, spec, config)
     volumes = {volume["name"]: volume for volume in spec.get("volumes", [])}
     for volume in volumes.values():
         _check_volume(role, name, volume, config)
@@ -423,7 +507,6 @@ def _facts(
         for volume in volumes.values()
         for source in volume.get("projected", {}).get("sources", [])
     ]
-    labels = template["metadata"]["labels"]
     peers, network, egress, api = _reach(role, labels, policies, config)
     limits = container.get("resources", {}).get("limits", {})
     return PodFacts(
@@ -445,9 +528,39 @@ def _facts(
     )
 
 
+def _check_placement(
+    role: PodName, labels: Mapping[str, str], spec: dict[str, Any], config: KubernetesConfig
+) -> None:
+    """A pod runs on its group's pool: evaluators on the CPU pool, the rest on the dev or the
+    bench pool. Only a bench pod tolerates the bench taint, and only the evaluator has an
+    affinity: to its own experiment pod's zone."""
+    pools = (
+        {config.cpu_pool} if GROUPS[role] == "evaluator" else {config.dev_pool, config.bench_pool}
+    )
+    selector = spec.get("nodeSelector", {})
+    if set(selector) != {POOL_LABEL} or selector[POOL_LABEL] not in pools:
+        raise ManifestError(f"{role}: the pod selects the nodes {selector}, not its group's pool")
+    bench = selector[POOL_LABEL] == config.bench_pool
+    if spec.get("tolerations", []) != ([_BENCH_TOLERATION] if bench else []):
+        raise ManifestError(f"{role}: the pod tolerates taints its pool doesn't carry")
+    expected: dict[str, Any] | None = None
+    if role == "evaluator":
+        experiment = {**labels, ROLE_LABEL: "experiment"}
+        expected = {
+            "podAffinity": {
+                "requiredDuringSchedulingIgnoredDuringExecution": [
+                    {"labelSelector": {"matchLabels": experiment}, "topologyKey": _ZONE}
+                ]
+            }
+        }
+    if spec.get("affinity") != expected:
+        raise ManifestError(f"{role}: the pod's affinity isn't the one its role has")
+
+
 def _check_volume(role: str, name: str, volume: dict[str, Any], config: KubernetesConfig) -> None:
-    """Allow only the pod's own Secret, scratch space, the read-only data claim, and the API's
-    projected token; anything else could reach another pod's secret, a token, or the host."""
+    """Allow only the pod's own Secret, scratch space, the read-only data claim, and, for a
+    researcher, the API's projected token; anything else could reach another pod's secret, a
+    token, or the host."""
     kinds = set(volume) - {"name"}
     if kinds == {"emptyDir"}:
         return
@@ -463,6 +576,7 @@ def _check_volume(role: str, name: str, volume: dict[str, Any], config: Kubernet
     sources = volume.get("projected", {}).get("sources", [])
     if (
         kinds == {"projected"}
+        and role == "researcher"
         and sources
         and all(set(src) == {"serviceAccountToken"} for src in sources)
     ):
@@ -491,7 +605,9 @@ def _reach(
     types = {kind for policy in selecting for kind in policy["spec"].get("policyTypes", [])}
     if types != {"Ingress", "Egress"}:
         return set(), True, True, True
-    task = labels[TASK_LABEL]
+    own = {key: labels[key] for key in (TASK_LABEL, ATTEMPT_LABEL)}
+    # A candidate may be connected to, never connect out; a trusted pod the other way round.
+    inward = role in _CANDIDATES
     peers: set[str] = set()
     network = egress = api = False
     endpoints = {
@@ -509,9 +625,9 @@ def _reach(
                 ports = rule.get("ports")
                 for peer in rule.get(key) or [{}]:
                     encoded = json.dumps(peer, sort_keys=True)
-                    peer_labels = peer.get("podSelector", {}).get("matchLabels", {})
-                    if set(peer) == {"podSelector"} and peer_labels.get(TASK_LABEL) == task:
-                        peers.add(peer_labels.get(ROLE_LABEL, "*"))
+                    peer_role = _same_task_role(peer, own)
+                    if peer_role is not None and (direction == "ingress") == inward:
+                        peers.add(peer_role)
                     elif direction == "ingress":
                         # Anything outside its own task that may connect in counts as egress too.
                         egress = True
@@ -524,6 +640,19 @@ def _reach(
                     else:
                         egress = True
     return peers, network, egress, api
+
+
+def _same_task_role(peer: Mapping[str, Any], own: Mapping[str, str]) -> str | None:
+    """The role a peer names, when it names exactly one pod of this same attempt."""
+    selector = peer.get("podSelector") or {}
+    if set(peer) != {"podSelector"} or set(selector) != {"matchLabels"}:
+        return None
+    labels = selector["matchLabels"]
+    if set(labels) != {TASK_LABEL, ATTEMPT_LABEL, ROLE_LABEL}:
+        return None
+    if any(labels[key] != value for key, value in own.items()):
+        return None
+    return str(labels[ROLE_LABEL])
 
 
 def _only(ports: list[dict[str, Any]] | None, protocol: str, port: int) -> bool:

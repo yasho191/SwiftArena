@@ -1012,7 +1012,7 @@ class Task(BaseModel):                    # a DynamoDB item; the unit the schedu
     experiment: ExperimentId | None
     target: TargetName
     inputs: str                           # fingerprint of everything the task reads
-    attempt: int = 1                      # the JobSet or Job is named sa-<id[:12]>-<attempt>
+    attempt: int = 1                      # the JobSet or Job is named sa-<id[:40]>-<attempt>, attempt <= 999
     state: TaskState
     lease_epoch: int = 0                  # raised at each launch; part of the report key, so it fences uploads
     lease_expires_at: datetime | None     # researcher and trusted pods only, evaluators included

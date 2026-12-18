@@ -1,10 +1,10 @@
 apiVersion: jobset.x-k8s.io/v1alpha2
 kind: JobSet
 metadata:
-  name: sa-9f9f9f9f9f9f-1
+  name: sa-9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f-1
   namespace: sa-team-a
   labels:
-    swiftarena.dev/task: 9f9f9f9f9f9f
+    swiftarena.dev/task: 9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f
     swiftarena.dev/attempt: '1'
     kueue.x-k8s.io/queue-name: sa-campaigns
 spec:
@@ -26,7 +26,7 @@ spec:
         template:
           metadata:
             labels:
-              swiftarena.dev/task: 9f9f9f9f9f9f
+              swiftarena.dev/task: 9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f
               swiftarena.dev/attempt: '1'
               swiftarena.dev/role: experiment
             annotations:
@@ -81,7 +81,7 @@ spec:
             volumes:
             - name: task
               secret:
-                secretName: sa-9f9f9f9f9f9f-1-experiment
+                secretName: sa-9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f-1-experiment
             - name: tmp
               emptyDir:
                 sizeLimit: 4Gi
@@ -98,7 +98,7 @@ spec:
         template:
           metadata:
             labels:
-              swiftarena.dev/task: 9f9f9f9f9f9f
+              swiftarena.dev/task: 9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f
               swiftarena.dev/attempt: '1'
               swiftarena.dev/role: evaluator
           spec:
@@ -149,7 +149,7 @@ spec:
             volumes:
             - name: task
               secret:
-                secretName: sa-9f9f9f9f9f9f-1-evaluator
+                secretName: sa-9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f-1-evaluator
             - name: tmp
               emptyDir:
                 sizeLimit: 4Gi
@@ -162,7 +162,7 @@ spec:
                 requiredDuringSchedulingIgnoredDuringExecution:
                 - labelSelector:
                     matchLabels:
-                      swiftarena.dev/task: 9f9f9f9f9f9f
+                      swiftarena.dev/task: 9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f
                       swiftarena.dev/attempt: '1'
                       swiftarena.dev/role: experiment
                   topologyKey: topology.kubernetes.io/zone

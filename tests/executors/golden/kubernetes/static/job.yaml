@@ -1,10 +1,10 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: sa-9f9f9f9f9f9f-1
+  name: sa-9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f-1
   namespace: sa-team-a
   labels:
-    swiftarena.dev/task: 9f9f9f9f9f9f
+    swiftarena.dev/task: 9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f
     swiftarena.dev/attempt: '1'
     kueue.x-k8s.io/queue-name: sa-campaigns
 spec:
@@ -15,7 +15,7 @@ spec:
   template:
     metadata:
       labels:
-        swiftarena.dev/task: 9f9f9f9f9f9f
+        swiftarena.dev/task: 9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f
         swiftarena.dev/attempt: '1'
         swiftarena.dev/role: static
     spec:
@@ -64,7 +64,7 @@ spec:
       volumes:
       - name: task
         secret:
-          secretName: sa-9f9f9f9f9f9f-1-static
+          secretName: sa-9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f-1-static
       - name: tmp
         emptyDir:
           sizeLimit: 4Gi
