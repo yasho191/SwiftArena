@@ -267,20 +267,22 @@ def architecture() -> Canvas:
         c.rect(x, 560, w, 166, fill="#ffffff", stroke=TONES["dp"].card_stroke)
     c.text(bx + 20, 586, "Benchmark pool  ·  one JobSet per stage", size=14, weight=600, fill=INK)
     c.chip(bx + 20, 600, 138, "model deployment", "inside")
-    c.chip(bx + 166, 600, 86, "evaluator", "dp")
-    c.chip(bx + 260, 600, 92, "kernel pod", "inside")
+    c.chip(bx + 166, 600, 92, "kernel pod", "inside")
     for i, line in enumerate(
         [
             "whole GPUs on tainted nodes",
             "baseline and candidate interleaved on one device",
-            "evaluator on the same node: accuracy and perf",
+            "the evaluator measures it from the CPU pool",
             "model deployments have no egress",
         ]
     ):
         c.text(bx + 20, 650 + 19 * i, line)
-    c.text(cx + 20, 586, "Compile pool  ·  CPU", size=14, weight=600, fill=INK)
-    c.chip(cx + 20, 600, 60, "static", "dp")
-    for i, line in enumerate(["diff checks and class limits", "no candidate code runs here"]):
+    c.text(cx + 20, 586, "CPU pool  ·  evaluator pods", size=14, weight=600, fill=INK)
+    c.chip(cx + 20, 600, 86, "evaluator", "dp")
+    c.chip(cx + 114, 600, 60, "static", "dp")
+    for i, line in enumerate(
+        ["measures engines from its own nodes", "no candidate code runs here"]
+    ):
         c.text(cx + 20, 650 + 19 * i, line)
     c.text(dx + 20, 586, "Dev pool  ·  researcher sessions", size=14, weight=600, fill=INK)
     c.chip(dx + 20, 600, 104, "Claude Code", "you")
@@ -410,7 +412,7 @@ def evaluator_ladder() -> Canvas:
         "promotion comes later.",
     )
     stages: list[tuple[str, str, str, str, Tone]] = [
-        ("static", "diff, paths,", "class limits", "compile pool", "dp"),
+        ("static", "diff, paths,", "class limits", "CPU pool", "dp"),
         ("correctness", "hidden inputs,", "anti-cheat", "bench pool", "inside"),
         ("micro", "interleaved A/B,", "noise bar", "bench pool", "inside"),
         ("integration", "pinned engine,", "accuracy gate", "dev pool", "dp"),
@@ -638,7 +640,7 @@ def scheduler() -> Canvas:
         "Scheduler and workers",
         "The scheduler reads tasks from DynamoDB, whose ids come from their inputs, and creates "
         "a JobSet in the campaign's Kueue LocalQueue. Kueue admits it through the team's "
-        "ClusterQueue onto a pool's ResourceFlavor: the dev, benchmark, or compile pool. Workers "
+        "ClusterQueue onto a pool's ResourceFlavor: the dev, benchmark, or CPU pool. Workers "
         "renew leases, and reports arrive as S3 events.",
     )
     rows = [56, 136, 216]
@@ -668,8 +670,8 @@ def scheduler() -> Canvas:
         rows,
         [
             ("Dev pool", "researchers, integration"),
-            ("Benchmark pool", "model deployment + evaluator"),
-            ("Compile pool", "CPU, no network"),
+            ("Benchmark pool", "model deployments, kernels"),
+            ("CPU pool", "evaluators, static, staging"),
         ],
         strict=True,
     ):

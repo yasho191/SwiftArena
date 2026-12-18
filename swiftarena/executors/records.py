@@ -21,6 +21,21 @@ from swiftarena.records import TaskId, TaskKind
 
 PodName = Literal["researcher", "engine", "evaluator", "kernel", "static", "baseline", "staging"]
 PodClass = Literal["researcher", "trusted", "candidate"]
+# Where a pod runs, beside its class, which decides its network and credentials. Researcher and
+# experiment pods hold accelerators. Evaluator pods hold none: an evaluator that measures an
+# engine runs on its engine's node, on cores the engine doesn't use, and the rest on the CPU pool.
+PodGroup = Literal["researcher", "experiment", "evaluator"]
+GROUPS: Mapping[PodName, PodGroup] = MappingProxyType(
+    {
+        "researcher": "researcher",
+        "engine": "experiment",
+        "kernel": "experiment",
+        "baseline": "experiment",
+        "evaluator": "evaluator",
+        "static": "evaluator",
+        "staging": "evaluator",
+    }
+)
 
 _ENGINE_STAGE: Mapping[PodName, PodClass] = MappingProxyType(
     {"engine": "candidate", "evaluator": "trusted"}
@@ -85,4 +100,14 @@ class TaskSpec(BaseModel):
             raise ValueError(f"pods: a {self.kind} task has the pods {', '.join(expected)}")
         if self.key.epoch < 1:
             raise ValueError("key.epoch: a launched attempt has a lease epoch of 1 or more")
+        for pod, container in self.pods.items():
+            group = GROUPS[pod]
+            if group == "evaluator" and container.devices:
+                raise ValueError(
+                    f"pods.{pod}.devices: {pod} runs on the CPU pool, with no accelerator"
+                )
+            if group != "evaluator" and not container.devices:
+                raise ValueError(
+                    f"pods.{pod}.devices: {pod} runs on a GPU node and needs an accelerator"
+                )
         return self

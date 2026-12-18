@@ -558,8 +558,8 @@ gain, because its explanation goes in the notebook.
 ### Two axes: accuracy and performance {#two-axes}
 
 The evaluators run as benchmark pods. Each engine stage deploys the model in an
-`engine` pod, and a trusted `evaluator` pod on the same node drives the engine
-and measures it. The evaluator service in the control plane holds the hidden data,
+`engine` pod on a GPU node, and a trusted `evaluator` pod on the CPU pool, in
+the engine's availability zone, drives the engine and measures it. The evaluator service in the control plane holds the hidden data,
 asks the scheduler for pods, and turns their reports into verdicts, because
 `attribution` and `confirm` compare reports from different pods. Every measurement belongs to one of two axes, and a candidate is
 `verified` only when both pass.
@@ -617,7 +617,7 @@ a built-in benchmark's prompts exactly is checked in H.4.
 
 | Stage | Question | Trust | Runs on | Ends the experiment when |
 |---|---|---|---|---|
-| `static` | Is the candidate well formed and within its class? | outside | compile pool, CPU, a `trusted` pod that runs no candidate code | the diff doesn't apply, touches a disallowed path, is too large, or calls a library where the class needs a custom kernel |
+| `static` | Is the candidate well formed and within its class? | outside | CPU pool, a `trusted` pod that runs no candidate code | the diff doesn't apply, touches a disallowed path, is too large, or calls a library where the class needs a custom kernel |
 | `correctness` | Does each changed op compute the right values on hidden inputs? | inside | benchmark pool, whole device, a kernel pod with no network | any check in the [correctness protocol](#correctness) fails |
 | `micro` | Is each changed op faster at the shapes the trace produces? | inside | benchmark pool, the same kernel pod as `correctness` | there is no speedup, or the largest gain the profile allows is below the campaign's minimum effect |
 | `integration` | Does the engine with the candidate serve correct output? | outside | dev pool, whole device, an engine pod and its evaluator | batch invariance breaks, the eval's screen drops past the evaluator's `max_drop`, or the engine accepts an unkeyed request. How far served outputs diverge from the baseline's is reported. |
@@ -814,7 +814,7 @@ contract and bound of the op it replaces. It also runs `#print axioms` and
 accepts only Lean's standard axioms and those `native_decide` adds. Lean, not
 the candidate's process, judges the proof, so unlike the numeric tests, a
 passing proof is evidence the candidate can't forge. It runs
-on the compile pool, needs 64 GB of memory, and the build takes about half an
+on the CPU pool, needs 64 GB of memory, and the build takes about half an
 hour ([Lachesis](https://github.com/builtin-pb/lachesis/blob/main/DETAILS.md)).
 
 ### What researchers see {#visibility}
@@ -847,14 +847,15 @@ flowchart LR
     subgraph dp["Data plane: one namespace per team"]
       subgraph dev["Dev pool, GPU"]
         rs["Researcher pods"]
-        integ["integration JobSets<br/>engine and evaluator"]
+        integ["Experiment pods<br/>integration engines"]
       end
       subgraph bench["Benchmark pool, GPU, tainted"]
-        meas["e2e and confirm JobSets<br/>engine and evaluator"]
-        kern["Kernel pods<br/>runner and candidate"]
+        meas["Experiment pods<br/>e2e and confirm engines"]
+        kern["Experiment pods<br/>kernels"]
       end
-      subgraph cpu["Compile pool, CPU"]
-        st["Static pods"]
+      subgraph cpu["CPU pool"]
+        ev["Evaluator pods"]
+        st["Static and staging pods"]
       end
     end
     ddb[("DynamoDB table<br/>campaigns, tasks, sessions")]
@@ -915,7 +916,7 @@ arriving in blob storage mark the experiment's progress. For one engine stage:
 
 1. A researcher submits a candidate through the API. The API hashes the files, stores them under `artifacts/`, and writes the experiment's `record.json` into the campaign's S3 tree.
 2. The scheduler creates the stage's task and renders it as one JobSet with two replicated jobs: `engine`, the model deployment, and `evaluator` ([one JobSet per engine stage](#jobset)). Kueue admits the JobSet as one workload.
-3. The engine pod starts the supervisor on the device. The evaluator pod starts on the same node and runs the stage against the engine: ABBA turns, accuracy evals, AIPerf replays, fidelity probes, and the security gates.
+3. The engine pod starts the supervisor on the device. The evaluator pod starts on the CPU pool, in the engine's zone, and runs the stage against the engine: ABBA turns, accuracy evals, AIPerf replays, fidelity probes, and the security gates.
 4. The evaluator asks the API for a presigned PUT URL for the stage's report key, with its pod-bound token and its lease epoch. It uploads `report.json`, and any large evidence under the evaluators' `evidence/` prefix, with `If-None-Match: *`.
 5. S3 sends an `ObjectCreated` event to an SQS queue. The scheduler receives it, records the report once, marks the task `done`, and deletes the JobSet.
 6. The evaluator service reads the report, turns it into the stage's verdict, and asks for the next stage or finishes the experiment.
@@ -935,7 +936,7 @@ sequenceDiagram
   A->>S: experiment recorded in DynamoDB
   S->>K: one JobSet, engine and evaluator
   K->>E: admit, start the model deployment
-  K->>V: start on the same node
+  K->>V: start on the CPU pool, same zone
   V->>E: baseline and candidate turns, both axes
   V->>A: upload URL for the report key, with the lease epoch
   A-->>V: presigned PUT, valid 15 minutes
@@ -966,11 +967,20 @@ exists.
 | Pod | Class | Task kinds | Where it runs | What runs in it |
 |---|---|---|---|---|
 | engine | `candidate` | `integration`, `e2e`, `confirm`, `aa` | the dev pool for `integration`, the benchmark pool otherwise, on whole GPUs | the supervisor as PID 1, which alternates baseline and candidate engine processes |
-| evaluator | `trusted` | the same | its engine's node, by pod affinity, on CPU cores the engine doesn't use | AIPerf for the evals and the replays, the fidelity probes, the security gates, and the statistics |
+| evaluator | `trusted` | the same | the CPU pool, in its engine's availability zone, by pod affinity on the zone | AIPerf for the evals and the replays, the fidelity probes, the security gates, and the statistics |
 | kernel | `candidate` | `kernel`: `correctness`, then `micro` | the benchmark pool, whole GPUs | the trusted runner and the candidate's child process |
-| static | `trusted` | `static` | the compile pool, CPU | `git apply --check` and the source scans |
-| baseline, staging | `trusted` | `baseline`, `stage-data` | the benchmark pool for `baseline`; the data volume's nodes for `stage-data` | the pinned engine and its profiler; the weight and trace copy |
+| static | `trusted` | `static` | the CPU pool | `git apply --check` and the source scans |
+| baseline, staging | `trusted` | `baseline`, `stage-data` | the benchmark pool for `baseline`; the CPU pool for `stage-data` | the pinned engine and its profiler; the weight and trace copy |
 | researcher | `researcher` | `session` | the dev pool, whole GPUs | the coding agent, inside Strands Box when its flag is on ([Box](#box)) |
+
+Every pod also belongs to one of three groups, which decide where it runs.
+`TaskSpec` refuses a pod whose accelerators don't fit its group:
+
+| Group | Pods | Nodes | Accelerators |
+|---|---|---|---|
+| Researcher pods | researcher | the dev pool | at least one |
+| Experiment pods | engine, kernel, baseline | the dev pool for `integration`, the benchmark pool otherwise | at least one |
+| Evaluator pods | evaluator, static, staging | the CPU pool | none |
 
 A Secret holds at most 1 MiB ([Kubernetes](https://kubernetes.io/docs/concepts/configuration/secret/)),
 so large inputs, such as weights, traces, and references, come from the data
@@ -1247,8 +1257,9 @@ scheduling, beta since v0.14, waits until a target needs more than one node
 ### One JobSet per engine stage {#jobset}
 
 An engine stage's JobSet has two replicated jobs of one pod each. The `engine`
-job is the model deployment. The `evaluator` job measures it from its own pod on
-the same node. The API is `jobset.x-k8s.io/v1alpha2`, and the current release
+job is the model deployment, on a GPU node. The `evaluator` job measures it from
+its own pod on the CPU pool, in the same availability zone, so no evaluator
+competes with an engine for its node's cores, caches, or memory bandwidth. The API is `jobset.x-k8s.io/v1alpha2`, and the current release
 is v0.13.1 ([releases](https://github.com/kubernetes-sigs/jobset/releases)).
 
 ```yaml
@@ -1299,14 +1310,13 @@ spec:
               labels: {swiftarena.dev/task: 3f9c2a7b1e04, swiftarena.dev/role: evaluator}
             spec:
               restartPolicy: Never
-              nodeSelector: {swiftarena.dev/pool: h100-bench}
-              tolerations: [{key: swiftarena.dev/bench, value: "true", effect: NoSchedule}]
+              nodeSelector: {swiftarena.dev/pool: cpu}
               affinity:
                 podAffinity:
                   requiredDuringSchedulingIgnoredDuringExecution:
                     - labelSelector:
                         matchLabels: {swiftarena.dev/task: 3f9c2a7b1e04, swiftarena.dev/role: engine}
-                      topologyKey: kubernetes.io/hostname
+                      topologyKey: topology.kubernetes.io/zone
               containers:
                 - name: evaluator
                   image: <account>.dkr.ecr.<region>.amazonaws.com/swiftarena/evaluator@sha256:<digest>
@@ -1317,8 +1327,9 @@ spec:
 
 - **The evaluator's exit ends the stage.** The success policy completes the JobSet when the evaluator's job completes, and the controller then deletes the engine's job ([success policy example](https://github.com/kubernetes-sigs/jobset/blob/main/site/static/examples/simple/success-policy.yaml)). A failed engine job fails the JobSet, because `maxRestarts` is 0, and a finished JobSet's active jobs are deleted ([failure policy](https://github.com/kubernetes-sigs/jobset/blob/main/site/content/en/docs/tasks/failure_policy.md), [controller](https://github.com/kubernetes-sigs/jobset/blob/main/pkg/controllers/jobset_controller.go)). The evaluator then gets SIGTERM, and it has already seen the control connection drop, so it uploads `engine.lost` in its grace period.
 - **One deadline for both pods.** The JobSet's `activeDeadlineSeconds` fails it and deletes its jobs when the stage runs too long, and the clock doesn't run while Kueue holds the JobSet suspended ([JobSet](https://jobset.sigs.k8s.io/docs/concepts/)).
-- **The evaluator waits for its engine.** Its required pod affinity selects the engine pod of its own task on the same hostname. The evaluator doesn't match its own term, so it stays pending until the engine pod is placed.
-- **The evaluator gets its own cores.** Both pods are Guaranteed, with integer CPU requests, so the static CPU manager gives each one exclusive cores ([noise](#noise)). Only the engine pod requests the bench slot.
+- **The evaluator waits for its engine, in its zone.** Its required pod affinity selects the engine pod of its own task in the same availability zone. The evaluator doesn't match its own term, so it stays pending until the engine pod is placed, then lands on a CPU node in that zone. Kueue admits the JobSet as one workload whose two pod sets take different flavors: the engine's GPU pool and the CPU pool.
+- **No neighbor on the engine's node.** The engine's node runs only its experiment pod, which requests the bench slot. Both pods are Guaranteed, with integer CPU requests, so the static CPU manager gives each one exclusive cores on its own node ([noise](#noise)).
+- **The network hop is measured, not assumed away.** Requests cross one hop inside the zone. The A/A runs that set the noise bar cross the same hop, and each report records the evaluator's round-trip time to its engine (H.3), so jitter shows up in the bar instead of in a gain.
 - **Two NetworkPolicies per task.** One selects the engine pod: no egress, and ingress only from this task's evaluator on the engine port and the control port. The other selects the evaluator: egress only to its engine pod on those ports, to the API, to cluster DNS, and to S3's address ranges on port 443. Both carry an owner reference to the JobSet, so the garbage collector deletes them with it ([garbage collection](https://kubernetes.io/docs/concepts/architecture/garbage-collection/)).
 - **Engine and evaluator are separate jobs, with separate names.** The VPC CNI shares policy rules among pods on one node, in one namespace, whose names match before the last hyphen ([VPC CNI](https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy.html)). The jobs are named `<jobset>-engine-0` and `<jobset>-evaluator-0`, so the two pods never share rules.
 
@@ -1508,7 +1519,7 @@ check what was rendered, not what was meant. A manifest that breaks a rule raise
 egress, no service-account token, a non-root user, a `RuntimeDefault` seccomp
 profile, all capabilities dropped, a read-only root filesystem, and images
 pinned by digest. A kernel pod must also have no ingress. An engine pod must
-come with its two NetworkPolicies, and an evaluator with its affinity to its
+come with its two NetworkPolicies, and an evaluator on the CPU pool with its zone affinity to its
 own engine. No data-plane pod may use a service account that has an AWS role.
 A manifest that breaks a rule raises before anything is created.
 
@@ -2395,7 +2406,8 @@ clusters, MultiKueue across clusters, and engine rewrites as a candidate class.
 | One repository, pruned, with the RL layer tagged as `v0.2-rl` | The core's specs, connector families, sandboxes, and serving gates carry over. Deleting the rest first leaves a smaller base to build on, and the tag keeps it recoverable. |
 | The evaluators ship first, as `swiftarena gate run` | Every other part of the harness depends on the gate's verdicts, and three public reports test demand in weeks. Platform layers that come first would rebuild Hyperloom before learning whether anyone wants a neutral gate. |
 | A stage the candidate can touch can reject but never accept | Kernels patch timers, hide work on other streams, and detect tests. Measuring from outside the engine's process makes those hacks useless for promotion, so in-process stages only need to be cheap filters. |
-| Each engine stage is one JobSet: an engine pod with no egress, and a trusted evaluator pod on the same node | The evaluator measures from outside the engine's pod, so the candidate can't forge a timing or a verdict, and the engine pod still reaches nothing. The control port and presigned uploads leave no shared directory or log channel to forge, and JobSet gives the pair one admission, one deadline, and one success rule. |
+| Each engine stage is one JobSet: an engine pod with no egress, and a trusted evaluator pod on the CPU pool, in the engine's zone | The evaluator measures from outside the engine's pod, so the candidate can't forge a timing or a verdict, and the engine pod still reaches nothing. The control port and presigned uploads leave no shared directory or log channel to forge, and JobSet gives the pair one admission, one deadline, and one success rule. |
+| Evaluator pods on a CPU-only pool, apart from the GPU nodes | An evaluator on its engine's node competes with the engine's CPU scheduler for cores, caches, and memory bandwidth, a noisy neighbor that could move the very latencies it measures. On the CPU pool it adds one network hop inside the zone instead, which the A/A noise bars include, and GPU nodes hold only researcher and experiment pods. |
 | A task completes when its report object for the current epoch exists in S3 | Completion becomes one durable fact that any process can check, instead of a log the scheduler must read before it rotates. Create-only writes and the epoch in the key make duplicates and stale workers harmless, and listing covers lost events. |
 | Baseline and candidate alternate in one engine pod, on one device | Same-model devices differ by up to 22%. A trusted supervisor resets processes, files, and the device between turns, so the candidate can't touch the baseline's turn. |
 | Goals and minimum effects are registered before a campaign starts, and confirmation repeats each win | A campaign tests many candidates, so some would win on noise alone. A fresh repeat on another device removes most of them. |

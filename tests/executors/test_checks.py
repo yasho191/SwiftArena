@@ -1,13 +1,14 @@
 import dataclasses
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from fakes.executors import ScriptedExecutor, well_behaved
+from pydantic import ValidationError
 from records import engine_task, kernel_task
 
 from swiftarena.errors import ManifestError
-from swiftarena.executors import PodFacts, TaskSpec, check_pods
+from swiftarena.executors import GROUPS, PodFacts, PodName, TaskSpec, check_pods
 
 
 def facts(task: TaskSpec, pod: str = "", **broken: Any) -> dict[str, PodFacts]:
@@ -84,3 +85,24 @@ async def test_a_launch_that_fails_its_checks_creates_nothing() -> None:
         await executor.launch(engine_task())
 
     assert executor.world.created == {}
+
+
+def test_every_pod_has_a_group() -> None:
+    assert set(GROUPS) == set(get_args(PodName))
+
+
+@pytest.mark.parametrize(
+    ("pod", "devices", "error"),
+    [
+        ("evaluator", 1, "evaluator runs on the CPU pool, with no accelerator"),
+        ("engine", 0, "engine runs on a GPU node and needs an accelerator"),
+    ],
+    ids=["evaluator-with-gpu", "engine-without-gpu"],
+)
+def test_a_pod_holds_accelerators_only_in_a_gpu_group(pod: str, devices: int, error: str) -> None:
+    task = engine_task()
+    pods: dict[str, dict[str, Any]] = {n: c.model_dump() for n, c in task.pods.items()}
+    pods[pod]["devices"] = devices
+
+    with pytest.raises(ValidationError, match=f"pods.{pod}.devices: {error}"):
+        TaskSpec.model_validate({**task.model_dump(), "pods": pods})

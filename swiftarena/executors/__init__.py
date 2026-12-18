@@ -6,10 +6,20 @@ from swiftarena.executors.base import (
     PodFacts,
     check_pods,
 )
-from swiftarena.executors.records import PODS, Container, PodClass, PodName, TaskSpec, task_name
+from swiftarena.executors.records import (
+    GROUPS,
+    PODS,
+    Container,
+    PodClass,
+    PodGroup,
+    PodName,
+    TaskSpec,
+    task_name,
+)
 
 __all__ = [
     "ENGINE_PORT",
+    "GROUPS",
     "PODS",
     "Container",
     "Executor",
@@ -17,6 +27,7 @@ __all__ = [
     "Phase",
     "PodClass",
     "PodFacts",
+    "PodGroup",
     "PodName",
     "TaskSpec",
     "check_pods",

@@ -65,7 +65,7 @@ sequenceDiagram
   API->>S: one task per stage and target
   S->>K: create a JobSet: model deployment and evaluator
   K->>M: admit, start on a benchmark node, whole GPU
-  K->>E: start on the same node
+  K->>E: start on the CPU pool, same zone
   loop ABBA turns, baseline and candidate
     E->>M: the evaluator's accuracy eval, then the workload
     M-->>E: responses, timed outside the engine
