@@ -17,6 +17,9 @@ from swiftarena.artifacts.records import (
     ReportKey,
     require_audience,
 )
+from swiftarena.artifacts.s3 import (
+    S3ArtifactStore,
+)
 
 __all__ = [
     "CHUNK_BYTES",
@@ -28,6 +31,7 @@ __all__ = [
     "FileArtifactStore",
     "MemoryArtifactStore",
     "ReportKey",
+    "S3ArtifactStore",
     "artifact_key",
     "require_audience",
 ]

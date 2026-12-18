@@ -1773,8 +1773,13 @@ class ArtifactStore(ABC):                            # content-addressed artifac
 `S3ArtifactStore` keeps everything in one bucket under four prefixes:
 `artifacts/` for content-addressed files such as candidates and plugins,
 `campaigns/` and `evaluators/` for the campaign trees, which hold what tasks report ([results](#results)), and
-`weights/` for staged model weights. It calls S3 with its caller's Pod Identity
-role and sends `If-None-Match: *` on every create. `FileArtifactStore` keeps
+`weights/` for staged model weights. It calls S3 through the shared clients in
+`swiftarena.aws`, with its caller's Pod Identity role, and sends
+`If-None-Match: *` on every create. S3 answers 412 when the key exists, and 409
+`ConditionalRequestConflict` while another conditional write to it is in flight,
+which the store retries until S3 decides. A refusal such as 403 is an error,
+never read as a missing object. It passes `ArtifactStoreContract` against AWS
+Emulator. `FileArtifactStore` keeps
 the single-machine path working with no bucket, under the same key layout. It
 writes a temp file, syncs it, and hard-links it into place, as `RunDirectory`
 did. A hard link fails when the name exists
@@ -2329,8 +2334,8 @@ before the platform layers.
 - [ ] Live (GPU): the worked example's campaign, with real numbers replacing the illustrative ones. Perf: tokens and device-hours per verified experiment.
 
 ### H.9 Kubernetes on EKS, JobSet, and Kueue
-- [ ] Files: `swiftarena/executors/kubernetes.py`, `swiftarena/artifacts/s3.py`, the JobSet and Kueue object renderer, NetworkPolicies, token review in the API, the scheduler's SQS consumer, golden manifests, tests.
-- [ ] Change: `KubernetesExecutor` with one JobSet per engine stage and Jobs for the rest, LocalQueues per campaign, flavors and ClusterQueues per pool and work class, priority classes, the bench-slot request, pod-bound tokens, presigned uploads, completion through S3 events and listing, and `S3ArtifactStore`.
+- [ ] Files: `swiftarena/executors/kubernetes.py`, the JobSet and Kueue object renderer, NetworkPolicies, token review in the API, the scheduler's SQS consumer, golden manifests, tests.
+- [ ] Change: `KubernetesExecutor` with one JobSet per engine stage and Jobs for the rest, LocalQueues per campaign, flavors and ClusterQueues per pool and work class, priority classes, the bench-slot request, pod-bound tokens, presigned uploads, and completion through S3 events and listing. `S3ArtifactStore` landed early, with the AWS clients; H.9 adds its upload URLs.
 - [ ] Result: the same campaign runs on a development EKS cluster, queued and preempted by Kueue, and every task completes through its report object. H.10's Terraform later reproduces the cluster.
 - [ ] Unit: golden JobSets, Jobs, NetworkPolicies, and Kueue objects. The scheduler handles eviction without a new attempt. A dropped event is recovered by listing, and a repeated one changes nothing.
 - [ ] Live (EKS, then GPU node): `ExecutorContract` on kind with faked devices, then on EKS with one GPU node. A candidate pod's egress probe fails. An engine pod refuses every pod but its evaluator. A researcher pod's token works on the API and fails on the Kubernetes API. An upload URL fails from outside the VPC. Perf: time from JobSet creation to admission with an idle queue, and from report upload to `done`.
