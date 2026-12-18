@@ -33,6 +33,7 @@ dev = [
     "mypy>=2.4,<3",
     "pytest>=9",
     "pytest-asyncio>=1.0",
+    "import-linter>=2.18,<3",
     "pytest-cov>=7",
     "pyyaml>=6",
     "ruff>=0.17,<0.18",
@@ -73,6 +74,30 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
 strict = true
 python_version = "3.11"
 files = ["swiftarena", "tests", "scripts"]
+
+# The layers, highest first: each imports only the layers below it, at any depth, including
+# imports inside functions and under TYPE_CHECKING. `|` separates siblings that may not import
+# each other; `:` separates siblings that may. scripts/check_code_rules.py also checks that every
+# top-level module is in a layer, and that importing a layer loads nothing above it.
+[tool.importlinter]
+root_package = "swiftarena"
+
+[[tool.importlinter.contracts]]
+name = "Each layer imports only the layers below it"
+type = "layers"
+containers = ["swiftarena"]
+layers = [
+    "api : cli",
+    "worker",
+    "executors",
+    "experiments",
+    "campaigns",
+    "evaluators",
+    "researchers | targets",
+    "artifacts",
+    "records",
+    "components : connectors : errors : types : sandboxes : serving : testing : _version",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

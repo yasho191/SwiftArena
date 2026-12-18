@@ -22,10 +22,17 @@ of them pass:
 ruff check
 ruff format --check
 mypy
+lint-imports
+python scripts/check_code_rules.py
 pytest
 mkdocs build --strict -f docs/mkdocs.yml
 python scripts/check_docs.py
 ```
+
+`lint-imports` and `scripts/check_code_rules.py` hold the code rules in
+[Design](design.md): imports point down the layers, and each package defines
+its models in its `records.py`. A new top-level package needs a layer in
+`[tool.importlinter]` in `pyproject.toml` before the checks pass.
 
 The default `pytest` run never touches the network or a GPU. Tests that need a
 real service carry the `live` marker and run in the Live workflow:

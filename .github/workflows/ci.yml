@@ -25,4 +25,6 @@ jobs:
       - run: ruff check
       - run: ruff format --check
       - run: mypy
+      - run: lint-imports
+      - run: python scripts/check_code_rules.py
       - run: pytest

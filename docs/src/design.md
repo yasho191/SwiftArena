@@ -32,10 +32,15 @@ packages above it. Those packages are ranked, and each imports only packages
 ranked below it: `records`, then `artifacts`, then `researchers` and `targets`,
 then `evaluators`, `campaigns`, `experiments`, `executors`, and the `worker`.
 The entrypoints, `api` and `cli`, sit on top, and nothing imports them. No
-import crosses a layer upward, not even under `TYPE_CHECKING`.
-`tests/test_layering.py` enforces every rule: no file imports a package ranked
-at or above its own, importing a layer loads nothing above it, and every
-top-level module belongs to a layer.
+import crosses a layer upward, not even inside a function or under
+`TYPE_CHECKING`. Two lint checks enforce this. `lint-imports` reads the layers
+from `[tool.importlinter]` in `pyproject.toml` and fails on any import that
+crosses one upward. `scripts/check_code_rules.py` checks that every top-level
+module belongs to a layer and that importing a layer loads nothing above it.
+
+Each package defines its public models in its `records.py`, and the API defines
+its own under `swiftarena/api/models/`. A module that is a layer by itself, such
+as `worker.py`, holds its own. `scripts/check_code_rules.py` enforces this too.
 
 The registry is the one place where the core may name a module above it.
 `BUILTINS` maps registry names, such as `docker_sandbox`, to import-path
