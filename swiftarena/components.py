@@ -9,12 +9,7 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 
 BUILTINS: Mapping[str, str] = MappingProxyType(
     {
-        "compose": "swiftarena.serving.compose:ComposeTarget",
-        "docker_executor": "swiftarena.executors.docker:DockerExecutor",
-        "docker_sandbox": "swiftarena.sandboxes.docker:DockerSandbox",
-        "file_artifact_store": "swiftarena.artifacts.file:FileArtifactStore",
         "import": "swiftarena.components:resolve",
-        "retry_policy": "swiftarena.connectors:RetryPolicy",
         "s3_artifact_store": "swiftarena.artifacts.s3:S3ArtifactStore",
     }
 )

@@ -2,26 +2,16 @@ from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
 from typing import Literal
 
 from swiftarena.components import ComponentSpec
 from swiftarena.errors import ManifestError
-from swiftarena.executors.frame import read_frame
 from swiftarena.executors.records import PINNED_IMAGE, PODS, PodClass, PodName, TaskSpec, task_name
 from swiftarena.records import TaskId
 
 Phase = Literal["absent", "suspended", "pending", "running", "succeeded", "failed"]
 
 ENGINE_PORT = 8000
-API_SOCKET = "/run/swiftarena/api.sock"
-SOCKET_NAME = "api.sock"
-TASK_FILE = "/task/task.json"
-
-
-def socket_directory(run_dir: Path, task: TaskSpec, pod: str) -> Path:
-    """The host directory that holds one pod's task socket and is mounted into that pod alone."""
-    return run_dir / task.name / pod
 
 
 @dataclass(frozen=True)
@@ -77,13 +67,6 @@ class Executor(ABC):
 
     async def observe(self, task: TaskId, attempt: int) -> Observation:
         return await self._status(task_name(task, attempt))
-
-    async def runner_report(self, task: TaskId, attempt: int) -> bytes:
-        """A kernel pod's report, from the one framed line in its log, checked."""
-        log = b"".join(
-            [chunk async for chunk in self._read_log(task_name(task, attempt), "kernel", False)]
-        )
-        return read_frame(log)
 
     def logs(
         self, task: TaskId, attempt: int, container: str, *, follow: bool

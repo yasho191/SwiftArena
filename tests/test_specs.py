@@ -1,31 +1,40 @@
 import pytest
-from fakes.sandbox import ScriptedResult, ScriptedSandbox
-from fakes.serving import ScriptedTarget
 
-from swiftarena.components import BUILTINS, Component, ComponentSpec, build, import_path, resolve
-from swiftarena.connectors import RetryPolicy
-from swiftarena.sandboxes import DockerSandbox
-from swiftarena.serving import ComposeTarget
+from swiftarena.artifacts import S3ArtifactStore
+from swiftarena.components import (
+    BUILTINS,
+    ComponentSpec,
+    build,
+    import_path,
+    resolve,
+    spec_of,
+)
 
-PASSES = ScriptedResult(stdout="ok\n")
-
-BUILT_INS: list[Component] = [
-    RetryPolicy(max_attempts=2, base_delay=0.5, max_delay=4),
-    DockerSandbox(max_sessions=2, retry=RetryPolicy(max_attempts=1)),
-    ScriptedSandbox(
-        [PASSES, ScriptedResult(exit_code=1, seconds=0.5)], retry=RetryPolicy(max_attempts=2)
-    ),
-    ComposeTarget(port=9000, ready_timeout=60),
-    ScriptedTarget(api_key_env=None, reply='{"answer": 5}', latency=0.1),
-]
+STORE = S3ArtifactStore("swiftarena", aws={"region": "us-east-1"}, max_bytes=1024)
 
 
-@pytest.mark.parametrize("component", BUILT_INS, ids=lambda c: type(c).__name__)
-def test_build_round_trips_every_built_in_component(component: Component) -> None:
-    rebuilt = build(component.spec())
+class Tuned:
+    """A component with a parameter, which its fingerprint covers, and a runtime setting."""
 
-    assert type(rebuilt) is type(component)
-    assert rebuilt.spec() == component.spec()
+    def __init__(self, block: int, *, workers: int = 1) -> None:
+        self.block, self.workers = block, workers
+
+    def spec(self) -> ComponentSpec:
+        return spec_of(self, runtime={"workers": self.workers}, block=self.block)
+
+
+def test_build_round_trips_a_registered_component() -> None:
+    rebuilt = build(STORE.spec())
+
+    assert type(rebuilt) is S3ArtifactStore
+    assert rebuilt.spec() == STORE.spec()
+
+
+def test_build_round_trips_a_component_by_import_path() -> None:
+    rebuilt = build(Tuned(64, workers=4).spec())
+
+    assert isinstance(rebuilt, Tuned)
+    assert (rebuilt.block, rebuilt.workers) == (64, 4)
 
 
 @pytest.mark.parametrize("name", sorted(BUILTINS))
@@ -78,32 +87,19 @@ def test_fingerprint_leaves_out_runtime_at_every_level() -> None:
     assert spec(1) != spec(2)
 
 
-@pytest.mark.parametrize(
-    ("before", "after"),
-    [
-        (ComposeTarget(), ComposeTarget(ready_timeout=5)),
-        (ScriptedTarget(), ScriptedTarget(latency=2)),
-        (ScriptedSandbox([PASSES]), ScriptedSandbox([PASSES], max_sessions=8)),
-        (ScriptedSandbox([PASSES]), ScriptedSandbox([PASSES], retry=RetryPolicy(max_attempts=1))),
-    ],
-    ids=["ready-timeout", "latency", "max-sessions", "retry"],
-)
-def test_runtime_settings_keep_the_fingerprint(before: Component, after: Component) -> None:
-    assert after.spec() != before.spec()
-    assert after.spec().fingerprint() == before.spec().fingerprint()
+def test_a_runtime_setting_keeps_the_fingerprint() -> None:
+    before, after = Tuned(64).spec(), Tuned(64, workers=8).spec()
+
+    assert after != before
+    assert after.fingerprint() == before.fingerprint()
 
 
 def test_a_changed_parameter_changes_the_fingerprint() -> None:
-    four = ScriptedTarget(reply='{"answer": 4}').spec()
-    five = ScriptedTarget(reply='{"answer": 5}').spec()
-
-    assert five.fingerprint() != four.fingerprint()
+    assert Tuned(64).spec().fingerprint() != Tuned(128).spec().fingerprint()
 
 
 def test_registry_only_builds_a_registry_name() -> None:
-    policy = RetryPolicy(max_attempts=2, base_delay=0.5, max_delay=4)
-
-    assert build(policy.spec(), registry_only=True).spec() == policy.spec()
+    assert build(STORE.spec(), registry_only=True).spec() == STORE.spec()
 
 
 def test_registry_only_refuses_an_import_path() -> None:
@@ -120,7 +116,7 @@ def test_registry_only_refuses_the_import_entry() -> None:
 
 def test_registry_only_refuses_an_import_path_nested_in_params() -> None:
     nested = ComponentSpec(type=f"{__name__}:Thing", params={"size": 3})
-    spec = ComponentSpec(type="retry_policy", params={"jitter": [nested.model_dump()]})
+    spec = ComponentSpec(type="s3_artifact_store", params={"bucket": [nested.model_dump()]})
 
     with pytest.raises(ValueError, match=f"'{__name__}:Thing' is not a registry name"):
         build(spec, registry_only=True)

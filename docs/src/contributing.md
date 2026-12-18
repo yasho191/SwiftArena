@@ -42,18 +42,15 @@ use; CI runs them in their own job:
 pytest -m emulator
 ```
 
-Tests that need a real service, such as a GPU, carry the `live` marker and run
-in the Live workflow:
-
-```bash
-pytest -m live tests/sandboxes
-```
+The platform's end-to-end tests run on a real EKS cluster, in an AWS account you
+choose, from `scripts/e2e/` (H.9). The account, the profile, the region, and the
+cluster come from your environment, never from a file in the repository.
 
 ## Add a connector
 
-A sandbox or deploy target is one class that fills in its family's
-hooks, plus a test module that subclasses the family's contract suite.
-[Writing a connector](connectors.md) has a runnable skeleton for each family.
+A connector is one class that fills in its family's hooks, plus a test module
+that subclasses the family's contract suite in `tests/contracts/`.
+[Adding an integration](design.md#adding-an-integration) lists the steps.
 
 ## Keep the docs in sync
 
@@ -75,6 +72,6 @@ request. CI fails it otherwise:
 ## Plan before you build
 
 Larger changes start as a roadmap entry: the files, the change, the result, and
-its unit, live, and performance checks. See the
+its unit, end-to-end, and performance checks. See the
 [harness roadmap](harness.md#roadmap) for the format, and open an issue to
 discuss an entry before you write the code.

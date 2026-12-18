@@ -12,14 +12,14 @@ MakeExecutor = Callable[[], Executor]
 Run = Callable[[Executor, TaskSpec], Awaitable[Observation]]
 Attempts = Callable[[TaskSpec], Awaitable[int]]
 
-RUNNER_REPORT = b'{"verdict": "pass", "rule": null}'
+KERNEL_LOG = b"kernel done\n"
 
 
 class ExecutorContract:
     """Behavior every `Executor` keeps on its backend; subclass it and override the fixtures.
 
-    `kernel_task` must print `frame_report(RUNNER_REPORT)` from its kernel pod and exit 0, and
-    `engine_task`'s evaluator must exit 0. Mark a subclass on a real backend `live`.
+    `kernel_task`'s kernel pod must print `KERNEL_LOG` and exit 0, and `engine_task`'s
+    evaluator must exit 0.
     """
 
     @pytest.fixture
@@ -82,16 +82,17 @@ class ExecutorContract:
         finally:
             await executor.delete(engine_task.key.task, engine_task.attempt)
 
-    async def test_a_runner_line_is_readable_after_the_kernel_pod_ends(
+    async def test_a_pods_log_is_readable_after_the_pod_ends(
         self, connector: MakeExecutor, kernel_task: TaskSpec, run: Run
     ) -> None:
         executor = connector()
         try:
             await run(executor, kernel_task)
-
-            assert await connector().runner_report(kernel_task.key.task, kernel_task.attempt) == (
-                RUNNER_REPORT
+            logs = connector().logs(
+                kernel_task.key.task, kernel_task.attempt, "kernel", follow=False
             )
+
+            assert KERNEL_LOG in b"".join([chunk async for chunk in logs])
         finally:
             await executor.delete(kernel_task.key.task, kernel_task.attempt)
 

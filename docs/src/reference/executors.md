@@ -1,17 +1,9 @@
-# Executors and workers
+# Executors
 
-Executors launch a task's pods and check every rendered manifest first. The
-worker is what each pod runs, and the `swiftarena` command starts it.
+An executor launches a task's pods, and checks every rendered manifest against
+the rules of each pod's class before anything is created. The Kubernetes
+executor comes in H.9.
 
 ::: swiftarena.executors.records
 
 ::: swiftarena.executors.base
-
-::: swiftarena.executors.docker
-
-::: swiftarena.executors.frame
-
-
-::: swiftarena.worker
-
-::: swiftarena.cli

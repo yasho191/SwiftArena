@@ -46,7 +46,7 @@ verifies each one end to end, and moves verified wins toward production.
 
     An API, UI, scheduler, evaluator service, and model gateway decide what runs. Model
     deployments and evaluators on Amazon EKS run it, and reports land in S3.
-    The API, the Docker executor, and the S3 store are built; the rest is being
+    The API, the manifest checks, and the S3 store are built; the rest is being
     built.
 
     [:octicons-arrow-right-24: Architecture](architecture.md)
@@ -81,14 +81,15 @@ verifies each one end to end, and moves verified wins toward production.
 
     [:octicons-arrow-right-24: Two axes](harness.md#two-axes)
 
--   :material-server:{ .lg .middle } **Sandboxes and serving**
+-   :material-kubernetes:{ .lg .middle } **Kubernetes-native**
 
     ---
 
-    Agent-written code runs with no network in Docker, and open models are
-    served privately behind auth, probe, and benchmark gates. Ships today.
+    Every task runs as pods on Amazon EKS, inside a VPC whose AWS services are
+    reached only through VPC endpoints. Candidate code runs in pods with no
+    network at all.
 
-    [:octicons-arrow-right-24: Serving open models](guides/serving.md)
+    [:octicons-arrow-right-24: Security](harness.md#security)
 
 </div>
 
@@ -100,4 +101,4 @@ verifies each one end to end, and moves verified wins toward production.
 
 - New here: [Installation](getting-started/installation.md), then the [Quickstart](getting-started/quickstart.md).
 - Where it is going: the [Harness design](harness.md) and its [roadmap](harness.md#roadmap).
-- How it fits together: the [Architecture](architecture.md) in diagrams, and [Design](design.md) for the core's interfaces and decisions.
+- How it fits together: the [Architecture](architecture.md) in diagrams, and [Design](design.md) for the package's interfaces and decisions.

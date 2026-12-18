@@ -18,9 +18,8 @@ It runs on AWS as two planes, on Amazon EKS:
   that meters the researchers' Amazon Bedrock calls. State lives in DynamoDB,
   and every report lands in Amazon S3.
 - **The data plane** deploys each candidate as a model on EC2 GPU instances
-  first, then Trainium 2, and an evaluator benchmarks it on the campaign's
-  datasets. Every campaign selects its datasets, and generic optimizations get
-  a default set.
+  first, then Trainium 2, and an evaluator pod measures it against the
+  unchanged baseline, by the rules of the evaluator the campaign names.
 
 A campaign fixes the model, the goal, the workload, the hardware, and the
 budget. You bring the researchers: coding agents such as Claude Code or Codex,
@@ -29,20 +28,13 @@ platform orchestrates the rest, from sessions on devices and metered model
 calls to verification and the leaderboard. Researchers collaborate through a
 shared notebook, experiment lineage, and a leaderboard of verified results.
 
-SwiftArena is under construction. The
-[architecture](https://yasho191.github.io/SwiftArena/architecture/) shows the
-target design, and the [harness design](https://yasho191.github.io/SwiftArena/harness/)
-holds its interfaces and roadmap. What works today is the core the harness
-builds on, and the harness's first layer:
+SwiftArena is under construction, and Kubernetes-native: every task runs as
+pods on Amazon EKS, inside a VPC whose AWS services are reached only through VPC
+endpoints. The [architecture](https://yasho191.github.io/SwiftArena/architecture/)
+shows the target design, and the
+[harness design](https://yasho191.github.io/SwiftArena/harness/) holds its
+interfaces and roadmap. What works today:
 
-- Untrusted code in `DockerSandbox`, with no network, a read-only root, and
-  CPU, memory, and time limits, on a local Docker host or one you reach over
-  SSH.
-- Open models served with `ComposeTarget` on your own machine, published on
-  `127.0.0.1` only. A deploy passes three gates before anything calls it: an
-  anonymous request is refused, a keyed structured call works, and an
-  [AIPerf](https://github.com/ai-dynamo/aiperf) benchmark meets the entry's
-  recorded baseline.
 - Campaign records in `swiftarena.campaigns`. `load_campaign` parses a
   `campaign.yaml` into frozen, typed records or names the field that is wrong.
   Campaigns and candidates are fingerprinted, a started campaign refuses a
@@ -53,94 +45,69 @@ builds on, and the harness's first layer:
 - The HTTP API in `swiftarena.api`, on FastAPI: campaign and evaluator routes
   with a committed OpenAPI contract, problem details for every error, revision
   checks, and idempotent creates. Its storage is in memory until H.7.
-- `DockerExecutor` in `swiftarena.executors`, which runs a task's engine and
-  evaluator containers on one GPU machine on an internal network of their own,
-  after checking every rendered container against the pod rules.
-- Artifact stores in `swiftarena.artifacts`, in a directory or an S3 bucket,
-  with create-only writes and digest checks on read; and shared boto3 clients
-  for S3, DynamoDB, SQS, and Bedrock Runtime in `swiftarena.aws`, tested against
+- The executor family in `swiftarena.executors`: a task's pods, and the checks
+  every rendered manifest passes before anything is created. The Kubernetes
+  executor comes in H.9.
+- `S3ArtifactStore` in `swiftarena.artifacts`, with create-only writes and
+  digest checks on read, and shared boto3 clients for S3, DynamoDB, SQS, and
+  Bedrock Runtime in `swiftarena.aws`, tested against
   [AWS Emulator](https://github.com/aws/aws-emulator).
 <!-- --8<-- [end:intro] -->
 
 ## Install
 
-SwiftArena needs Python 3.11 or later. Install it from the repository:
+SwiftArena needs Python 3.11 or later. Install it from the repository with the
+`harness` extra, which adds the API, the AWS clients, and `campaign.yaml`
+loading:
 
 ```bash
-pip install "swiftarena @ git+https://github.com/yasho191/SwiftArena"
-```
-
-Serving needs the `serving` extra. It adds PyYAML, which reads
-`infra/models.yaml`, and AIPerf, which runs the bench gate:
-
-```bash
-pip install "swiftarena[serving] @ git+https://github.com/yasho191/SwiftArena"
+pip install "swiftarena[harness] @ git+https://github.com/yasho191/SwiftArena"
 ```
 
 ## Quickstart
 
 <!-- --8<-- [start:quickstart] -->
-This script runs a check on a candidate's code in a Docker sandbox. It writes a
-solution and a test under `/workspace`, runs the test with no network, and
-prints the exit code and the output. Start Docker first.
+A campaign is a `campaign.yaml`. This script writes one and loads it, and
+`load_campaign` either returns typed records or names the field that is wrong:
 
-```python live
-import asyncio
+```python
+from pathlib import Path
 
-from swiftarena import DockerSandbox, Job, Limits
+from swiftarena.campaigns import load_campaign
 
-PYTHON = "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"
-files = {
-    "solution.py": b"def add(a, b):\n    return a + b\n",
-    "check.py": b"from solution import add\n\nassert add(2, 2) == 4\nprint('ok')\n",
-}
-job = Job(PYTHON, ["python", "check.py"], files=files, limits=Limits(timeout_s=30))
-
-sandbox = DockerSandbox()
-result = asyncio.run(sandbox.run(job))
-print(result.exit_code, result.stdout, result.timed_out)
+Path("campaign.yaml").write_text(
+    """\
+team: inference
+name: llama8b-chat
+model: {repo: meta-llama/Llama-3.1-8B-Instruct, revision: a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4a1b2c3d4}
+goal: {kind: latency, slos: {ttft_p99_ms: 500, itl_p99_ms: 50}}
+workload: {input_tokens: 1024, output_tokens: 256}
+hardware: {accelerator: H100, instance: p5.48xlarge, usd_per_hour: "6.88"}
+engine:
+  kind: vllm
+  image: "vllm/vllm-openai:v0.35.0@sha256:abababababababababababababababababababababababababababababababab"
+budget: {device_hours: 40}
+""",
+    encoding="utf-8",
+)
+campaign = load_campaign("campaign.yaml")
+print(campaign.goal.kind, campaign.hardware.label, campaign.evaluator)
 ```
-
-The output shows that the check passed and finished before its deadline:
 
 ```text
-0 b'ok\n' False
+latency h100 default
 ```
 
-`DockerSandbox()` reaches the local daemon. `DockerSandbox("ssh://builder@gpu-host")`
-runs the same job on a host you reach over SSH.
-
-`DockerSandbox` runs the job in a fresh container with `--network none`, as a
-non-root user, and removes the container when the job ends. The first run
-pulls the image, which is pinned by digest, so every later run uses the same
-image.
+It names the default evaluator, GSM8K within 2 points and a gain of at least
+3%. The [harness design](https://yasho191.github.io/SwiftArena/harness/) shows
+a campaign's whole lifecycle.
 <!-- --8<-- [end:quickstart] -->
-
-## Serving
-
-`ComposeTarget` serves an entry of `infra/models.yaml` with Docker Compose, and
-`deploy` returns its `Endpoint` only after three gates pass in order:
-
-1. **anonymous**: a keyed engine refuses `GET /models` and
-   `POST /chat/completions` without the key, and a keyless one must be on a
-   loopback address.
-2. **contract**: `probe` asks for a `ProbeReply` under a strict JSON schema, and
-   the reply must fit it and report its output tokens.
-3. **bench**: `bench` runs a fixed AIPerf workload, 8 streamed requests of 64
-   prompt tokens and 128 output tokens at a concurrency of 4. Every request
-   must succeed, and the output tokens per second must reach 80% of the entry's
-   `baseline_tokens_per_s`.
-
-A failed gate raises `GateError`, which names the gate, and tears the deploy
-down. AIPerf gets the endpoint's key through its environment, so the key is in
-no file and on no command line.
 
 ## Learn more
 
-- [Harness design](https://yasho191.github.io/SwiftArena/harness/): the evaluators and platform being built, and its roadmap.
-- [Architecture](https://yasho191.github.io/SwiftArena/architecture/): the core in diagrams.
-- [Design](https://yasho191.github.io/SwiftArena/design/): the core's interfaces, types, and decisions.
-- [Connectors](https://yasho191.github.io/SwiftArena/connectors/): add a sandbox or deploy target.
+- [Harness design](https://yasho191.github.io/SwiftArena/harness/): the evaluators and the platform being built, and its roadmap.
+- [Architecture](https://yasho191.github.io/SwiftArena/architecture/): the platform in diagrams.
+- [Design](https://yasho191.github.io/SwiftArena/design/): the package's interfaces, layers, and decisions.
 - [API reference](https://yasho191.github.io/SwiftArena/reference/): generated from the code.
 
 ## License

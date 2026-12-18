@@ -4,4 +4,3 @@
 
 ::: swiftarena.components
 
-::: swiftarena.connectors

@@ -1,13 +1,13 @@
 # Quickstart
 
-Run a check on a candidate's code in a sandbox, offline first, then on Docker.
-You need SwiftArena [installed](installation.md).
+Write a campaign and load it. You need SwiftArena [installed](installation.md)
+with the `harness` extra.
 
-## Run a check in a sandbox
+## Load a campaign
 
 --8<-- "README.md:quickstart"
 
 ## Next steps
 
-- [Sandboxes](../guides/sandboxes.md): limits, timeouts, warm sessions, and errors.
-- [Serving open models](../guides/serving.md): deploy vLLM or Ollama behind three gates.
+- [Harness design](../harness.md): how a campaign runs, from its baseline to verified wins.
+- [Architecture](../architecture.md): the platform on Amazon EKS, in diagrams.

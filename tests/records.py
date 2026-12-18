@@ -79,17 +79,3 @@ def kernel_task() -> TaskSpec:
         },
         deadline_s=600,
     )
-
-
-def golden_tasks() -> dict[str, TaskSpec]:
-    """The tasks whose DockerExecutor manifests are golden files."""
-    engine = engine_task()
-    pods = dict(engine.pods)
-    pods["engine"] = pods["engine"].model_copy(
-        update={
-            "data": {"/data/model": "weights/qwen3-0.6b"},
-            "shm_mb": 8192,
-            "env": {"HF_HUB_OFFLINE": "1"},
-        }
-    )
-    return {"aa": engine.model_copy(update={"pods": pods}), "kernel": kernel_task()}

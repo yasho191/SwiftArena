@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "swiftarena"
 dynamic = ["version"]
-description = "A self-hostable referee for AI-proposed inference optimizations, under construction: a no-network sandbox and gated serving."
+description = "A Kubernetes-native harness that verifies AI-proposed inference optimizations, under construction."
 readme = "README.md"
 license = "Apache-2.0"
 authors = [
@@ -20,21 +20,16 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Typing :: Typed",
 ]
-dependencies = [
-    "httpx2>=2.18,<3",
-    "pydantic>=2.7,<3",
-]
-
-[project.scripts]
-swiftarena = "swiftarena.cli:main"
+dependencies = ["pydantic>=2.7,<3"]
 
 [project.optional-dependencies]
 dev = [
+    # The API and AWS Emulator tests' HTTP client.
+    "httpx2>=2.18,<3",
     "mypy>=2.4,<3",
     "pytest>=9",
     "pytest-asyncio>=1.0",
-    # 2.7 and later need rich>=14.2, which conflicts with aiperf 0.15's rich~=14.1 in the serving extra.
-    "import-linter>=2.6,<2.7",
+    "import-linter>=2.18,<3",
     "pytest-cov>=7",
     "pyyaml>=6",
     "ruff>=0.17,<0.18",
@@ -52,7 +47,6 @@ harness = [
     "pyyaml>=6",
     "uvicorn>=0.58,<0.59",
 ]
-serving = ["aiperf>=0.15,<0.16", "pyyaml>=6"]
 
 [project.urls]
 Homepage = "https://github.com/yasho191/SwiftArena"
@@ -94,8 +88,7 @@ name = "Each layer imports only the layers below it"
 type = "layers"
 containers = ["swiftarena"]
 layers = [
-    "api : cli",
-    "worker",
+    "api",
     "executors",
     "experiments",
     "campaigns",
@@ -104,18 +97,13 @@ layers = [
     "artifacts",
     "aws",
     "records",
-    "components : connectors : errors : sandboxes : serving : _version",
+    "components : errors : _version",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-# AIPerf, in the serving extra, pulls in Dash, whose pytest plugin fails to load under pytest 9.
-addopts = ["--strict-markers", "--strict-config", "-m", "not live and not emulator", "-p", "no:dash"]
-markers = [
-    "live: needs a real external service such as Docker; run with `pytest -m live`",
-    "gpu: needs an NVIDIA GPU and the NVIDIA Container Toolkit, on top of `live`",
-    "emulator: runs against AWS Emulator in Docker; run with `pytest -m emulator`",
-]
+addopts = ["--strict-markers", "--strict-config", "-m", "not emulator"]
+markers = ["emulator: runs against AWS Emulator in Docker; run with `pytest -m emulator`"]
 filterwarnings = ["error"]

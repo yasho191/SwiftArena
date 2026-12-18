@@ -1,3 +1,0 @@
-# Serving
-
-::: swiftarena.serving

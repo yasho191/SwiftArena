@@ -7,8 +7,7 @@ as functions, so they are not checked. File names such as `README.md` are not na
 
 A checked name exists when its first part is in `swiftarena.__all__`, is a public attribute of
 a `swiftarena` module or of a test helper in `tests/contracts/` or `tests/fakes/`, is a
-builtin, or is the key variable of a serving engine, and each later part is an attribute or
-field of the part before it.
+builtin, and each later part is an attribute or field of the part before it.
 
 A name that doesn't exist passes only when its line, or the nearest heading above it, names a
 step of the harness roadmap, such as "H.1".
@@ -27,7 +26,6 @@ from pathlib import Path
 from pydantic import BaseModel
 
 import swiftarena
-from swiftarena.serving.compose import ENGINES
 
 ROOT = Path(__file__).parent.parent
 # The contract suites and fakes the docs describe live in the tests, as top-level packages.
@@ -51,7 +49,6 @@ def code_names() -> dict[str, object]:
     for module in modules:
         names.update({name: value for name, value in vars(module).items() if name[0] != "_"})
     names.update({name: getattr(swiftarena, name) for name in swiftarena.__all__})
-    names.update({e.api_key_env: e for e in ENGINES.values() if e.api_key_env})
     names["swiftarena"] = swiftarena
     return names
 

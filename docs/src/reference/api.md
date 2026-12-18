@@ -2,7 +2,7 @@
 
 `swiftarena.api` is the layer above the harness: the harness never imports it,
 and the core imports neither. It serves the campaign and evaluator routes, for
-people and clients, and the task routes, for a task's trusted pods.
+people and clients.
 
 The contract is the generated OpenAPI schema, committed as
 [`openapi.json`](openapi.json). A test fails when the API changes without it, so
@@ -41,6 +41,4 @@ change under it.
 
 ::: swiftarena.api.routes.evaluators
 
-::: swiftarena.api.routes.tasks
 
-::: swiftarena.api.sockets
