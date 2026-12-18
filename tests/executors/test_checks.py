@@ -38,7 +38,11 @@ def test_well_behaved_pods_pass() -> None:
         ("experiment", {"privileged": True}, "experiment: is privileged"),
         ("experiment", {"capabilities_dropped": False}, "experiment: keeps Linux capabilities"),
         ("experiment", {"no_new_privileges": False}, "experiment: may gain privileges"),
-        ("experiment", {"seccomp": "unconfined"}, "experiment: runs without a seccomp profile"),
+        (
+            "experiment",
+            {"seccomp": "Localhost"},
+            "experiment: runs under the Localhost seccomp profile",
+        ),
         ("experiment", {"read_only_root": False}, "experiment: has a writable root filesystem"),
         ("experiment", {"devices": 2}, "experiment: gets 2 devices, not 1"),
         (

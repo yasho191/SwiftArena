@@ -1,11 +1,13 @@
 """What an executor launches: one attempt of a task, its pods, and each pod's container."""
 
+import ipaddress
 import re
 from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Annotated, Literal, Self
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -112,6 +114,17 @@ class TaskSpec(BaseModel):
         return self
 
 
+def _cidr(value: str) -> str:
+    """A CIDR as the Kubernetes API takes it: the network address and its prefix length."""
+    return str(ipaddress.ip_network(value, strict=True))
+
+
+# A Kubernetes object name (an RFC 1123 label), a label value, and a CIDR block.
+Name = Annotated[str, Field(pattern=r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]
+LabelValue = Annotated[str, Field(pattern=r"^[A-Za-z0-9]([-_.A-Za-z0-9]{0,61}[A-Za-z0-9])?$")]
+Cidr = Annotated[str, AfterValidator(_cidr)]
+
+
 class KubernetesConfig(BaseModel):
     """Where the Kubernetes executor puts a task's pods, and what their policies may reach.
 
@@ -122,20 +135,20 @@ class KubernetesConfig(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    namespace: str = Field(pattern=r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
-    dev_pool: str = "dev"
-    bench_pool: str = "bench"
-    cpu_pool: str = "cpu"
-    queue: str = Field(default="sa-campaigns", description="The Kueue LocalQueue tasks join.")
-    control_namespace: str = "swiftarena-system"
+    namespace: Name
+    dev_pool: LabelValue = "dev"
+    bench_pool: LabelValue = "bench"
+    cpu_pool: LabelValue = "cpu"
+    queue: Name = Field(default="sa-campaigns", description="The Kueue LocalQueue tasks join.")
+    control_namespace: Name = "swiftarena-system"
     api_labels: dict[str, str] = {"app.kubernetes.io/name": "swiftarena-api"}
     gateway_labels: dict[str, str] = {"app.kubernetes.io/name": "swiftarena-gateway"}
     api_port: PositiveInt = 8000
     gateway_port: PositiveInt = 8080
-    s3_cidrs: list[str] = Field(min_length=1, description="The region's S3 prefix list.")
-    staging_cidrs: list[str] = Field(
+    s3_cidrs: list[Cidr] = Field(min_length=1, description="The region's S3 prefix list.")
+    staging_cidrs: list[Cidr] = Field(
         default_factory=list, description="The staging proxy's addresses, the one way out."
     )
-    task_service_account: str = "swiftarena-task"
-    staging_service_account: str = "swiftarena-staging"
-    data_claim: str = "swiftarena-data"
+    task_service_account: Name = "swiftarena-task"
+    staging_service_account: Name = "swiftarena-staging"
+    data_claim: Name = "swiftarena-data"

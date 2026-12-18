@@ -130,8 +130,8 @@ def _broken(task: TaskSpec, pod: PodName, pod_class: PodClass, facts: PodFacts) 
         problems.append("keeps Linux capabilities")
     if not facts.no_new_privileges:
         problems.append("may gain privileges")
-    if facts.seccomp.lower() == "unconfined":
-        problems.append("runs without a seccomp profile")
+    if facts.seccomp != "RuntimeDefault":
+        problems.append(f"runs under the {facts.seccomp} seccomp profile, not RuntimeDefault")
     if facts.kubernetes_token:
         problems.append("holds a Kubernetes API token")
     if facts.aws_role and pod != "staging":

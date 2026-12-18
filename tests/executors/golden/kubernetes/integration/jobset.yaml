@@ -9,6 +9,7 @@ metadata:
     kueue.x-k8s.io/queue-name: sa-campaigns
 spec:
   suspend: true
+  activeDeadlineSeconds: 600
   successPolicy:
     operator: All
     targetReplicatedJobs:

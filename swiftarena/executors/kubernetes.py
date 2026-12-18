@@ -11,6 +11,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from swiftarena.errors import ManifestError
 from swiftarena.executors.base import CONTROL_PORT, ENGINE_PORT, PodFacts
 from swiftarena.executors.records import (
     GROUPS,
@@ -56,31 +57,71 @@ def render(task: TaskSpec, config: KubernetesConfig) -> dict[str, str]:
 
 
 def pod_facts(manifests: Mapping[str, str], config: KubernetesConfig) -> dict[str, PodFacts]:
-    """Each pod's facts, read from the workload's pod templates and the pod's NetworkPolicy."""
+    """Each pod's facts, read from the workload's pod templates and every NetworkPolicy that
+    selects it, as Kubernetes combines them.
+
+    The reading is closed: a document of another kind or namespace, a second workload or a
+    second template for one pod, and any pod field, container field, volume, or policy shape
+    it doesn't understand raise `ManifestError`, rather than pass unread.
+    """
     import yaml
 
     docs = [yaml.safe_load(text) for text in manifests.values()]
-    templates = {
-        template["metadata"]["labels"][ROLE_LABEL]: template
-        for doc in docs
-        for template in _templates(doc)
-    }
-    policies = {
-        doc["spec"]["podSelector"]["matchLabels"][ROLE_LABEL]: doc
-        for doc in docs
-        if doc.get("kind") == "NetworkPolicy"
-    }
+    for doc in docs:
+        if doc.get("kind") not in _KINDS:
+            raise ManifestError(f"a {doc.get('kind')!r} is not a manifest a task may hold")
+        if doc.get("metadata", {}).get("namespace") != config.namespace:
+            raise ManifestError(
+                f"{doc['kind']} {doc['metadata'].get('name')!r} is outside {config.namespace}"
+            )
+    workloads = [doc for doc in docs if doc["kind"] in {"JobSet", "Job"}]
+    if len(workloads) != 1:
+        raise ManifestError(f"a task holds one JobSet or Job, not {len(workloads)}")
+    (workload,) = workloads
+    templates: dict[str, dict[str, Any]] = {}
+    for template in _templates(workload):
+        role = template["metadata"]["labels"][ROLE_LABEL]
+        if role in templates:
+            raise ManifestError(f"{role}: the workload holds two templates for it")
+        templates[role] = template
+    policies = [doc for doc in docs if doc["kind"] == "NetworkPolicy"]
+    name = workload["metadata"]["name"]
     return {
-        role: _facts(template, policies.get(role), config) for role, template in templates.items()
+        role: _facts(role, name, template, policies, config) for role, template in templates.items()
     }
+
+
+_KINDS = frozenset({"JobSet", "Job", "Secret", "NetworkPolicy"})
+_POD_FIELDS = frozenset(
+    {
+        "restartPolicy",
+        "automountServiceAccountToken",
+        "enableServiceLinks",
+        "serviceAccountName",
+        "securityContext",
+        "nodeSelector",
+        "containers",
+        "volumes",
+        "tolerations",
+        "affinity",
+    }
+)
+_CONTAINER_FIELDS = frozenset(
+    {"name", "image", "args", "env", "resources", "securityContext", "volumeMounts"}
+)
+# Only candidate pods run code that isn't the platform's; DNS can carry data out, so they get none.
+_CANDIDATES = frozenset(
+    pod for pods in PODS.values() for pod, pod_class in pods.items() if pod_class == "candidate"
+)
 
 
 def _templates(doc: dict[str, Any]) -> list[dict[str, Any]]:
-    if doc.get("kind") == "JobSet":
-        return [job["template"]["spec"]["template"] for job in doc["spec"]["replicatedJobs"]]
-    if doc.get("kind") == "Job":
-        return [doc["spec"]["template"]]
-    return []
+    if doc["kind"] == "JobSet":
+        jobs = doc["spec"]["replicatedJobs"]
+        if any(job.get("replicas", 1) != 1 for job in jobs):
+            raise ManifestError("every replicated job runs one pod")
+        return [job["template"]["spec"]["template"] for job in jobs]
+    return [doc["spec"]["template"]]
 
 
 def _labels(task: TaskSpec, pod: str) -> dict[str, str]:
@@ -222,6 +263,9 @@ def _jobset(task: TaskSpec, config: KubernetesConfig) -> dict[str, Any]:
         "metadata": _workload_metadata(task, config),
         "spec": {
             "suspend": True,
+            # One deadline for the stage, honored where JobSet's JobSetActiveDeadlineSeconds
+            # feature gate is on; each job's own deadline below bounds it either way.
+            "activeDeadlineSeconds": task.deadline_s,
             "successPolicy": {"operator": "All", "targetReplicatedJobs": ["evaluator"]},
             "failurePolicy": {"maxRestarts": 0},
             "replicatedJobs": [
@@ -346,27 +390,47 @@ def _policy(task: TaskSpec, config: KubernetesConfig, pod: PodName) -> dict[str,
 
 
 def _facts(
-    template: dict[str, Any], policy: dict[str, Any] | None, config: KubernetesConfig
+    role: str,
+    name: str,
+    template: dict[str, Any],
+    policies: list[dict[str, Any]],
+    config: KubernetesConfig,
 ) -> PodFacts:
     spec = template["spec"]
+    unknown = sorted(set(spec) - _POD_FIELDS)
+    if unknown:
+        raise ManifestError(f"{role}: the pod sets {', '.join(unknown)}, which a task may not")
+    if len(spec.get("containers", [])) != 1:
+        raise ManifestError(f"{role}: a task's pod has one container")
     (container,) = spec["containers"]
-    pod_security = spec.get("securityContext", {})
-    security = {**pod_security, **container.get("securityContext", {})}
+    unknown = sorted(set(container) - _CONTAINER_FIELDS)
+    if unknown:
+        raise ManifestError(f"{role}: the container sets {', '.join(unknown)}, which it may not")
+    volumes = {volume["name"]: volume for volume in spec.get("volumes", [])}
+    for volume in volumes.values():
+        _check_volume(role, name, volume, config)
+    for mount in container.get("volumeMounts", []):
+        volume = volumes.get(mount["name"])
+        if volume is None:
+            raise ManifestError(f"{role}: it mounts {mount['name']!r}, which isn't a volume")
+        if ("persistentVolumeClaim" in volume or "secret" in volume) and not mount.get("readOnly"):
+            raise ManifestError(f"{role}: it mounts {mount['name']!r} writable")
+    security = {**spec.get("securityContext", {}), **container.get("securityContext", {})}
+    capabilities = security.get("capabilities", {})
     user, group = security.get("runAsUser"), security.get("runAsGroup")
-    projected = [
+    tokens = [
         source["serviceAccountToken"]
-        for volume in spec.get("volumes", [])
+        for volume in volumes.values()
         for source in volume.get("projected", {}).get("sources", [])
-        if "serviceAccountToken" in source
     ]
-    task = template["metadata"]["labels"][TASK_LABEL]
-    peers, network, egress, api = _reach(policy, task, config)
+    labels = template["metadata"]["labels"]
+    peers, network, egress, api = _reach(role, labels, policies, config)
     limits = container.get("resources", {}).get("limits", {})
     return PodFacts(
         image=container["image"],
         user=None if user is None else f"{user}:{group if group is not None else user}",
         privileged=bool(security.get("privileged", False)),
-        capabilities_dropped="ALL" in security.get("capabilities", {}).get("drop", []),
+        capabilities_dropped="ALL" in capabilities.get("drop", []) and not capabilities.get("add"),
         no_new_privileges=security.get("allowPrivilegeEscalation") is False,
         seccomp=str(security.get("seccompProfile", {}).get("type", "Unconfined")),
         read_only_root=bool(security.get("readOnlyRootFilesystem", False)),
@@ -375,41 +439,112 @@ def _facts(
         peers=frozenset(peers),
         api=api,
         kubernetes_token=spec.get("automountServiceAccountToken") is not False
-        or any(token.get("audience") != API_AUDIENCE for token in projected),
+        or any(token.get("audience") != API_AUDIENCE for token in tokens),
         aws_role=spec.get("serviceAccountName") == config.staging_service_account,
         devices=int(limits.get(GPU, 0)),
     )
 
 
+def _check_volume(role: str, name: str, volume: dict[str, Any], config: KubernetesConfig) -> None:
+    """Allow only the pod's own Secret, scratch space, the read-only data claim, and the API's
+    projected token; anything else could reach another pod's secret, a token, or the host."""
+    kinds = set(volume) - {"name"}
+    if kinds == {"emptyDir"}:
+        return
+    if kinds == {"secret"} and volume["secret"].get("secretName") == f"{name}-{role}":
+        return
+    claim = volume.get("persistentVolumeClaim", {})
+    if (
+        kinds == {"persistentVolumeClaim"}
+        and claim.get("claimName") == config.data_claim
+        and claim.get("readOnly")
+    ):
+        return
+    sources = volume.get("projected", {}).get("sources", [])
+    if (
+        kinds == {"projected"}
+        and sources
+        and all(set(src) == {"serviceAccountToken"} for src in sources)
+    ):
+        return
+    raise ManifestError(f"{role}: the volume {volume['name']!r} isn't one a task's pod may mount")
+
+
+def _selects(policy: dict[str, Any], labels: Mapping[str, str]) -> bool:
+    selector = policy["spec"].get("podSelector", {})
+    if set(selector) - {"matchLabels"}:
+        raise ManifestError(f"policy {policy['metadata']['name']!r} selects pods by expressions")
+    return all(labels.get(key) == value for key, value in selector.get("matchLabels", {}).items())
+
+
 def _reach(
-    policy: dict[str, Any] | None, task: str, config: KubernetesConfig
+    role: str,
+    labels: Mapping[str, str],
+    policies: list[dict[str, Any]],
+    config: KubernetesConfig,
 ) -> tuple[set[str], bool, bool, bool]:
-    """The task's pods a policy lets its pod reach, and whether it has a network, egress beyond
-    the sanctioned endpoints, and a path to the API, the gateway, or S3."""
-    if policy is None or "Egress" not in policy["spec"].get("policyTypes", []):
+    """The task's pods the pod may reach; whether it has a network; whether anything outside
+    its task may reach it or it may reach anything beyond the sanctioned endpoints; and whether
+    it reaches the API, the gateway, or S3. Every policy that selects the pod applies, and a pod
+    no policy isolates in a direction is open in that direction."""
+    selecting = [policy for policy in policies if _selects(policy, labels)]
+    types = {kind for policy in selecting for kind in policy["spec"].get("policyTypes", [])}
+    if types != {"Ingress", "Egress"}:
         return set(), True, True, True
-    spec = policy["spec"]
+    task = labels[TASK_LABEL]
     peers: set[str] = set()
-    network = bool(spec.get("ingress")) or bool(spec.get("egress"))
-    egress = api = False
-    sanctioned = {json.dumps(_DNS, sort_keys=True)}
+    network = egress = api = False
     endpoints = {
-        json.dumps(_control(config, labels), sort_keys=True)
-        for labels in (config.api_labels, config.gateway_labels)
+        json.dumps(_control(config, labels_), sort_keys=True): port
+        for labels_, port in (
+            (config.api_labels, config.api_port),
+            (config.gateway_labels, config.gateway_port),
+        )
     }
-    for direction, key in (("ingress", "from"), ("egress", "to")):
-        for rule in spec.get(direction, []):
-            for peer in rule.get(key, [{}]):
-                labels = peer.get("podSelector", {}).get("matchLabels", {})
-                if set(peer) == {"podSelector"} and labels.get(TASK_LABEL) == task:
-                    peers.add(labels[ROLE_LABEL])
-                elif direction == "ingress":
-                    # Anything outside its own task that may connect in counts as egress too.
-                    egress = True
-                elif json.dumps(peer, sort_keys=True) in endpoints or (
-                    "ipBlock" in peer and peer["ipBlock"].get("cidr") in config.s3_cidrs
-                ):
-                    api = True
-                elif json.dumps(peer, sort_keys=True) not in sanctioned:
-                    egress = True
+    dns = json.dumps(_DNS, sort_keys=True)
+    for policy in selecting:
+        for direction, key in (("ingress", "from"), ("egress", "to")):
+            for rule in policy["spec"].get(direction, []):
+                network = True
+                ports = rule.get("ports")
+                for peer in rule.get(key) or [{}]:
+                    encoded = json.dumps(peer, sort_keys=True)
+                    peer_labels = peer.get("podSelector", {}).get("matchLabels", {})
+                    if set(peer) == {"podSelector"} and peer_labels.get(TASK_LABEL) == task:
+                        peers.add(peer_labels.get(ROLE_LABEL, "*"))
+                    elif direction == "ingress":
+                        # Anything outside its own task that may connect in counts as egress too.
+                        egress = True
+                    elif (encoded in endpoints and _only(ports, "TCP", endpoints[encoded])) or (
+                        set(peer) == {"ipBlock"} and _s3(peer["ipBlock"], ports, config)
+                    ):
+                        api = True
+                    elif encoded == dns and role not in _CANDIDATES and _dns_only(ports):
+                        pass
+                    else:
+                        egress = True
     return peers, network, egress, api
+
+
+def _only(ports: list[dict[str, Any]] | None, protocol: str, port: int) -> bool:
+    return bool(ports) and all(
+        p.get("protocol", "TCP") == protocol and p.get("port") == port and "endPort" not in p
+        for p in ports or []
+    )
+
+
+def _dns_only(ports: list[dict[str, Any]] | None) -> bool:
+    return bool(ports) and all(
+        p.get("protocol", "TCP") in {"UDP", "TCP"} and p.get("port") == 53 and "endPort" not in p
+        for p in ports or []
+    )
+
+
+def _s3(
+    block: dict[str, Any], ports: list[dict[str, Any]] | None, config: KubernetesConfig
+) -> bool:
+    return (
+        block.get("cidr") in config.s3_cidrs
+        and not block.get("except")
+        and _only(ports, "TCP", 443)
+    )

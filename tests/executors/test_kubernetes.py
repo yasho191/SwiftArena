@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 import yaml
+from pydantic import ValidationError
 from records import EVALUATOR_IMAGE, IMAGE, engine_task, report_key
 
 from swiftarena.errors import ManifestError
@@ -216,3 +217,185 @@ def test_the_images_are_the_tasks_own() -> None:
     facts = pod_facts(render(TASKS["aa"], CONFIG), CONFIG)
 
     assert (facts["experiment"].image, facts["evaluator"].image) == (IMAGE, EVALUATOR_IMAGE)
+
+
+def another_namespace(documents: dict[str, Any]) -> None:
+    documents["policy-experiment.yaml"]["metadata"]["namespace"] = "other"
+
+
+def a_second_open_policy(documents: dict[str, Any]) -> None:
+    extra = json.loads(json.dumps(documents["policy-experiment.yaml"]))
+    extra["metadata"]["name"] += "-open"
+    extra["spec"]["egress"] = [{}]
+    documents["policy-extra.yaml"] = extra
+
+
+def an_open_policy_listed_first(documents: dict[str, Any]) -> None:
+    a_second_open_policy(documents)
+    extra = documents.pop("policy-extra.yaml")
+    rest = dict(documents)
+    documents.clear()
+    documents.update({"policy-extra.yaml": extra, **rest})
+
+
+def a_policy_for_every_pod(documents: dict[str, Any]) -> None:
+    extra = json.loads(json.dumps(documents["policy-experiment.yaml"]))
+    extra["metadata"]["name"] += "-all"
+    extra["spec"]["podSelector"] = {}
+    extra["spec"]["egress"] = [{"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}]}]
+    documents["policy-all.yaml"] = extra
+
+
+def mount_the_evaluators_secret(documents: dict[str, Any]) -> None:
+    spec = template(documents, "experiment")["spec"]
+    spec["volumes"].append(
+        {"name": "loot", "secret": {"secretName": "sa-9f9f9f9f9f9f-1-evaluator"}}
+    )
+    spec["containers"][0]["volumeMounts"].append(
+        {"name": "loot", "mountPath": "/loot", "readOnly": True}
+    )
+
+
+def mount_a_token_secret(documents: dict[str, Any]) -> None:
+    spec = template(documents, "experiment")["spec"]
+    spec["volumes"].append({"name": "token", "secret": {"secretName": "default-token"}})
+
+
+def host_network(documents: dict[str, Any]) -> None:
+    template(documents, "experiment")["spec"]["hostNetwork"] = True
+
+
+def host_path(documents: dict[str, Any]) -> None:
+    template(documents, "experiment")["spec"]["volumes"].append(
+        {"name": "host", "hostPath": {"path": "/"}}
+    )
+
+
+def an_init_container(documents: dict[str, Any]) -> None:
+    template(documents, "experiment")["spec"]["initContainers"] = [
+        {"name": "x", "image": IMAGE, "securityContext": {"privileged": True}}
+    ]
+
+
+def a_hidden_second_template(documents: dict[str, Any]) -> None:
+    jobs = documents["jobset.yaml"]["spec"]["replicatedJobs"]
+    shadow = json.loads(json.dumps(jobs[0]))
+    shadow["name"] = "shadow"
+    shadow["template"]["spec"]["template"]["spec"]["containers"][0]["securityContext"][
+        "privileged"
+    ] = True
+    jobs.insert(0, shadow)
+
+
+def add_a_capability(documents: dict[str, Any]) -> None:
+    container = template(documents, "experiment")["spec"]["containers"][0]
+    container["securityContext"]["capabilities"]["add"] = ["NET_ADMIN"]
+
+
+def a_local_seccomp_profile(documents: dict[str, Any]) -> None:
+    template(documents, "experiment")["spec"]["securityContext"]["seccompProfile"] = {
+        "type": "Localhost",
+        "localhostProfile": "anything.json",
+    }
+
+
+def dns_for_the_candidate(documents: dict[str, Any]) -> None:
+    documents["policy-experiment.yaml"]["spec"]["egress"] = [
+        {
+            "to": [
+                {
+                    "namespaceSelector": {
+                        "matchLabels": {"kubernetes.io/metadata.name": "kube-system"}
+                    },
+                    "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+                }
+            ],
+            "ports": [{"protocol": "UDP", "port": 53}],
+        }
+    ]
+
+
+def dns_on_every_port(documents: dict[str, Any]) -> None:
+    for rule in documents["policy-evaluator.yaml"]["spec"]["egress"]:
+        if "ipBlock" not in json.dumps(rule) and "experiment" not in json.dumps(rule):
+            del rule["ports"]
+
+
+def s3_on_every_port(documents: dict[str, Any]) -> None:
+    for rule in documents["policy-evaluator.yaml"]["spec"]["egress"]:
+        if "ipBlock" in json.dumps(rule):
+            del rule["ports"]
+
+
+def a_second_workload(documents: dict[str, Any]) -> None:
+    documents["job.yaml"] = {
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "metadata": {"name": "extra", "namespace": "sa-team-a"},
+        "spec": {"template": template(documents, "experiment")},
+    }
+
+
+def a_config_map(documents: dict[str, Any]) -> None:
+    documents["extra.yaml"] = {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": "x", "namespace": "sa-team-a"},
+    }
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        (another_namespace, "outside sa-team-a"),
+        (a_second_open_policy, "experiment: has egress"),
+        (an_open_policy_listed_first, "experiment: has egress"),
+        (a_policy_for_every_pod, "has egress"),
+        (mount_the_evaluators_secret, "experiment: the volume 'loot'"),
+        (mount_a_token_secret, "experiment: the volume 'token'"),
+        (host_network, "experiment: the pod sets hostNetwork"),
+        (host_path, "experiment: the volume 'host'"),
+        (an_init_container, "experiment: the pod sets initContainers"),
+        (a_hidden_second_template, "experiment: the workload holds two templates"),
+        (add_a_capability, "experiment: keeps Linux capabilities"),
+        (a_local_seccomp_profile, "experiment: runs under the Localhost seccomp"),
+        (dns_for_the_candidate, "experiment: has egress"),
+        (dns_on_every_port, "evaluator: has egress"),
+        (s3_on_every_port, "evaluator: has egress"),
+        (a_second_workload, "one JobSet or Job, not 2"),
+        (a_config_map, "a 'ConfigMap' is not a manifest a task may hold"),
+    ],
+    ids=lambda value: getattr(value, "__name__", None),
+)
+def test_a_manifest_the_reading_doesnt_understand_is_refused(change: Any, error: str) -> None:
+    task = TASKS["aa"]
+
+    with pytest.raises(ManifestError, match=error):
+        check_pods(task, pod_facts(tampered("aa", change), CONFIG))
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"s3_cidrs": ["not-a-cidr"]},
+        {"s3_cidrs": ["52.216.0.1/15"]},
+        {"s3_cidrs": []},
+        {"namespace": "Team A"},
+        {"staging_cidrs": ["10.0.0.0/33"]},
+    ],
+    ids=["cidr", "host-bits", "no-s3", "namespace", "prefix"],
+)
+def test_a_bad_config_is_refused(fields: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        KubernetesConfig.model_validate(
+            {"namespace": "sa-team-a", "s3_cidrs": ["52.216.0.0/15"], **fields}
+        )
+
+
+def test_the_stage_has_one_deadline_and_each_job_its_own() -> None:
+    jobset = docs(render(TASKS["aa"], CONFIG))["jobset.yaml"]
+
+    assert jobset["spec"]["activeDeadlineSeconds"] == 600
+    assert {
+        job["template"]["spec"]["activeDeadlineSeconds"] for job in jobset["spec"]["replicatedJobs"]
+    } == {600}
