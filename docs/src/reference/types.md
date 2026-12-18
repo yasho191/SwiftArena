@@ -1,6 +1,4 @@
-# Types, errors, and specs
-
-::: swiftarena.types
+# Errors and specs
 
 ::: swiftarena.errors
 

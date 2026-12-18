@@ -104,7 +104,7 @@ layers = [
     "artifacts",
     "aws",
     "records",
-    "components : connectors : errors : types : sandboxes : serving : _version",
+    "components : connectors : errors : sandboxes : serving : _version",
 ]
 
 [tool.pytest.ini_options]

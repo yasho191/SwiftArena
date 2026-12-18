@@ -15,6 +15,7 @@ import httpx2
 from pydantic import (
     BaseModel,
     Field,
+    JsonValue,
     ValidationError,
 )
 
@@ -23,7 +24,6 @@ from swiftarena.connectors import RetryPolicy
 from swiftarena.errors import SwiftArenaError
 from swiftarena.serving.bench import BenchError, BenchResult, bench, key_headers
 from swiftarena.serving.records import ModelEntry, ProbeReply
-from swiftarena.types import JsonDict
 
 logger = logging.getLogger("swiftarena")
 
@@ -217,7 +217,7 @@ async def probe(http: httpx2.AsyncClient, endpoint: Endpoint) -> ProbeReply:
     Network errors, 429s, and 5xx responses are retried, and fail the gate once retries run out.
     """
     url = f"{endpoint.api_base}/chat/completions"
-    body: JsonDict = {
+    body: dict[str, JsonValue] = {
         "model": endpoint.model,
         "messages": [{"role": "user", "content": PROBE}],
         "response_format": {

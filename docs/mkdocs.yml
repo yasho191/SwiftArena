@@ -144,7 +144,7 @@ nav:
       - Contributing: contributing.md
   - API reference:
       - reference/index.md
-      - Types, errors, and specs: reference/types.md
+      - Errors and specs: reference/types.md
       - Sandboxes: reference/sandboxes.md
       - Serving: reference/serving.md
       - Campaigns: reference/campaigns.md

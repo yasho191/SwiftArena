@@ -29,7 +29,6 @@ from swiftarena.serving import (
     ModelEntry,
     load_models,
 )
-from swiftarena.types import JsonDict
 
 __all__ = [
     "CampaignError",
@@ -44,7 +43,6 @@ __all__ = [
     "ItemError",
     "Job",
     "JobResult",
-    "JsonDict",
     "Limits",
     "ModelEntry",
     "OutputCapture",

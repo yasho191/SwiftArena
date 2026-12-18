@@ -88,15 +88,6 @@ Everything in `swiftarena` is public through `swiftarena.__all__`. The package
 ships no test code: the contract suites and the scripted fakes live in the
 repository's tests, under `tests/contracts/` and `tests/fakes/`.
 
-### Types (`swiftarena.types`) {#types}
-
-Pydantic models for anything serialized or parsed at a boundary. Frozen
-dataclasses for runtime values. The shared types module holds one alias:
-
-```pyi
-JsonDict = dict[str, JsonValue]
-```
-
 ### Errors (`swiftarena.errors`) {#errors}
 
 ```
@@ -608,7 +599,6 @@ swiftarena/
   __init__.py      core public API
   _version.py
   errors.py        SwiftArenaError, ItemError, the sandbox and task errors, CampaignError
-  types.py         JsonDict
   connectors.py    RetryPolicy, PerLoop
   components.py    ComponentSpec, build, spec_of, BUILTINS
   sandboxes/       base.py (Sandbox, Session, Job, Limits, JobResult, OutputCapture), docker.py (DockerSandbox)

@@ -6,7 +6,7 @@ explains how the pieces fit together.
 
 | Page | Package | Holds |
 |---|---|---|
-| [Types, errors, and specs](types.md) | `swiftarena` | Shared types, the error tree, component specs, retry policy |
+| [Errors and specs](types.md) | `swiftarena` | The error tree, component specs, retry policy |
 | [Sandboxes](sandboxes.md) | `swiftarena.sandboxes` | `Sandbox` and `DockerSandbox` |
 | [Serving](serving.md) | `swiftarena.serving` | `DeployTarget`, `ComposeTarget`, the model registry, the probe, the AIPerf bench |
 | [API](api.md) | `swiftarena.api` | The campaign routes and their OpenAPI contract, and the task routes that `TaskServer` serves on per-pod sockets |

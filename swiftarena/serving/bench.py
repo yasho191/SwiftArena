@@ -9,10 +9,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, JsonValue, ValidationError
 
 from swiftarena.errors import SwiftArenaError
-from swiftarena.types import JsonDict
 
 if TYPE_CHECKING:
     from swiftarena.serving.base import Endpoint
@@ -97,8 +96,10 @@ def _key(endpoint: "Endpoint") -> str | None:
     return key
 
 
-def _config(endpoint: "Endpoint", model: "ModelEntry", artifacts: Path, *, keyed: bool) -> JsonDict:
-    chat: JsonDict = {
+def _config(
+    endpoint: "Endpoint", model: "ModelEntry", artifacts: Path, *, keyed: bool
+) -> dict[str, JsonValue]:
+    chat: dict[str, JsonValue] = {
         "url": endpoint.api_base,
         # AIPerf appends `path` to `url` as is; its default chat path would add a /v1.
         "path": "/chat/completions",
