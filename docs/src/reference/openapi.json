@@ -135,10 +135,10 @@
             "title": "Plugin"
           },
           "researchers": {
-            "default": [],
             "items": {
               "$ref": "#/components/schemas/Researcher-Output"
             },
+            "minItems": 1,
             "title": "Researchers",
             "type": "array"
           },
@@ -195,6 +195,7 @@
           "workload",
           "hardware",
           "engine",
+          "researchers",
           "evaluator",
           "budget",
           "id",
@@ -271,10 +272,10 @@
             "title": "Plugin"
           },
           "researchers": {
-            "default": [],
             "items": {
               "$ref": "#/components/schemas/Researcher-Input"
             },
+            "minItems": 1,
             "title": "Researchers",
             "type": "array"
           },
@@ -295,6 +296,7 @@
           "workload",
           "hardware",
           "engine",
+          "researchers",
           "budget"
         ],
         "title": "CampaignCreate",

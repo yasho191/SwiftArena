@@ -123,7 +123,7 @@ class Experiment(Record):
 
     id: ExperimentIdField
     campaign: CampaignIdField
-    researcher: ResearcherIdField | None
+    researcher: ResearcherIdField
     session: SessionIdField | None
     parents: list[ExperimentIdField]
     proposal: str

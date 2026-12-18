@@ -67,12 +67,12 @@ existing [design](design.md) describes the core that this design reuses.
 
 | System | What it is | Why it doesn't do this job | How we relate |
 |---|---|---|---|
-| [Hyperloom](https://github.com/AMD-AGI/Hyperloom) | AMD's multi-agent system with an end-to-end gate, a noise bar, and confirmation on a second sandbox. MIT. | AMD hardware only. The evaluator is bundled with its own agents. Each session is one Kubernetes Job in one pod on one node, with no Helm chart. | The closest competitor. Read its [optimization loop](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/conceptual/optimization-loop.md) before building ours. We take candidates from any proposer, on NVIDIA and Trainium, with many campaigns sharing a cluster. |
+| [Hyperloom](https://github.com/AMD-AGI/Hyperloom) | AMD's multi-agent system with an end-to-end gate, a noise bar, and confirmation on a second sandbox. MIT. | AMD hardware only. The evaluator is bundled with its own agents. Each session is one Kubernetes Job in one pod on one node, with no Helm chart. | The closest competitor. Read its [optimization loop](https://github.com/AMD-AGI/Hyperloom/blob/main/docs/conceptual/optimization-loop.md) before building ours. We take candidates from the coding agents a campaign brings, on NVIDIA and Trainium, with many campaigns sharing a cluster. |
 | [AMMO](https://arxiv.org/abs/2612.15505) ([code](https://github.com/amazon-science/ammo)) | Agentic optimization of vLLM on NVIDIA Hopper and Blackwell GPUs | Research code under CC BY-NC 4.0. "Pull requests are not being accepted." | We adopt its lessons: CUDA graphs on, a task-level accuracy gate, and statistics. We don't copy its code. |
 | [ServingStudio](https://syfi.cs.washington.edu/blog/2026-09-24-introducing-servingstudio/) | UW's simulator, agent, and validation on hardware | The simulator is source-available under a noncommercial license, not open source | A later source of predicted gains for configuration candidates, if its license allows |
 | [FlashInfer-Bench](https://github.com/flashinfer-ai/flashinfer-bench) | Benchmarks kernel solutions on FlashInfer-Trace workloads, checks `--rtol` and `--atol`, and reports a speedup. Apache-2.0. | Stops at the kernel | We read its trace format for the shapes that kernel stages test |
-| AWS [Neuron agentic development](https://github.com/aws-neuron/neuron-agentic-development) | Agents and skills for NKI kernels and vLLM-Neuron work, for Kiro and Claude Code. Apache-2.0. | Trainium only, and built around its own agents | One more proposer. On Trainium, AWS is both a partner and a competitor. |
-| AlphaEvolve, OpenEvolve, ShinkaEvolve, GEPA | Evolutionary and reflective optimizers | Each one asks the user to bring the evaluator | They call our gate as their evaluator through the API |
+| AWS [Neuron agentic development](https://github.com/aws-neuron/neuron-agentic-development) | Agents and skills for NKI kernels and vLLM-Neuron work, for Kiro and Claude Code. Apache-2.0. | Trainium only, and built around its own agents | Its agents could run as a campaign's researchers. On Trainium, AWS is both a partner and a competitor. |
+| AlphaEvolve, OpenEvolve, ShinkaEvolve, GEPA | Evolutionary and reflective optimizers | Each one asks the user to bring the evaluator | Out of scope: researchers in SwiftArena are coding agents |
 | KernelBench, robust-kbench, GPU MODE | Kernel benchmarks and competitions | Kernel level only | Their anti-cheat checks become our `correctness` and `micro` protocol |
 
 Our edge is a harness that is neutral across hardware vendors, self-hostable,
@@ -341,7 +341,7 @@ class Campaign(BaseModel):                    # campaign.yaml, with its id
     workload: Workload                        # one per campaign
     hardware: Hardware                        # one per campaign
     engine: Engine                            # one per campaign
-    researchers: list[Researcher] = []        # empty when only outside proposers submit
+    researchers: list[Researcher]             # at least one; every experiment comes from one of them
     plugin: PluginChoice = "swiftarena"       # loaded by every researcher, after the built-in swiftarena-lab tools
     evaluator: str = "default"                # the name of the evaluator that judges it
     budget: Budget
@@ -446,7 +446,7 @@ class Finished(BaseModel):    state: Literal["finished"]; outcome: Outcome; rule
 class Experiment(BaseModel):                  # experiments/EXP-<n>/record.json
     id: ExperimentId
     campaign: CampaignId
-    researcher: ResearcherId | None           # None for an outside proposer
+    researcher: ResearcherId                  # the campaign researcher that submitted it
     session: SessionId | None
     parents: list[ExperimentId]               # lineage, across researchers
     proposal: str                             # proposal.md
@@ -834,7 +834,6 @@ image holds none of the evaluators' code or data.
 flowchart LR
   subgraph people["People and machines"]
     browser["Browser"]
-    proposer["Outside proposers<br/>OpenEvolve, scripts"]
   end
   subgraph vpc["One AWS account and VPC, private subnets"]
     alb["Internal ALB<br/>or a port forward"]
@@ -864,7 +863,6 @@ flowchart LR
   end
   models["Amazon Bedrock"]
   browser --> alb
-  proposer --> alb
   alb --> api
   api --> ddb
   sched --> ddb
@@ -892,7 +890,7 @@ flowchart LR
 | From | To | What | How it authenticates |
 |---|---|---|---|
 | Browser | API | UI and API calls | OIDC login with Amazon Cognito or the owner's own provider, then a session cookie |
-| Outside proposer or script | API | submit experiments, read reports | an OAuth client-credentials token from the same provider. A Cognito app client works. |
+| Script | API | create and manage campaigns, read reports | an OAuth client-credentials token from the same provider. A Cognito app client works. |
 | Scheduler | EKS API | create, watch, and delete JobSets and Jobs; read kernel pods' runner logs; review tokens | its own service account, with namespaced roles |
 | API, scheduler, evaluator service, staging task, gateway | S3, SQS, KMS, DynamoDB, Secrets Manager, Bedrock | what each one's role allows ([AWS roles](#aws-roles)) | EKS Pod Identity: one IAM role per service account |
 | Researcher or trusted pod, the evaluator included | API | fetch its task, heartbeat, ask for an upload URL, submit experiments | a projected, pod-bound service-account token whose audience is the API |
@@ -915,7 +913,7 @@ experiment gets scheduled, the scheduler creates a model deployment, the
 evaluator benchmarks the model and reports back the results, and the results
 arriving in blob storage mark the experiment's progress. For one engine stage:
 
-1. A researcher, or an outside proposer, submits a candidate through the API. The API hashes the files, stores them under `artifacts/`, and writes the experiment's `record.json` into the campaign's S3 tree.
+1. A researcher submits a candidate through the API. The API hashes the files, stores them under `artifacts/`, and writes the experiment's `record.json` into the campaign's S3 tree.
 2. The scheduler creates the stage's task and renders it as one JobSet with two replicated jobs: `engine`, the model deployment, and `evaluator` ([one JobSet per engine stage](#jobset)). Kueue admits the JobSet as one workload.
 3. The engine pod starts the supervisor on the device. The evaluator pod starts on the same node and runs the stage against the engine: ABBA turns, accuracy evals, AIPerf replays, fidelity probes, and the security gates.
 4. The evaluator asks the API for a presigned PUT URL for the stage's report key, with its pod-bound token and its lease epoch. It uploads `report.json`, and any large evidence under the evaluators' `evidence/` prefix, with `If-None-Match: *`.
@@ -1632,9 +1630,8 @@ proxy product of its own, because Bedrock already returns what metering needs.
 
 Hyperloom-style specialists, such as a profiler, a kernel writer, and a
 configuration tuner, are instruction presets in a researcher's spec, not a new
-connector. OpenHands waits until its maintained headless path is clear. Outside
-proposers such as OpenEvolve don't run in our pods at all. They submit through
-the API with a client-credentials token and read the verdict.
+connector. OpenHands waits until its maintained headless path is clear. Every
+experiment comes from a campaign's researchers; there are no outside proposers.
 
 `ResearcherContract` runs offline on `ScriptedResearcher`. Live, each agent must
 submit one configuration candidate through `swiftarena lab` against a scripted
@@ -1805,7 +1802,7 @@ table from `scripts/e2e/`.
 | Caller | Mechanism | Verified by |
 |---|---|---|
 | A person | OIDC login with Amazon Cognito or the self-hoster's own provider, through Authlib's Starlette client (`OAuth().register(..., server_metadata_url=...)`, `authorize_redirect`, `authorize_access_token`), with Starlette's session middleware ([Authlib](https://docs.authlib.org/en/latest/oauth2/client/web/starlette.html)) | the provider. Roles (admin, member, viewer per team) come from a configurable groups claim. Cognito's is `cognito:groups`, an array ([ID token](https://docs.aws.amazon.com/cognito/latest/developerguide/amazon-cognito-user-pools-using-the-id-token.html)). |
-| A script or outside proposer | an access token from the same provider's client-credentials flow, with scopes such as `experiments:submit`. In Cognito this is an app client with a client secret that allows only that grant, and the grant is billed ([grants](https://docs.aws.amazon.com/cognito/latest/developerguide/federation-endpoints-oauth-grants.html)). | the provider's signing keys, through a maintained JWT library |
+| A script | an access token from the same provider's client-credentials flow, with scopes such as `campaigns:write`. In Cognito this is an app client with a client secret that allows only that grant, and the grant is billed ([grants](https://docs.aws.amazon.com/cognito/latest/developerguide/federation-endpoints-oauth-grants.html)). | the provider's signing keys, through a maintained JWT library |
 | A researcher or trusted pod | a projected service-account token with audience `swiftarena-api` and a short expiry ([projection](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/)), sent as a bearer token | the Kubernetes `TokenReview` API. Its result names the pod, and the API maps the pod to the one task whose JobSet or Job owns it. The token stops working within 60 seconds of the pod's deletion ([bound tokens](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/)). |
 | A pod uploading to S3 | a presigned PUT for one key, from the API ([results](#results)) | S3 checks the API role's signature. The bucket policy checks the network path and the `If-None-Match` header. |
 | A control-plane component calling AWS | EKS Pod Identity: one IAM role per service account ([AWS roles](#aws-roles)) | IAM, on every request |
@@ -2206,7 +2203,6 @@ AWS side reproducible.
 | H.11 | `feat(deploy): benchmark pool on EKS and the neighbor-noise study` | H.10 | EKS, GPU nodes | planned |
 | H.12 | `feat(ui): campaign UI` | H.7 | none | planned |
 | H.13 | `feat(targets): Trainium 2 on Trn2 with vllm-neuron and NKI` | H.9 | EKS, trn2.48xlarge | planned |
-| H.14 | `feat(proposers): OpenEvolve and ShinkaEvolve evaluators` | H.7 | none | planned |
 | H.15 | `feat(evaluators): compiled patches and the formal tier` | H.9 | EKS, GPU | planned |
 | H.16 | `feat(research): the SwiftArena harness plugin` | H.8 | GPU | planned |
 | H.17 | `feat(research): StrandsResearcher` | H.8 | GPU | planned |
@@ -2215,8 +2211,7 @@ AWS side reproducible.
 H.0 → H.1 → H.2 → C.1…C.6 → K.1 → H.3 → H.4 → H.5 → H.6 (decision) → H.7 ┬→ H.8 ┬→ H.9 ┬→ H.10 → H.11
                                                                             │      ├→ H.16 ├→ H.13
                                                                             │      └→ H.17 └→ H.15
-                                                                            ├→ H.12
-                                                                            └→ H.14
+                                                                            └→ H.12
 ```
 
 C.1 to C.6 came between H.2 and H.3. They fixed the API's contracts and the
@@ -2324,7 +2319,7 @@ before the platform layers.
 - [ ] Change: FastAPI on `StateStore` with `DynamoStateStore` and `MemoryStateStore`, the campaign, experiment, report, notebook, and leaderboard routes, OIDC through Authlib, client-credentials tokens, the startup refusal and the test bypass, the reconcile loop, upload URLs with the epoch check, leases, retries, budgets, and the evaluator service.
 - [ ] Result: a campaign created through the API runs its baseline and judges submitted candidates on one EKS GPU node.
 - [ ] Unit: the scheduler converges after a crash at every step in the crash table, through `ScriptedExecutor`. A stale lease epoch gets no upload URL. A repeated report changes nothing. `StateStoreContract` passes offline and against AWS Emulator's DynamoDB. Every route refuses an anonymous request. The server exits with no issuer, and with the bypass on a non-loopback address.
-- [ ] Live (GPU): an outside script submits EXP-3 from the worked example through the API and reads its report. Perf: the scheduler's loop time with 1,000 open tasks.
+- [ ] End to end: a scripted researcher submits EXP-3 from the worked example through the API and reads its report. Perf: the scheduler's loop time with 1,000 open tasks.
 
 ### H.8 Researchers and the first campaign
 - [ ] Files: `swiftarena/researchers/{base,claude_agent,codex}.py`, `swiftarena/plugins.py`, `swiftarena/testing/researcher.py`, `swiftarena/lab.py`, the built-in `swiftarena-lab` plugin, `swiftarena/gateway/`, researcher images, the Box prototype's policy and pod settings, tests.
@@ -2367,12 +2362,6 @@ before the platform layers.
 - [ ] Result: the same protocol, models, and traces run on Trainium 2.
 - [ ] Unit: golden Neuron manifests, and NKI fixtures through the correctness protocol on the simulator, for correctness only.
 - [ ] Live (Trainium 2 on Trn2): A/A, then one vllm-neuron change with a public report. Perf: compile time and the A/A spread without clock locking.
-
-### H.14 Proposer plug-ins
-- [ ] Files: `swiftarena/proposers/{openevolve,shinka}.py`, examples.
-- [ ] Change: evaluator functions that submit a candidate through the API and return the verdict and the gain.
-- [ ] Result: an evolutionary search scores its candidates with the evaluators.
-- [ ] Unit: against a scripted API. Live: one short OpenEvolve run on a configuration space. Perf: candidates judged per device-hour.
 
 ### H.15 Compiled patches and the formal tier
 - [ ] Files: `swiftarena/evaluators/{build,formal}.py`, the build image, tests.

@@ -140,7 +140,7 @@ class CampaignDefinition(Record):
     workload: Workload
     hardware: Hardware
     engine: Engine
-    researchers: list[Researcher] = []
+    researchers: list[Researcher] = Field(min_length=1)
     plugin: PluginChoice = "swiftarena"
     evaluator: EvaluatorNameField = Field(
         default="default", description="The name of the evaluator that judges the campaign."

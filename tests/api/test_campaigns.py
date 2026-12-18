@@ -59,9 +59,10 @@ async def test_create_returns_a_draft_with_its_location_and_etag(api: httpx2.Asy
             "researchers.0.agent",
         ),
         ({"surprise": True}, "surprise"),
+        ({"researchers": []}, "researchers"),
         ({"evaluator": "strict"}, "evaluator"),
     ],
-    ids=["no-slo", "researcher-agent", "unknown", "unknown-evaluator"],
+    ids=["no-slo", "researcher-agent", "unknown", "no-researchers", "unknown-evaluator"],
 )
 async def test_a_bad_create_names_the_field(
     api: httpx2.AsyncClient, changes: dict[str, Any], field: str

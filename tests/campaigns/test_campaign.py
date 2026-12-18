@@ -111,6 +111,7 @@ def test_campaign_ids_sort_by_creation_time(monkeypatch: pytest.MonkeyPatch) -> 
         ({"target": {}}, "target"),
         ({"researchers__0__agent": "openhands"}, "researchers.0.agent"),
         ({"researchers__1__usd": "-1"}, "researchers.1.usd"),
+        ({"researchers": []}, "researchers: List should have at least 1 item"),
         ({"budget__device_hours": -5}, "budget.device_hours"),
         ({"budget__tokens": 1000}, "budget.tokens"),
         ({"team": "Team A"}, "team"),
@@ -232,6 +233,7 @@ def submitted(
         proposal="try it",
         earlier=earlier,
         submitted_at=NOW,
+        researcher=KERNELS,
     )
 
 
@@ -280,6 +282,7 @@ def test_parents_and_researcher_belong_to_the_campaign(campaign: Campaign) -> No
             proposal="",
             earlier=[],
             submitted_at=NOW,
+            researcher=KERNELS,
             parents=[ExperimentId("EXP-1")],
         )
     with pytest.raises(CampaignError, match="researcher"):
@@ -317,6 +320,7 @@ def test_a_naive_submission_time_is_refused(campaign: Campaign) -> None:
             proposal="",
             earlier=[],
             submitted_at=NOW.replace(tzinfo=None),
+            researcher=KERNELS,
         )
 
 

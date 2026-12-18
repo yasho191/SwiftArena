@@ -59,7 +59,7 @@ def experiment(campaign: Campaign) -> Experiment:
     return Experiment(
         id=EXP_3,
         campaign=campaign.id,
-        researcher=None,
+        researcher=KERNELS,
         session=None,
         parents=[EXP_1],
         proposal="halve max-num-seqs",

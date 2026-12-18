@@ -203,11 +203,10 @@ def architecture() -> Canvas:
 
     c.band(20, 20, 1160, 100, "People and tools", "neutral")
     for (x, w), (title, line) in zip(
-        three,
+        columns(36, 1164, 2),
         [
             ("Browser UI", "campaigns, experiments, leaderboard"),
             ("CLI and API clients", "swiftarena campaign, plugin push"),
-            ("Outside proposers", "OpenEvolve, ShinkaEvolve, scripts"),
         ],
         strict=True,
     ):
@@ -600,7 +599,7 @@ def collaboration() -> Canvas:
         [
             ("Claude Code", "kernel specialist"),
             ("Codex", "serving-flag specialist"),
-            ("OpenEvolve", "outside proposer"),
+            ("Claude Code", "profiling specialist"),
         ],
         strict=True,
     ):

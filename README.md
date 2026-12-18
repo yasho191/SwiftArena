@@ -4,7 +4,7 @@
 
 <!-- --8<-- [start:intro] -->
 SwiftArena is a self-hostable harness for inference optimization research. AI
-researchers, such as coding agents and evolutionary searches, propose
+researchers, coding agents such as Claude Code and Codex, propose
 optimizations: tuned kernel configurations, serving flags, new kernels, and
 engine patches. The harness runs each one as an experiment on your hardware,
 verifies it on accuracy and performance against the unchanged baseline, and
@@ -86,6 +86,9 @@ hardware: {accelerator: H100, instance: p5.48xlarge, usd_per_hour: "6.88"}
 engine:
   kind: vllm
   image: "vllm/vllm-openai:v0.35.0@sha256:abababababababababababababababababababababababababababababababab"
+researchers:
+  - {agent: claude-code, model: anthropic.claude-model, usd: "150.00",
+     instructions: "Owns serving flags and tuned kernel configurations."}
 budget: {device_hours: 40}
 """,
     encoding="utf-8",
