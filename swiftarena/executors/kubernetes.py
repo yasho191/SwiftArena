@@ -57,13 +57,16 @@ def render(task: TaskSpec, config: KubernetesConfig) -> dict[str, str]:
     return {name: yaml.safe_dump(doc, sort_keys=False) for name, doc in docs.items()}
 
 
-def pod_facts(manifests: Mapping[str, str], config: KubernetesConfig) -> dict[str, PodFacts]:
+def pod_facts(
+    task: TaskSpec, manifests: Mapping[str, str], config: KubernetesConfig
+) -> dict[str, PodFacts]:
     """Each pod's facts, read from the workload's pod templates and every NetworkPolicy that
     selects it, as Kubernetes combines them.
 
     The reading is closed: a document of another kind or namespace, a second workload or a
     second template for one pod, and any pod field, container field, volume, or policy shape
-    it doesn't understand raise `ManifestError`, rather than pass unread.
+    it doesn't understand raise `ManifestError`, rather than pass unread. It is bound to `task`:
+    names, labels, Secrets, and data mounts must be the ones this attempt of this task has.
     """
     import yaml
 
@@ -79,19 +82,22 @@ def pod_facts(manifests: Mapping[str, str], config: KubernetesConfig) -> dict[st
     if len(workloads) != 1:
         raise ManifestError(f"a task holds one JobSet or Job, not {len(workloads)}")
     (workload,) = workloads
-    name, own = _identity(workload)
+    name, own = _identity(workload, task, config)
     templates: dict[PodName, dict[str, Any]] = {}
     for template in _templates(workload):
         role = _template_role(template, own)
         if role in templates:
             raise ManifestError(f"{role}: the workload holds two templates for it")
         templates[role] = template
-    for doc in docs:
-        if doc["kind"] == "Secret":
-            _check_secret(doc, name, templates)
+    owners = [_check_secret(doc, task, templates) for doc in docs if doc["kind"] == "Secret"]
+    if sorted(owners) != sorted(templates):
+        raise ManifestError(f"the Secrets are {sorted(owners)}'s, not one for each pod")
     policies = [doc for doc in docs if doc["kind"] == "NetworkPolicy"]
+    for policy in policies:
+        _check_policy(policy)
     return {
-        role: _facts(role, name, template, policies, config) for role, template in templates.items()
+        role: _facts(role, name, template, task, policies, config)
+        for role, template in templates.items()
     }
 
 
@@ -104,6 +110,9 @@ _JOBSET_FIELDS = frozenset(
     {"suspend", "activeDeadlineSeconds", "successPolicy", "failurePolicy", "replicatedJobs"}
 )
 _REPLICATED_JOB_FIELDS = frozenset({"name", "replicas", "template"})
+_POLICY_SPEC_FIELDS = frozenset({"podSelector", "policyTypes", "ingress", "egress"})
+_PEER_FIELDS = frozenset({"podSelector", "namespaceSelector", "ipBlock"})
+_PORT_FIELDS = frozenset({"protocol", "port", "endPort"})
 _JOB_TEMPLATE_FIELDS = frozenset({"backoffLimit", "activeDeadlineSeconds", "template"})
 _DO_NOT_DISRUPT = {"karpenter.sh/do-not-disrupt": "true"}
 _BENCH_TOLERATION = {"key": BENCH_TAINT, "value": "true", "effect": "NoSchedule"}
@@ -137,18 +146,24 @@ def _closed(what: str, value: Mapping[str, Any], allowed: frozenset[str]) -> Non
         raise ManifestError(f"{what} sets {', '.join(unknown)}, which a task may not")
 
 
-def _identity(doc: dict[str, Any]) -> tuple[str, dict[str, str]]:
-    """The workload's name, which must be the one its task and attempt labels give, and those
-    labels."""
+def _identity(
+    doc: dict[str, Any], task: TaskSpec, config: KubernetesConfig
+) -> tuple[str, dict[str, str]]:
+    """The workload's name and its pods' task labels, which must be this attempt's; and the
+    workload must start suspended, for Kueue to admit it."""
     _closed(doc["kind"], doc, frozenset({"apiVersion", "kind", "metadata", "spec"}))
     if doc.get("apiVersion") != _API_VERSIONS[doc["kind"]]:
         raise ManifestError(f"a {doc['kind']} is {_API_VERSIONS[doc['kind']]}")
-    labels = doc["metadata"].get("labels", {})
-    task, attempt = labels.get(TASK_LABEL), labels.get(ATTEMPT_LABEL)
-    name = doc["metadata"].get("name")
-    if name != f"sa-{task}-{attempt}":
-        raise ManifestError(f"the workload {name!r} isn't named for task {task}, attempt {attempt}")
-    return name, {TASK_LABEL: str(task), ATTEMPT_LABEL: str(attempt)}
+    own = {TASK_LABEL: task_label(task.key.task), ATTEMPT_LABEL: str(task.attempt)}
+    metadata = doc["metadata"]
+    _closed("the workload's metadata", metadata, frozenset({"name", "namespace", "labels"}))
+    if metadata.get("name") != task.name:
+        raise ManifestError(f"the workload {metadata.get('name')!r} isn't {task.name}")
+    if metadata.get("labels") != {**own, QUEUE_LABEL: config.queue}:
+        raise ManifestError(f"the workload's labels aren't {task.name}'s")
+    if doc["spec"].get("suspend") is not True:
+        raise ManifestError("the workload doesn't start suspended")
+    return task.name, own
 
 
 def _templates(doc: dict[str, Any]) -> list[dict[str, Any]]:
@@ -184,22 +199,41 @@ def _template_role(template: dict[str, Any], own: Mapping[str, str]) -> PodName:
     return cast(PodName, role)
 
 
-def _check_secret(doc: dict[str, Any], name: str, templates: Mapping[PodName, Any]) -> None:
-    """A Secret is one pod's, and holds that pod's part of the task's secret and no other's."""
+def _check_secret(doc: dict[str, Any], task: TaskSpec, templates: Mapping[PodName, Any]) -> str:
+    """A Secret is one pod's, and holds the task with that pod's part of its secret and nothing
+    else; its owner is returned."""
     _closed("a Secret", doc, frozenset({"apiVersion", "kind", "metadata", "type", "stringData"}))
     secret = doc["metadata"].get("name", "")
-    owner = next((role for role in templates if secret == f"{name}-{role}"), None)
+    owner = next((role for role in templates if secret == f"{task.name}-{role}"), None)
     if owner is None or doc.get("apiVersion") != "v1" or doc.get("type") != "Opaque":
         raise ManifestError(f"the Secret {secret!r} isn't one of this task's pods' Secrets")
     data = doc.get("stringData", {})
     if set(data) != {"task.json"}:
         raise ManifestError(f"{owner}: its Secret holds {sorted(data)}, not task.json alone")
     try:
-        parts = json.loads(data["task.json"]).get("secret", {})
-    except (ValueError, AttributeError):
-        raise ManifestError(f"{owner}: its Secret's task.json isn't a task") from None
-    if not isinstance(parts, dict) or set(parts) - {owner}:
-        raise ManifestError(f"{owner}: its Secret holds another pod's part of the task's secret")
+        held = json.loads(data["task.json"])
+    except ValueError:
+        held = None
+    if held != own_part(task, owner):
+        raise ManifestError(
+            f"{owner}: its Secret holds more or other than its own part of the task"
+        )
+    return owner
+
+
+def _check_policy(doc: dict[str, Any]) -> None:
+    _closed("a NetworkPolicy", doc, frozenset({"apiVersion", "kind", "metadata", "spec"}))
+    if doc.get("apiVersion") != "networking.k8s.io/v1":
+        raise ManifestError("a NetworkPolicy is networking.k8s.io/v1")
+    spec = doc.get("spec", {})
+    _closed("a NetworkPolicy", spec, _POLICY_SPEC_FIELDS)
+    for direction, key in (("ingress", "from"), ("egress", "to")):
+        for rule in spec.get(direction, []):
+            _closed(f"an {direction} rule", rule, frozenset({key, "ports"}))
+            for peer in rule.get(key) or []:
+                _closed(f"an {direction} peer", peer, _PEER_FIELDS)
+            for port in rule.get("ports") or []:
+                _closed(f"an {direction} port", port, _PORT_FIELDS)
 
 
 def _labels(task: TaskSpec, pod: str) -> dict[str, str]:
@@ -382,8 +416,13 @@ def _job(
     }
 
 
-def _secret(task: TaskSpec, config: KubernetesConfig, pod: PodName) -> dict[str, Any]:
+def own_part(task: TaskSpec, pod: str) -> Any:
+    """The task as `pod`'s Secret holds it: with only that pod's part of the task's secret."""
     own = task.model_copy(update={"secret": {pod: task.secret[pod]} if pod in task.secret else {}})
+    return own.model_dump(mode="json")
+
+
+def _secret(task: TaskSpec, config: KubernetesConfig, pod: PodName) -> dict[str, Any]:
     return {
         "apiVersion": "v1",
         "kind": "Secret",
@@ -393,7 +432,7 @@ def _secret(task: TaskSpec, config: KubernetesConfig, pod: PodName) -> dict[str,
             "labels": _labels(task, pod),
         },
         "type": "Opaque",
-        "stringData": {"task.json": json.dumps(own.model_dump(mode="json"), sort_keys=True)},
+        "stringData": {"task.json": json.dumps(own_part(task, pod), sort_keys=True)},
     }
 
 
@@ -472,6 +511,7 @@ def _facts(
     role: PodName,
     name: str,
     template: dict[str, Any],
+    task: TaskSpec,
     policies: list[dict[str, Any]],
     config: KubernetesConfig,
 ) -> PodFacts:
@@ -499,6 +539,17 @@ def _facts(
             raise ManifestError(f"{role}: it mounts {mount['name']!r}, which isn't a volume")
         if ("persistentVolumeClaim" in volume or "secret" in volume) and not mount.get("readOnly"):
             raise ManifestError(f"{role}: it mounts {mount['name']!r} writable")
+    claims = {name_ for name_, volume in volumes.items() if "persistentVolumeClaim" in volume}
+    data = {
+        mount["mountPath"]: mount.get("subPath")
+        for mount in container.get("volumeMounts", [])
+        if mount["name"] in claims
+    }
+    if data != dict(task.pods[role].data):
+        raise ManifestError(f"{role}: it mounts the data {data}, not its task's")
+    accounts = {config.task_service_account, config.staging_service_account}
+    if spec.get("serviceAccountName") not in accounts:
+        raise ManifestError(f"{role}: it runs as {spec.get('serviceAccountName')!r}, not a task's")
     security = {**spec.get("securityContext", {}), **container.get("securityContext", {})}
     capabilities = security.get("capabilities", {})
     user, group = security.get("runAsUser"), security.get("runAsGroup")
@@ -523,7 +574,7 @@ def _facts(
         api=api,
         kubernetes_token=spec.get("automountServiceAccountToken") is not False
         or any(token.get("audience") != API_AUDIENCE for token in tokens),
-        aws_role=spec.get("serviceAccountName") == config.staging_service_account,
+        aws_role=spec.get("serviceAccountName") != config.task_service_account,
         devices=int(limits.get(GPU, 0)),
     )
 

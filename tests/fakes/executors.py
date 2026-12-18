@@ -70,7 +70,7 @@ class ScriptedExecutor(Executor):
             value["peers"] = sorted(value["peers"])
         return {"pods.json": json.dumps(facts, sort_keys=True, indent=2) + "\n"}
 
-    def _pods(self, manifests: Mapping[str, str]) -> Mapping[str, PodFacts]:
+    def _pods(self, task: TaskSpec, manifests: Mapping[str, str]) -> Mapping[str, PodFacts]:
         pods = json.loads(manifests["pods.json"])
         return {
             pod: PodFacts(**{**fields, "peers": frozenset(fields["peers"])})

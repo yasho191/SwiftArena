@@ -64,7 +64,7 @@ class Executor(ABC):
     def render(self, task: TaskSpec) -> Mapping[str, str]:
         """The attempt's manifests by path, checked against the pod-class rules."""
         manifests = self._render(task)
-        facts = self._pods(manifests)
+        facts = self._pods(task, manifests)
         check_pods(task, facts)
         return manifests
 
@@ -87,8 +87,8 @@ class Executor(ABC):
     def _render(self, task: TaskSpec) -> Mapping[str, str]: ...
 
     @abstractmethod
-    def _pods(self, manifests: Mapping[str, str]) -> Mapping[str, PodFacts]:
-        """Read each pod's facts back from the rendered manifests."""
+    def _pods(self, task: TaskSpec, manifests: Mapping[str, str]) -> Mapping[str, PodFacts]:
+        """Read each pod's facts back from the task's rendered manifests."""
 
     @abstractmethod
     async def _create(self, task: TaskSpec, manifests: Mapping[str, str]) -> None:
@@ -122,6 +122,8 @@ def _broken(task: TaskSpec, pod: PodName, pod_class: PodClass, facts: PodFacts) 
     problems = []
     if not PINNED_IMAGE.fullmatch(facts.image):
         problems.append(f"image {facts.image!r} is not pinned by digest")
+    elif facts.image != task.pods[pod].image:
+        problems.append(f"runs {facts.image}, not its task's image")
     if facts.user is None or facts.user.split(":")[0] in {"0", "root"}:
         problems.append("runs as root")
     if facts.privileged:

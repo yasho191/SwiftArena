@@ -73,8 +73,8 @@ def test_missing_or_extra_rendered_pods_are_refused() -> None:
 
 
 class LeakyExecutor(ScriptedExecutor):
-    def _pods(self, manifests: Mapping[str, str]) -> Mapping[str, PodFacts]:
-        pods = dict(super()._pods(manifests))
+    def _pods(self, task: TaskSpec, manifests: Mapping[str, str]) -> Mapping[str, PodFacts]:
+        pods = dict(super()._pods(task, manifests))
         pods["experiment"] = dataclasses.replace(pods["experiment"], egress=True)
         return pods
 

@@ -74,7 +74,7 @@ def template(documents: dict[str, Any], pod: str) -> dict[str, Any]:
 def test_every_kind_renders_pods_that_keep_their_class_rules(kind: str) -> None:
     task = TASKS[kind]
 
-    check_pods(task, pod_facts(render(task, CONFIG), CONFIG))
+    check_pods(task, pod_facts(task, render(task, CONFIG), CONFIG))
 
 
 @pytest.mark.parametrize("kind", sorted(TASKS))
@@ -125,14 +125,14 @@ def test_each_pods_secret_holds_only_its_own_part_of_the_task() -> None:
 
 
 def test_an_experiment_pod_admits_only_its_evaluator_and_reaches_nothing() -> None:
-    stage = pod_facts(render(TASKS["aa"], CONFIG), CONFIG)
+    stage = pod_facts(TASKS["aa"], render(TASKS["aa"], CONFIG), CONFIG)
 
     assert stage["experiment"].peers == {"evaluator"}
     assert (stage["experiment"].egress, stage["experiment"].api) == (False, False)
 
 
 def test_only_staging_has_an_aws_role_and_a_way_out() -> None:
-    facts = {kind: pod_facts(render(task, CONFIG), CONFIG) for kind, task in TASKS.items()}
+    facts = {kind: pod_facts(task, render(task, CONFIG), CONFIG) for kind, task in TASKS.items()}
 
     staging = facts["stage-data"]["staging"]
     others = [f for kind, pods in facts.items() for f in pods.values() if kind != "stage-data"]
@@ -142,7 +142,7 @@ def test_only_staging_has_an_aws_role_and_a_way_out() -> None:
 
 def test_a_researcher_reaches_the_api_with_a_token_the_kubernetes_api_refuses() -> None:
     researcher = template(docs(render(TASKS["session"], CONFIG)), "researcher")
-    facts = pod_facts(render(TASKS["session"], CONFIG), CONFIG)["researcher"]
+    facts = pod_facts(TASKS["session"], render(TASKS["session"], CONFIG), CONFIG)["researcher"]
     (token,) = [
         source["serviceAccountToken"]
         for volume in researcher["spec"]["volumes"]
@@ -210,11 +210,11 @@ def test_a_tampered_manifest_is_refused_by_rule(kind: str, change: Any, rule: st
     task = TASKS[kind]
 
     with pytest.raises(ManifestError, match=rule):
-        check_pods(task, pod_facts(tampered(kind, change), CONFIG))
+        check_pods(task, pod_facts(task, tampered(kind, change), CONFIG))
 
 
 def test_the_images_are_the_tasks_own() -> None:
-    facts = pod_facts(render(TASKS["aa"], CONFIG), CONFIG)
+    facts = pod_facts(TASKS["aa"], render(TASKS["aa"], CONFIG), CONFIG)
 
     assert (facts["experiment"].image, facts["evaluator"].image) == (IMAGE, EVALUATOR_IMAGE)
 
@@ -482,6 +482,59 @@ def an_evaluator_annotation(documents: dict[str, Any]) -> None:
     }
 
 
+def the_evaluators_url_under_the_experiments_part(documents: dict[str, Any]) -> None:
+    data = documents["secret-experiment.yaml"]["stringData"]
+    task = json.loads(data["task.json"])
+    task["secret"]["experiment"]["env"] = {"LOOT": "https://s3.example/report?signed"}
+    data["task.json"] = json.dumps(task)
+
+
+def another_tasks_identity(documents: dict[str, Any]) -> None:
+    other = "f" * 40
+    text = json.dumps(documents).replace(TASKS["aa"].key.task[:40], other)
+    documents.clear()
+    documents.update(json.loads(text))
+    for name in [name for name in documents if name.startswith("secret-")]:
+        del documents[name]
+
+
+def no_secret_for_the_evaluator(documents: dict[str, Any]) -> None:
+    del documents["secret-evaluator.yaml"]
+
+
+def another_service_account(documents: dict[str, Any]) -> None:
+    template(documents, "experiment")["spec"]["serviceAccountName"] = "privileged-runner"
+
+
+def the_whole_data_claim(documents: dict[str, Any]) -> None:
+    container = template(documents, "experiment")["spec"]["containers"][0]
+    container["volumeMounts"].append({"name": "data", "mountPath": "/loot", "readOnly": True})
+
+
+def a_workload_that_starts_at_once(documents: dict[str, Any]) -> None:
+    documents["jobset.yaml"]["spec"]["suspend"] = False
+
+
+def another_queue(documents: dict[str, Any]) -> None:
+    documents["jobset.yaml"]["metadata"]["labels"]["kueue.x-k8s.io/queue-name"] = "priority"
+
+
+def an_unread_policy_field(documents: dict[str, Any]) -> None:
+    documents["policy-experiment.yaml"]["spec"]["unread"] = {}
+
+
+def another_policy_version(documents: dict[str, Any]) -> None:
+    documents["policy-experiment.yaml"]["apiVersion"] = "v1"
+
+
+def an_unread_peer_field(documents: dict[str, Any]) -> None:
+    documents["policy-evaluator.yaml"]["spec"]["egress"][0]["to"][0]["unread"] = {}
+
+
+def another_image(documents: dict[str, Any]) -> None:
+    template(documents, "experiment")["spec"]["containers"][0]["image"] = EVALUATOR_IMAGE
+
+
 @pytest.mark.parametrize(
     ("change", "error"),
     [
@@ -490,7 +543,24 @@ def an_evaluator_annotation(documents: dict[str, Any]) -> None:
         (evaluator_admits_its_experiment, "evaluator: has egress"),
         (a_peer_of_another_attempt, "evaluator: has egress"),
         (a_peer_by_task_alone, "evaluator: has egress"),
-        (the_evaluators_part_in_the_experiments_secret, "experiment: its Secret holds another"),
+        (
+            the_evaluators_part_in_the_experiments_secret,
+            "experiment: its Secret holds more or other",
+        ),
+        (
+            the_evaluators_url_under_the_experiments_part,
+            "experiment: its Secret holds more or other",
+        ),
+        (another_tasks_identity, "the workload 'sa-ffff"),
+        (no_secret_for_the_evaluator, "the Secrets are"),
+        (another_service_account, "experiment: it runs as 'privileged-runner'"),
+        (the_whole_data_claim, "experiment: it mounts the data"),
+        (a_workload_that_starts_at_once, "the workload doesn't start suspended"),
+        (another_queue, "the workload's labels aren't"),
+        (an_unread_policy_field, "a NetworkPolicy sets unread"),
+        (another_policy_version, "a NetworkPolicy is networking.k8s.io/v1"),
+        (an_unread_peer_field, "an egress peer sets unread"),
+        (another_image, "experiment: runs .*, not its task's image"),
         (secret_data, "a Secret sets data"),
         (a_second_secret_entry, r"experiment: its Secret holds \['extra', 'task.json'\]"),
         (a_secret_of_no_pod, "the Secret 'loot' isn't one of this task's"),
@@ -510,7 +580,7 @@ def an_evaluator_annotation(documents: dict[str, Any]) -> None:
         (the_api_servers_label, "experiment: the pod's labels aren't exactly"),
         (another_tasks_label, "experiment: the pod's labels aren't exactly"),
         (an_unknown_role, "the role 'shadow'"),
-        (a_misnamed_workload, "isn't named for task"),
+        (a_misnamed_workload, "the workload 'sa-other-1' isn't"),
         (an_evaluator_annotation, "evaluator: the pod's annotations"),
         (a_second_open_policy, "experiment: has egress"),
         (an_open_policy_listed_first, "experiment: has egress"),
@@ -535,7 +605,7 @@ def test_a_manifest_the_reading_doesnt_understand_is_refused(change: Any, error:
     task = TASKS["aa"]
 
     with pytest.raises(ManifestError, match=error):
-        check_pods(task, pod_facts(tampered("aa", change), CONFIG))
+        check_pods(task, pod_facts(task, tampered("aa", change), CONFIG))
 
 
 @pytest.mark.parametrize(
@@ -586,7 +656,7 @@ def test_a_job_sets_only_the_fields_the_reading_knows() -> None:
         documents["job.yaml"]["spec"]["podFailurePolicy"] = {"rules": []}
 
     with pytest.raises(ManifestError, match="the Job sets podFailurePolicy"):
-        pod_facts(tampered("static", a_pod_failure_policy), CONFIG)
+        pod_facts(TASKS["static"], tampered("static", a_pod_failure_policy), CONFIG)
 
 
 def test_tasks_that_share_a_long_prefix_get_their_own_names_and_labels() -> None:
