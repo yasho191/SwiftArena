@@ -154,6 +154,7 @@ nav:
       - Campaigns: reference/campaigns.md
       - Experiments: reference/experiments.md
       - Evaluators: reference/evaluators.md
+      - AWS clients: reference/aws.md
       - Artifacts: reference/artifacts.md
       - Executors and workers: reference/executors.md
       - API: reference/api.md

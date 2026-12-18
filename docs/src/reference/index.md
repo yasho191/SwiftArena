@@ -14,5 +14,6 @@ explains how the pieces fit together.
 | [Campaigns](campaigns.md) | `swiftarena.records`, `swiftarena.campaigns`, `swiftarena.targets`, `swiftarena.researchers` | The shared ids, the campaign definition, `campaign.yaml` loading, hardware and engine, researchers |
 | [Experiments](experiments.md) | `swiftarena.experiments` | Candidates, experiments and their status, `submit` |
 | [Evaluators](evaluators.md) | `swiftarena.evaluators` | Evaluators, baselines, stage reports, the leaderboard |
+| [AWS clients](aws.md) | `swiftarena.aws` | `AwsConfig`, and the shared S3, DynamoDB, SQS, and Bedrock Runtime clients |
 | [Artifacts](artifacts.md) | `swiftarena.artifacts` | The stores, report and evidence keys, `ArtifactStoreContract` |
 | [Executors and workers](executors.md) | `swiftarena.executors`, `swiftarena.worker`, `swiftarena.cli` | `Executor`, `DockerExecutor`, the framed report, the pod roles, `ExecutorContract` |

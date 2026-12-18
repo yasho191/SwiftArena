@@ -13,6 +13,7 @@ import pytest
 import swiftarena
 import swiftarena.api
 import swiftarena.artifacts
+import swiftarena.aws
 import swiftarena.campaigns
 import swiftarena.evaluators
 import swiftarena.executors
@@ -101,6 +102,7 @@ def test_every_public_name_is_on_a_reference_page() -> None:
         swiftarena,
         swiftarena.api,
         swiftarena.artifacts,
+        swiftarena.aws,
         swiftarena.campaigns,
         swiftarena.evaluators,
         swiftarena.executors,

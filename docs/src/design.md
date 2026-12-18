@@ -17,6 +17,7 @@ keeps it.
 |---|---|---|
 | `swiftarena` | Types, errors, component specs and the registry, connector helpers, sandboxes, serving, and the scripted fakes and contract suites in `swiftarena.testing` | `swiftarena.__all__` |
 | `swiftarena.records` | What every record shares: the base, the ids, and their constrained forms | the module |
+| `swiftarena.aws` | `AwsConfig` and the shared boto3 clients for S3, DynamoDB, SQS, and Bedrock Runtime, which take credentials only from the default chain | `swiftarena.aws.__all__` |
 | `swiftarena.artifacts` | `ArtifactRef`, `ReportKey`, the artifact stores, and `ArtifactStoreContract` | `swiftarena.artifacts.__all__` |
 | `swiftarena.researchers` | `Researcher`, `PluginRef`, and sessions | `swiftarena.researchers.__all__` |
 | `swiftarena.targets` | `Hardware` and the baseline `Engine` | `swiftarena.targets.__all__` |
@@ -29,7 +30,7 @@ keeps it.
 
 Dependencies point one way, in three layers. The core imports none of the
 packages above it. Those packages are ranked, and each imports only packages
-ranked below it: `records`, then `artifacts`, then `researchers` and `targets`,
+ranked below it: `records`, then `aws`, then `artifacts`, then `researchers` and `targets`,
 then `evaluators`, `campaigns`, `experiments`, `executors`, and the `worker`.
 The entrypoints, `api` and `cli`, sit on top, and nothing imports them. No
 import crosses a layer upward, not even inside a function or under
@@ -614,6 +615,7 @@ swiftarena/
   testing/         ScriptedSandbox, ScriptedResult; serving.py (ScriptedTarget, ScriptedEngine, ScriptedBench); contracts/ with one suite per family (SandboxContract, DeployTargetContract)
   api/             app.py (create_app), models/ (every API model, Principal), routes/, services/ (CampaignService, EvaluatorService), auth.py, errors.py, sockets.py (TaskServer)
   records.py       Record, the ids and their constrained forms
+  aws/             records.py (AwsConfig), clients.py (AwsClients, iterate_in_thread)
   artifacts/       records.py (ArtifactRef, ReportKey), base.py (ArtifactStore), file.py, memory.py, testing.py
   researchers/     records.py (Researcher, PluginRef, Session)
   targets/         records.py (Hardware, Engine)
