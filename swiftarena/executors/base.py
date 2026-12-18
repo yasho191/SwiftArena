@@ -12,6 +12,8 @@ from swiftarena.records import TaskId
 Phase = Literal["absent", "suspended", "pending", "running", "succeeded", "failed"]
 
 ENGINE_PORT = 8000
+# The supervisor's port, on which the evaluator switches the engine between baseline and candidate.
+CONTROL_PORT = 8001
 
 
 @dataclass(frozen=True)

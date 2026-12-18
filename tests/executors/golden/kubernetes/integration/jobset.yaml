@@ -1,0 +1,167 @@
+apiVersion: jobset.x-k8s.io/v1alpha2
+kind: JobSet
+metadata:
+  name: sa-9f9f9f9f9f9f-1
+  namespace: sa-team-a
+  labels:
+    swiftarena.dev/task: 9f9f9f9f9f9f
+    swiftarena.dev/attempt: '1'
+    kueue.x-k8s.io/queue-name: sa-campaigns
+spec:
+  suspend: true
+  successPolicy:
+    operator: All
+    targetReplicatedJobs:
+    - evaluator
+  failurePolicy:
+    maxRestarts: 0
+  replicatedJobs:
+  - name: engine
+    replicas: 1
+    template:
+      spec:
+        backoffLimit: 0
+        activeDeadlineSeconds: 600
+        template:
+          metadata:
+            labels:
+              swiftarena.dev/task: 9f9f9f9f9f9f
+              swiftarena.dev/attempt: '1'
+              swiftarena.dev/role: engine
+            annotations:
+              karpenter.sh/do-not-disrupt: 'true'
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            enableServiceLinks: false
+            serviceAccountName: swiftarena-task
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 65534
+              runAsGroup: 65534
+              fsGroup: 65534
+              seccompProfile:
+                type: RuntimeDefault
+            nodeSelector:
+              swiftarena.dev/pool: dev
+            containers:
+            - name: engine
+              image: registry.example/swiftarena/engine@sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+              args:
+              - worker
+              - run
+              - --role
+              - engine
+              env: []
+              resources:
+                requests:
+                  cpu: '1'
+                  memory: 4096Mi
+                  nvidia.com/gpu: 1
+                limits:
+                  cpu: '1'
+                  memory: 4096Mi
+                  nvidia.com/gpu: 1
+              securityContext:
+                privileged: false
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                  - ALL
+              volumeMounts:
+              - name: task
+                mountPath: /task
+                readOnly: true
+              - name: tmp
+                mountPath: /tmp
+              - name: shm
+                mountPath: /dev/shm
+            volumes:
+            - name: task
+              secret:
+                secretName: sa-9f9f9f9f9f9f-1-engine
+            - name: tmp
+              emptyDir:
+                sizeLimit: 4Gi
+            - name: shm
+              emptyDir:
+                medium: Memory
+                sizeLimit: 64Mi
+  - name: evaluator
+    replicas: 1
+    template:
+      spec:
+        backoffLimit: 0
+        activeDeadlineSeconds: 600
+        template:
+          metadata:
+            labels:
+              swiftarena.dev/task: 9f9f9f9f9f9f
+              swiftarena.dev/attempt: '1'
+              swiftarena.dev/role: evaluator
+          spec:
+            restartPolicy: Never
+            automountServiceAccountToken: false
+            enableServiceLinks: false
+            serviceAccountName: swiftarena-task
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 65534
+              runAsGroup: 65534
+              fsGroup: 65534
+              seccompProfile:
+                type: RuntimeDefault
+            nodeSelector:
+              swiftarena.dev/pool: cpu
+            containers:
+            - name: evaluator
+              image: registry.example/swiftarena/evaluator@sha256:efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef
+              args:
+              - worker
+              - run
+              - --role
+              - evaluator
+              env: []
+              resources:
+                requests:
+                  cpu: '1'
+                  memory: 4096Mi
+                limits:
+                  cpu: '1'
+                  memory: 4096Mi
+              securityContext:
+                privileged: false
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                  - ALL
+              volumeMounts:
+              - name: task
+                mountPath: /task
+                readOnly: true
+              - name: tmp
+                mountPath: /tmp
+              - name: shm
+                mountPath: /dev/shm
+            volumes:
+            - name: task
+              secret:
+                secretName: sa-9f9f9f9f9f9f-1-evaluator
+            - name: tmp
+              emptyDir:
+                sizeLimit: 4Gi
+            - name: shm
+              emptyDir:
+                medium: Memory
+                sizeLimit: 64Mi
+            affinity:
+              podAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      swiftarena.dev/task: 9f9f9f9f9f9f
+                      swiftarena.dev/attempt: '1'
+                      swiftarena.dev/role: engine
+                  topologyKey: topology.kubernetes.io/zone

@@ -1,0 +1,38 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sa-9f9f9f9f9f9f-1-baseline
+  namespace: sa-team-a
+  labels:
+    swiftarena.dev/task: 9f9f9f9f9f9f
+    swiftarena.dev/attempt: '1'
+    swiftarena.dev/role: baseline
+spec:
+  podSelector:
+    matchLabels:
+      swiftarena.dev/task: 9f9f9f9f9f9f
+      swiftarena.dev/attempt: '1'
+      swiftarena.dev/role: baseline
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress: []
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+    ports:
+    - protocol: UDP
+      port: 53
+    - protocol: TCP
+      port: 53
+  - to:
+    - ipBlock:
+        cidr: 52.216.0.0/15
+    ports:
+    - protocol: TCP
+      port: 443

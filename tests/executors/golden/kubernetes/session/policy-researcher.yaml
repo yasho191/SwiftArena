@@ -1,0 +1,52 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sa-9f9f9f9f9f9f-1-researcher
+  namespace: sa-team-a
+  labels:
+    swiftarena.dev/task: 9f9f9f9f9f9f
+    swiftarena.dev/attempt: '1'
+    swiftarena.dev/role: researcher
+spec:
+  podSelector:
+    matchLabels:
+      swiftarena.dev/task: 9f9f9f9f9f9f
+      swiftarena.dev/attempt: '1'
+      swiftarena.dev/role: researcher
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress: []
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+    ports:
+    - protocol: UDP
+      port: 53
+    - protocol: TCP
+      port: 53
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: swiftarena-system
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: swiftarena-api
+    ports:
+    - protocol: TCP
+      port: 8000
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: swiftarena-system
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: swiftarena-gateway
+    ports:
+    - protocol: TCP
+      port: 8080

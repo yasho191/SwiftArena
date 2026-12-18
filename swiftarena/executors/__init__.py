@@ -1,4 +1,5 @@
 from swiftarena.executors.base import (
+    CONTROL_PORT,
     ENGINE_PORT,
     Executor,
     Observation,
@@ -11,6 +12,7 @@ from swiftarena.executors.records import (
     GROUPS,
     PODS,
     Container,
+    KubernetesConfig,
     PodClass,
     PodGroup,
     PodName,
@@ -19,12 +21,14 @@ from swiftarena.executors.records import (
 )
 
 __all__ = [
+    "CONTROL_PORT",
     "ENGINE_PORT",
     "GROUPS",
     "MARKER",
     "PODS",
     "Container",
     "Executor",
+    "KubernetesConfig",
     "Observation",
     "Phase",
     "PodClass",

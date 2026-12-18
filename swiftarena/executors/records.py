@@ -111,3 +111,32 @@ class TaskSpec(BaseModel):
                     f"pods.{pod}.devices: {pod} runs on a GPU node and needs an accelerator"
                 )
         return self
+
+
+class KubernetesConfig(BaseModel):
+    """Where the Kubernetes executor puts a task's pods, and what their policies may reach.
+
+    Pods reach nothing outside the cluster except through these: the API and the gateway for
+    researcher pods, S3's addresses for the pods that upload, and the staging proxy for data
+    staging. The VPC has no other route out.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    namespace: str = Field(pattern=r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+    dev_pool: str = "dev"
+    bench_pool: str = "bench"
+    cpu_pool: str = "cpu"
+    queue: str = Field(default="sa-campaigns", description="The Kueue LocalQueue tasks join.")
+    control_namespace: str = "swiftarena-system"
+    api_labels: dict[str, str] = {"app.kubernetes.io/name": "swiftarena-api"}
+    gateway_labels: dict[str, str] = {"app.kubernetes.io/name": "swiftarena-gateway"}
+    api_port: PositiveInt = 8000
+    gateway_port: PositiveInt = 8080
+    s3_cidrs: list[str] = Field(min_length=1, description="The region's S3 prefix list.")
+    staging_cidrs: list[str] = Field(
+        default_factory=list, description="The staging proxy's addresses, the one way out."
+    )
+    task_service_account: str = "swiftarena-task"
+    staging_service_account: str = "swiftarena-staging"
+    data_claim: str = "swiftarena-data"

@@ -1,0 +1,20 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sa-9f9f9f9f9f9f-1-kernel
+  namespace: sa-team-a
+  labels:
+    swiftarena.dev/task: 9f9f9f9f9f9f
+    swiftarena.dev/attempt: '1'
+    swiftarena.dev/role: kernel
+spec:
+  podSelector:
+    matchLabels:
+      swiftarena.dev/task: 9f9f9f9f9f9f
+      swiftarena.dev/attempt: '1'
+      swiftarena.dev/role: kernel
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress: []
+  egress: []

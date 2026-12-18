@@ -1,0 +1,31 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sa-9f9f9f9f9f9f-1-engine
+  namespace: sa-team-a
+  labels:
+    swiftarena.dev/task: 9f9f9f9f9f9f
+    swiftarena.dev/attempt: '1'
+    swiftarena.dev/role: engine
+spec:
+  podSelector:
+    matchLabels:
+      swiftarena.dev/task: 9f9f9f9f9f9f
+      swiftarena.dev/attempt: '1'
+      swiftarena.dev/role: engine
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          swiftarena.dev/task: 9f9f9f9f9f9f
+          swiftarena.dev/attempt: '1'
+          swiftarena.dev/role: evaluator
+    ports:
+    - protocol: TCP
+      port: 8000
+    - protocol: TCP
+      port: 8001
+  egress: []
