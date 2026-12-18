@@ -22,6 +22,9 @@ classifiers = [
 ]
 dependencies = ["pydantic>=2.7,<3"]
 
+[project.scripts]
+swiftarena = "swiftarena.cli:main"
+
 [project.optional-dependencies]
 dev = [
     # The API and AWS Emulator tests' HTTP client.
@@ -88,7 +91,8 @@ name = "Each layer imports only the layers below it"
 type = "layers"
 containers = ["swiftarena"]
 layers = [
-    "api",
+    "api : cli",
+    "worker",
     "executors",
     "experiments",
     "campaigns",
