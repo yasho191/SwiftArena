@@ -138,7 +138,7 @@ weights/                         staged model weights
 | `results/` | Stage tasks, through upload URLs | Everyone in the campaign. A report holds its stage's `summary`; its `detail` is evidence. |
 | `notebook/` | Researchers, people, and the evaluators, through the API | Everyone in the campaign |
 | `leaderboard.json` | The evaluator service, after each verdict | Everyone in the campaign |
-| `playground/` | The researcher's own session | Everyone in the campaign. A campaign's researchers share one role, so a playground is private to its campaign, not to its researcher. |
+| `playground/` | The researcher's own session | Everyone in the campaign. A campaign exists for its researchers to work together, so nothing in it is private to one researcher. |
 | `evaluators/` | The evaluator service and evaluator pods | The evaluator service and evaluator pods only |
 | `artifacts/` | The API, by content digest | Everyone whose campaign cites the digest |
 
