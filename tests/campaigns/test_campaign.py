@@ -409,3 +409,18 @@ def test_importing_the_harness_leaves_the_harness_extra_for_the_calls_that_need_
     loaded = subprocess.run([sys.executable, "-c", imports], capture_output=True, text=True)
 
     assert loaded.stdout.strip() == "[]", loaded.stderr
+
+
+@pytest.mark.parametrize("registry", ["", "registry example", "/", "UPPER.example", "a/b.example"])
+def test_the_registry_is_a_host(campaign: Campaign, registry: str) -> None:
+    with pytest.raises(CampaignError, match="registry"):
+        submit(
+            campaign,
+            ExperimentId("EXP-1"),
+            pushed(campaign.id),
+            reasoning="why",
+            registry=registry,
+            earlier=[],
+            submitted_at=NOW,
+            researcher=KERNELS,
+        )

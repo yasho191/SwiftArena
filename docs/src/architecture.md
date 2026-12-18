@@ -247,8 +247,9 @@ on EKS.
       endpoint, with deletion protection and point-in-time recovery on.
     - People log in through Amazon Cognito or your own OIDC provider. Worker
       pods prove who they are with pod-bound tokens. Control-plane components
-      reach AWS through EKS Pod Identity, one least-privilege role each, and
-      data-plane pods get no AWS role at all.
+      reach AWS through EKS Pod Identity, one least-privilege role each. Of
+      the data-plane pods, only researchers, scoped to their own campaign's
+      prefix and repository, and the staging task get a role.
     - No pod reaches the internet. The subnets have no NAT or internet gateway,
       and pods reach AWS only through VPC endpoints, whose policies allow only
       SwiftArena's bucket and table.

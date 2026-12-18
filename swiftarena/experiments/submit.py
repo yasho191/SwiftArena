@@ -76,7 +76,15 @@ def submit(
         raise CampaignError(f"{experiment_id}: {describe(error)}") from error
 
 
+# A registry host, such as `123456789012.dkr.ecr.us-west-2.amazonaws.com`, with an optional port.
+_REGISTRY = re.compile(
+    r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:[0-9]{1,5})?"
+)
+
+
 def _check_image(campaign: Campaign, candidate: Candidate, registry: str) -> None:
+    if not _REGISTRY.fullmatch(registry):
+        raise CampaignError(f"registry: {registry!r} is not a registry host")
     repository = campaign.repository(registry)
     if candidate.image == campaign.engine.image:
         if candidate.patches:

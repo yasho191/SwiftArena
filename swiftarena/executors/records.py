@@ -152,6 +152,17 @@ _INTERNAL = tuple(
 )
 
 
+def _endpoint_address(value: str) -> str:
+    """One interface endpoint's address in the VPC: a single private host, not a range."""
+    network = ipaddress.ip_network(_cidr(value))
+    if network.num_addresses != 1:
+        raise ValueError(f"{network} is a range; list each endpoint address as a /32 or /128")
+    address = network.network_address
+    if not address.is_private or address.is_loopback or address.is_link_local:
+        raise ValueError(f"{address} is not an endpoint address inside the VPC")
+    return str(network)
+
+
 def _public_cidr(value: str) -> str:
     network = ipaddress.ip_network(_cidr(value))
     for block in _INTERNAL:
@@ -165,6 +176,7 @@ Name = Annotated[str, Field(pattern=r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]
 LabelValue = Annotated[str, Field(pattern=r"^[A-Za-z0-9]([-_.A-Za-z0-9]{0,61}[A-Za-z0-9])?$")]
 Cidr = Annotated[str, AfterValidator(_cidr)]
 PublicCidr = Annotated[str, AfterValidator(_public_cidr)]
+EndpointAddress = Annotated[str, AfterValidator(_endpoint_address)]
 
 
 class KubernetesConfig(BaseModel):
@@ -188,7 +200,7 @@ class KubernetesConfig(BaseModel):
     api_port: PositiveInt = 8000
     gateway_port: PositiveInt = 8080
     s3_cidrs: list[PublicCidr] = Field(min_length=1, description="The region's S3 prefix list.")
-    registry_cidrs: list[Cidr] = Field(
+    registry_cidrs: list[EndpointAddress] = Field(
         min_length=1,
         description="The addresses of the VPC's ECR endpoints, through which researchers push.",
     )

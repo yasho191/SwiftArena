@@ -700,7 +700,7 @@ def _reach(
                         # Anything outside its own task that may connect in counts as egress too.
                         egress = True
                     elif (encoded in endpoints and _only(ports, "TCP", endpoints[encoded])) or (
-                        set(peer) == {"ipBlock"} and _aws(peer["ipBlock"], ports, config)
+                        set(peer) == {"ipBlock"} and _aws(role, peer["ipBlock"], ports, config)
                     ):
                         api = True
                     elif encoded == dns and role not in _CANDIDATES and _dns_only(ports):
@@ -737,13 +737,24 @@ def _dns_only(ports: list[dict[str, Any]] | None) -> bool:
     )
 
 
+# The AWS endpoints a role may reach beyond S3: ECR for researchers, who push images, and the
+# Pod Identity agent for the roles that hold an AWS role.
+_REGISTRY_ROLES = frozenset({"researcher"})
+_CREDENTIAL_ROLES = frozenset({"researcher", "staging"})
+
+
 def _aws(
-    block: dict[str, Any], ports: list[dict[str, Any]] | None, config: KubernetesConfig
+    role: str, block: dict[str, Any], ports: list[dict[str, Any]] | None, config: KubernetesConfig
 ) -> bool:
-    """S3 and ECR on 443, or the node's Pod Identity agent on its port, and nothing wider."""
+    """S3 on 443; ECR on 443 for a researcher; the node's Pod Identity agent on its port for a
+    pod with an AWS role; and nothing wider."""
     cidr = block.get("cidr")
     if block.get("except"):
         return False
-    if cidr in config.s3_cidrs or cidr in config.registry_cidrs:
+    if cidr in config.s3_cidrs or (role in _REGISTRY_ROLES and cidr in config.registry_cidrs):
         return _only(ports, "TCP", 443)
-    return cidr == POD_IDENTITY_AGENT and _only(ports, "TCP", POD_IDENTITY_PORT)
+    return (
+        role in _CREDENTIAL_ROLES
+        and cidr == POD_IDENTITY_AGENT
+        and _only(ports, "TCP", POD_IDENTITY_PORT)
+    )

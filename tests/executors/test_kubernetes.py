@@ -249,7 +249,7 @@ def credentials_for_the_experiment(documents: dict[str, Any]) -> None:
 def test_an_experiment_pod_reaches_neither_the_registry_nor_credentials(change: Any) -> None:
     task = TASKS["aa"]
 
-    with pytest.raises(ManifestError, match="experiment: reaches the API"):
+    with pytest.raises(ManifestError, match="experiment: has egress"):
         check_pods(task, pod_facts(task, tampered("aa", change), CONFIG))
 
 
@@ -735,6 +735,11 @@ def test_a_manifest_the_reading_doesnt_understand_is_refused(change: Any, error:
         {"s3_cidrs": ["fd00:ec2::254/128"]},
         {"namespace": "swiftarena-system"},
         {"registry_cidrs": []},
+        {"registry_cidrs": ["10.0.0.0/8"]},
+        {"registry_cidrs": ["0.0.0.0/0"]},
+        {"registry_cidrs": ["169.254.170.23/32"]},
+        {"registry_cidrs": ["127.0.0.1/32"]},
+        {"registry_cidrs": ["52.216.1.1/32"]},
     ],
     ids=[
         "cidr",
@@ -748,6 +753,11 @@ def test_a_manifest_the_reading_doesnt_understand_is_refused(change: Any, error:
         "s3-at-the-ipv6-metadata-service",
         "the-control-plane",
         "no-registry",
+        "registry-spanning-the-vpc",
+        "registry-everywhere",
+        "registry-at-the-agent",
+        "registry-on-loopback",
+        "registry-outside-the-vpc",
     ],
 )
 def test_a_bad_config_is_refused(fields: dict[str, Any]) -> None:
@@ -802,3 +812,37 @@ def test_the_last_attempt_keeps_the_pod_hostname_a_dns_label() -> None:
     assert len(f"{last.name}-experiment-0-0") <= 63
     with pytest.raises(ValidationError):
         TaskSpec.model_validate({**TASKS["aa"].model_dump(), "attempt": MAX_ATTEMPT + 1})
+
+
+ECR_RULE = {
+    "to": [{"ipBlock": {"cidr": REGISTRY_CIDRS[0]}}],
+    "ports": [{"protocol": "TCP", "port": 443}],
+}
+AGENT_RULE = {
+    "to": [{"ipBlock": {"cidr": "169.254.170.23/32"}}],
+    "ports": [{"protocol": "TCP", "port": 80}],
+}
+
+
+@pytest.mark.parametrize(
+    ("kind", "pod", "rule"),
+    [
+        ("static", "static", ECR_RULE),
+        ("static", "static", AGENT_RULE),
+        ("baseline", "baseline", ECR_RULE),
+        ("baseline", "baseline", AGENT_RULE),
+        ("aa", "evaluator", ECR_RULE),
+        ("aa", "evaluator", AGENT_RULE),
+    ],
+    ids=lambda value: value if isinstance(value, str) else None,
+)
+def test_only_the_roles_that_need_them_reach_ecr_and_credentials(
+    kind: str, pod: str, rule: dict[str, Any]
+) -> None:
+    task = TASKS[kind]
+
+    def add(documents: dict[str, Any]) -> None:
+        documents[f"policy-{pod}.yaml"]["spec"]["egress"].append(rule)
+
+    with pytest.raises(ManifestError, match=f"{pod}: has egress"):
+        check_pods(task, pod_facts(task, tampered(kind, add), CONFIG))
