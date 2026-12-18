@@ -22,7 +22,7 @@ the GitHub repository.
     ```bash
     git clone https://github.com/yasho191/SwiftArena
     cd SwiftArena
-    pip install -e ".[dev]"
+    pip install -e ".[dev,harness]"
     ```
 
     Use this to work on SwiftArena itself. [Contributing](../contributing.md)
@@ -41,10 +41,10 @@ target template. Extras add what the other connectors and the tooling need.
 
 | Extra | Adds | Needed for |
 |---|---|---|
-| `harness` | PyYAML | `load_campaign`, which reads `campaign.yaml` |
+| `harness` | FastAPI, Uvicorn, boto3, PyYAML | the API, the AWS clients and the S3 store, and `load_campaign`, which reads `campaign.yaml` |
 | `serving` | [AIPerf](https://github.com/ai-dynamo/aiperf), PyYAML | `ComposeTarget` deploys and their benchmark gate |
 | `docs` | MkDocs Material, mkdocstrings | building this site |
-| `dev` | ruff, mypy, pytest, type stubs | running the test suite |
+| `dev` | ruff, mypy, import-linter, pytest, type stubs | running the checks; the test suite needs `harness` too |
 
 Install one or more with the usual bracket syntax:
 

@@ -10,7 +10,7 @@ welcome as issues and pull requests on
 git clone https://github.com/yasho191/SwiftArena
 cd SwiftArena
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev,docs]"
+pip install -e ".[dev,docs,harness]"
 ```
 
 ## Run the checks

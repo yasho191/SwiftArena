@@ -47,6 +47,19 @@ builds on, and the harness's first layer:
   `campaign.yaml` into frozen, typed records or names the field that is wrong.
   Campaigns and candidates are fingerprinted, a started campaign refuses a
   change to what it registered, and a repeated candidate becomes `duplicate`.
+- Evaluators in `swiftarena.evaluators`: a named, unchangeable pair of an
+  accuracy rule, one of AIPerf's datasets and the drop allowed on it, and a
+  performance rule, the least gain that counts. A campaign names one.
+- The HTTP API in `swiftarena.api`, on FastAPI: campaign and evaluator routes
+  with a committed OpenAPI contract, problem details for every error, revision
+  checks, and idempotent creates. Its storage is in memory until H.7.
+- `DockerExecutor` in `swiftarena.executors`, which runs a task's engine and
+  evaluator containers on one GPU machine on an internal network of their own,
+  after checking every rendered container against the pod rules.
+- Artifact stores in `swiftarena.artifacts`, in a directory or an S3 bucket,
+  with create-only writes and digest checks on read; and shared boto3 clients
+  for S3, DynamoDB, SQS, and Bedrock Runtime in `swiftarena.aws`, tested against
+  [AWS Emulator](https://github.com/aws/aws-emulator).
 <!-- --8<-- [end:intro] -->
 
 ## Install

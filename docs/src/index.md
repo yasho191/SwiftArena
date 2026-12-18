@@ -22,8 +22,8 @@ verifies each one end to end, and moves verified wins toward production.
 <div class="ticker">
   <div><strong>2</strong><span>Verification axes: accuracy and performance</span></div>
   <div><strong>7</strong><span>Evaluation stages, static to confirm</span></div>
-  <div><strong>3</strong><span>Default accuracy evals</span></div>
-  <div><strong>3</strong><span>Default performance traces</span></div>
+  <div><strong>6</strong><span>AIPerf accuracy datasets an evaluator can use</span></div>
+  <div><strong>2</strong><span>Goals: capacity within latency SLOs, or peak throughput</span></div>
   <div><strong>5</strong><span>Accelerators: H100, H200, B200, L40S, Trainium 2</span></div>
 </div>
 
@@ -35,7 +35,8 @@ verifies each one end to end, and moves verified wins toward production.
 
     A campaign fixes the model, goal, workload, hardware, and budget. Bring
     Claude Code or Codex with your own skills and tools as plugins, and the
-    platform orchestrates the rest. Being built.
+    platform orchestrates the rest. The campaign API is built; researcher
+    sessions are being built.
 
     [:octicons-arrow-right-24: A campaign, end to end](architecture.md#a-campaign-end-to-end)
 
@@ -45,7 +46,8 @@ verifies each one end to end, and moves verified wins toward production.
 
     An API, UI, scheduler, evaluator service, and model gateway decide what runs. Model
     deployments and evaluators on Amazon EKS run it, and reports land in S3.
-    Being built.
+    The API, the Docker executor, and the S3 store are built; the rest is being
+    built.
 
     [:octicons-arrow-right-24: Architecture](architecture.md)
 
@@ -53,9 +55,10 @@ verifies each one end to end, and moves verified wins toward production.
 
     ---
 
-    Every experiment is measured on two axes, accuracy and performance, on the
-    datasets its campaign selects, with defaults for generic optimizations.
-    Being built.
+    Every experiment is measured on two axes by the campaign's evaluator: an
+    accuracy eval on one of AIPerf's datasets, within an allowed drop, and a
+    minimum gain in performance. Evaluators are defined; the stages are being
+    built.
 
     [:octicons-arrow-right-24: The evaluators](architecture.md#how-the-evaluators-verify-an-optimization)
 

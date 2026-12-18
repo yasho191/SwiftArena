@@ -13,7 +13,9 @@ The platform orchestrates the rest.
 
 The harness is being built. These diagrams show the target design, and the
 [harness design](harness.md) holds the interfaces, protocols, and roadmap behind
-each one. The last part shows the core that already ships. Every diagram uses
+each one. The campaign and evaluator API, the Docker executor, the artifact
+stores, and the AWS clients exist; the evaluation stages, the scheduler, and the
+researchers come next. The last part shows the core that already ships. Every diagram uses
 the same colors: purple for the control plane, teal for the data plane, amber
 for hardware, and blue for what you bring.
 
@@ -65,7 +67,7 @@ sequenceDiagram
   K->>M: admit, start on a benchmark node, whole GPU
   K->>E: start on the same node
   loop ABBA turns, baseline and candidate
-    E->>M: accuracy evals, then the workload
+    E->>M: the evaluator's accuracy eval, then the workload
     M-->>E: responses, timed outside the engine
   end
   E->>API: ask for an upload URL, with its pod token and lease epoch
@@ -103,7 +105,7 @@ sequenceDiagram
   participant R as Researchers
   participant D as Data plane
   participant Ref as Evaluator service
-  Owner->>API: create campaign: model, goal, trace, targets, budget
+  Owner->>API: create campaign: model, goal, workload, hardware, engine, evaluator, budget
   API->>D: measure the pinned baseline on each target
   D-->>API: baseline and its noise bar
   API->>R: start sessions with the brief and your plugins
@@ -122,8 +124,9 @@ sequenceDiagram
 
 !!! note "Notice"
 
-    - The goal and its minimum effect are registered before the first
-      experiment, so a campaign can't move its own goalposts.
+    - The goal and the evaluator, with its minimum effect and allowed accuracy
+      drop, are registered before the first experiment, and an evaluator never
+      changes, so a campaign can't move its own goalposts.
     - Researchers iterate freely in the playground. Only a submitted experiment
       counts, and the harness reruns it from scratch.
 

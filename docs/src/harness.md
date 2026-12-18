@@ -2226,26 +2226,31 @@ that. H.8 runs the first real campaign with researchers on one GPU, before
 Kubernetes, the UI, or Trainium. H.9 moves the control plane onto EKS, and H.10
 makes the whole AWS side reproducible.
 
-| Step | Title | Depends on | Needs |
-|---|---|---|---|
-| H.0 | `chore!: remove the RL reward layer, tag v0.2-rl` | none | none |
-| H.1 | `feat(harness): domain records, candidates, reports, fingerprints` | H.0 | none |
-| H.2 | `feat(harness): Executor, DockerExecutor, evaluator and runner roles, FileArtifactStore` | H.1 | GPU for live |
-| H.3 | `feat(evaluators): e2e stage and gate run for configuration candidates` | H.2 | GPU |
-| H.4 | `feat(evaluators): datasets, accuracy evals, and the integration stage` | H.3 | GPU |
-| H.5 | `feat(evaluators): correctness, micro, and attribution for kernels` | H.4 | GPU |
-| H.6 | `docs(reports): acceptance reports for three vLLM [Perf] pull requests` | H.5 | GPU, two nodes preferred |
-| H.7 | `feat(api): control plane on Docker: campaigns, experiments, OIDC, scheduler, evaluator service` | H.6 | GPU for live |
-| H.8 | `feat(research): Researcher family, lab tools, gateway, first campaign` | H.7 | GPU; one EKS GPU node for the Box check |
-| H.9 | `feat(harness): KubernetesExecutor on EKS with JobSet and Kueue, S3 completion` | H.8 | EKS cluster; GPU node for live |
-| H.10 | `feat(deploy): Helm chart and Terraform for AWS` | H.9 | AWS account |
-| H.11 | `feat(deploy): benchmark pool on EKS and the neighbor-noise study` | H.10 | EKS, GPU nodes |
-| H.12 | `feat(ui): campaign UI` | H.7 | none |
-| H.13 | `feat(targets): Trainium 2 on Trn2 with vllm-neuron and NKI` | H.9 | EKS, trn2.48xlarge |
-| H.14 | `feat(proposers): OpenEvolve and ShinkaEvolve evaluators` | H.7 | none |
-| H.15 | `feat(evaluators): compiled patches and the formal tier` | H.9 | EKS, GPU |
-| H.16 | `feat(research): the SwiftArena harness plugin` | H.8 | GPU |
-| H.17 | `feat(research): StrandsResearcher` | H.8 | GPU |
+| Step | Title | Depends on | Needs | Status |
+|---|---|---|---|---|
+| H.0 | `chore!: remove the RL reward layer, tag v0.2-rl` | none | none | done |
+| H.1 | `feat(harness): domain records, candidates, reports, fingerprints` | H.0 | none | done |
+| H.2 | `feat(harness): Executor, DockerExecutor, evaluator and runner roles, FileArtifactStore` | H.1 | GPU for live | done |
+| C.1 | `feat(api): the campaign API contract` | H.2 | none | done |
+| C.2 | `feat(evaluators): named evaluators, with an accuracy part and a perf part` | C.1 | none | done |
+| C.3 | `refactor: packages by concern, models in records.py, layers as lint` | C.2 | none | done |
+| C.4 | `feat(aws): shared boto3 clients, tested against AWS Emulator` | C.3 | Docker | done |
+| C.5 | `feat(artifacts): S3ArtifactStore` | C.4 | Docker | done |
+| H.3 | `feat(evaluators): e2e stage and gate run for configuration candidates` | H.2 | GPU | next |
+| H.4 | `feat(evaluators): datasets, accuracy evals, and the integration stage` | H.3 | GPU | planned |
+| H.5 | `feat(evaluators): correctness, micro, and attribution for kernels` | H.4 | GPU | planned |
+| H.6 | `docs(reports): acceptance reports for three vLLM [Perf] pull requests` | H.5 | GPU, two nodes preferred | planned |
+| H.7 | `feat(api): control plane on Docker: campaigns, experiments, OIDC, scheduler, evaluator service` | H.6 | GPU for live | planned |
+| H.8 | `feat(research): Researcher family, lab tools, gateway, first campaign` | H.7 | GPU; one EKS GPU node for the Box check | planned |
+| H.9 | `feat(harness): KubernetesExecutor on EKS with JobSet and Kueue, S3 completion` | H.8 | EKS cluster; GPU node for live | planned |
+| H.10 | `feat(deploy): Helm chart and Terraform for AWS` | H.9 | AWS account | planned |
+| H.11 | `feat(deploy): benchmark pool on EKS and the neighbor-noise study` | H.10 | EKS, GPU nodes | planned |
+| H.12 | `feat(ui): campaign UI` | H.7 | none | planned |
+| H.13 | `feat(targets): Trainium 2 on Trn2 with vllm-neuron and NKI` | H.9 | EKS, trn2.48xlarge | planned |
+| H.14 | `feat(proposers): OpenEvolve and ShinkaEvolve evaluators` | H.7 | none | planned |
+| H.15 | `feat(evaluators): compiled patches and the formal tier` | H.9 | EKS, GPU | planned |
+| H.16 | `feat(research): the SwiftArena harness plugin` | H.8 | GPU | planned |
+| H.17 | `feat(research): StrandsResearcher` | H.8 | GPU | planned |
 
 ```text
 H.0 → H.1 → H.2 → H.3 → H.4 → H.5 → H.6 (decision) → H.7 ┬→ H.8 ┬→ H.9 ┬→ H.10 → H.11
@@ -2254,6 +2259,11 @@ H.0 → H.1 → H.2 → H.3 → H.4 → H.5 → H.6 (decision) → H.7 ┬→ H.
                                                            ├→ H.12
                                                            └→ H.14
 ```
+
+C.1 to C.5 came between H.2 and H.3. They fixed the API's contracts and the
+evaluators, enforced the package layers as lint, and built the AWS clients and
+the S3 store, ahead of the control plane in H.7 and EKS in H.9, which build on
+them. H.3 is next.
 
 H.6 is a decision point:
 continue if at least one report materially corrects a claimed gain and an author
@@ -2286,6 +2296,30 @@ before the platform layers.
 - [x] Result: the contract is fixed and committed, and later steps build storage behind `CampaignService` without changing a route.
 - [x] Unit: every route and every error, through `httpx2`'s ASGI transport. The committed `openapi.json` matches the app, and every error response in it is a problem. Live: n/a. Perf: n/a.
 
+### C.2 Evaluators
+- [x] Files: `swiftarena/evaluators/records.py`, `swiftarena/api/models/evaluators.py`, `swiftarena/api/routes/{common,evaluators}.py`, `swiftarena/api/services/{evaluators,paging}.py`, `docs/src/reference/openapi.json`, tests.
+- [x] Change: an evaluator is a name, an `accuracy` part (one of AIPerf's accuracy benchmarks and the most a candidate may drop below the baseline), and a `perf` part (the least gain that counts). `POST`, `GET`, and `DELETE /v1/evaluators`, with no way to change one: a name is taken once, and one that a campaign names can't be deleted. A built-in `default`, GSM8K within 2 points and a 3% gain. A campaign names one evaluator; a task's pod may read evaluators but not write them. `MAX_BLOCKS` stays one constant.
+- [x] Result: a campaign's rules can't change under it, and each stage report records the whole evaluator that judged it.
+- [x] Unit: every route and its errors; an unsupported dataset and an out-of-range bound are refused; a pod can't create or delete; a client needs the evaluator scopes; a deleted evaluator is refused while a campaign names it. Live: n/a. Perf: n/a.
+
+### C.3 Packages by concern, and the layers as lint
+- [x] Files: `swiftarena/{records,worker,cli}.py`, `swiftarena/{artifacts,researchers,targets,evaluators,campaigns,experiments,executors}/`, `scripts/check_code_rules.py`, `pyproject.toml`, `.github/workflows/ci.yml`, tests.
+- [x] Change: `swiftarena/harness/` split into one package per concern. Every package keeps its public models in its `records.py`, and the API keeps its own under `swiftarena/api/models/`. `lint-imports` (import-linter) reads the layers from `pyproject.toml` and fails on an import that crosses one upward; `scripts/check_code_rules.py` fails on a module in no layer, on a layer whose import loads one above it, and on a model outside its package's `records.py`. Both run in CI after mypy, in place of `tests/test_layering.py`.
+- [x] Result: a reader knows where a package's data is defined, and a new package can't dodge the import rules.
+- [x] Unit: a planted violation of each rule fails its check: an upward import, a sibling import, a lazy import in a function, a package left out of the layers, a module loaded by name at import, and a model outside `records.py`. Live: n/a. Perf: n/a.
+
+### C.4 AWS clients
+- [x] Files: `swiftarena/aws/{records,clients}.py`, `infra/images/aws-emulator.Dockerfile`, `tests/emulator.py`, tests.
+- [x] Change: boto3 clients for S3, DynamoDB, SQS, and Bedrock Runtime, made once from one `AwsConfig` and shared, with standard retries, timeouts, and a `swiftarena-<version>` user agent. Credentials come only from the default chain; `AwsConfig` has no field for a key. Async code calls the clients through `asyncio.to_thread`, and reads a streamed response with `iterate_in_thread`. The tests marked `emulator` run them against [AWS Emulator](https://github.com/aws/aws-emulator), pinned and installed only after checking AWS's signature, the key's fingerprint, and the package's digest, with telemetry off and its port on loopback only. CI runs them in their own job.
+- [x] Result: the control plane reaches S3, DynamoDB, SQS, and Bedrock through one policy, tested without an AWS account.
+- [x] Unit: the config is validated and every client follows the policy, offline. Against the emulator: create-only S3 writes and presigned uploads, an unsigned request refused, DynamoDB conditional creates and all-or-nothing transactions, SQS delivery, and Bedrock replies and streams. Live: n/a. Perf: n/a.
+
+### C.5 The S3 artifact store
+- [x] Files: `swiftarena/artifacts/s3.py`, tests.
+- [x] Change: `S3ArtifactStore` on the shared clients, under the file store's keys. Every create is a PutObject with `If-None-Match: *`: 412 means the key exists, and 409 `ConditionalRequestConflict` is retried until S3 decides. A refusal such as 403 is an error, never read as a missing object. Listings page past 1,000 keys. `MemoryArtifactStore` is removed; the offline tests use `FileArtifactStore` in a temporary directory.
+- [x] Result: the collab space's tree has a store in S3 with the same guarantees as on disk.
+- [x] Unit: `ArtifactStoreContract` against AWS Emulator, a listing of 1,005 keys, and, offline, a conflict retried until S3 decides, a 403 on each operation, and the spec's rebuild through the registry. Live: n/a. Perf: n/a.
+
 ### H.3 The e2e stage and `gate run`
 - [ ] Files: `swiftarena/targets/{base,nvidia}.py`, `swiftarena/builders/{base,vllm}.py`, `swiftarena/evaluators/{e2e,stats,supervisor}.py`, `swiftarena/serving/bench.py`, `swiftarena/cli.py`, tests.
 - [ ] Change: `NvidiaTarget`, `VllmBuilder` for configuration candidates, the supervisor and its control port, ABBA turns driven by the evaluator, the concurrency sweep with interpolated capacity and the fixed-rate run, with per-request checks from `profile_export.jsonl`, the statistics and stopping rule, A/A noise bars, and `swiftarena gate run <candidate> --target <spec> --workload <workload>`.
@@ -2295,7 +2329,7 @@ before the platform layers.
 
 ### H.4 Datasets, accuracy, and integration
 - [ ] Files: `swiftarena/evaluators/integration.py`, `swiftarena/serving/base.py` (public gates), `swiftarena/evaluators/accuracy.py`, tests.
-- [ ] Change: the default evals, Hugging Face datasets at pinned commits, seeded dev and held-out splits, AIPerf accuracy evals in both modes with paired statistics from `accuracy_export.jsonl`, the benchmark plugins that load pinned splits, the integration pod with served-output comparison on held-out prompts from AIPerf's raw export, the batch-invariance probe and the eval screen, accuracy evals and fidelity probes inside `e2e`, and the anonymous gate and `probe` called from the evaluator.
+- [ ] Change: the evaluator's accuracy eval, AIPerf's benchmark for its dataset pinned to a commit, seeded dev and held-out splits, AIPerf accuracy evals in both modes with paired statistics from `accuracy_export.jsonl`, the benchmark plugins that load pinned splits, the integration pod with served-output comparison on held-out prompts from AIPerf's raw export, the batch-invariance probe and the eval screen, accuracy evals and fidelity probes inside `e2e`, and the anonymous gate and `probe` called from the evaluator.
 - [ ] Result: a configuration that changes outputs is rejected before any benchmark hour.
 - [ ] Unit: scripted engines that change one token, that depend on batch composition, that answer unkeyed requests, and that answer probes differently from eval traffic each fail with their own rule. An evaluator whose dataset's held-out split is too small to detect its `max_drop` is refused. A score far above the baseline's is `held`. The paired bootstrap and McNemar's test on a recorded pair of `accuracy_export.jsonl` files match a hand computation.
 - [ ] Live (GPU): first check that a split plugin sends the same prompts as AIPerf's built-in `gsm8k`, `mmlu_pro`, and `math_500`, and that `profile_export_raw.jsonl` keeps vLLM's logprobs. Then `--kv-cache-dtype fp8` and a known-safe flag on the 8B model. Record both verdicts. Perf: the stage's wall time.
