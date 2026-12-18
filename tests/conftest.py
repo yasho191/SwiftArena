@@ -3,6 +3,7 @@ from collections.abc import AsyncIterator
 import httpx2
 import pytest
 from api_samples import Clock, authenticate
+from emulator import aws, emulator
 from records import CAMPAIGN_FILE
 
 from swiftarena.api import MemoryCampaignService, MemoryEvaluatorService, create_app
@@ -33,3 +34,6 @@ async def api(
     async with httpx2.AsyncClient(transport=transport, base_url="http://api") as client:
         client.headers["X-Test-Principal"] = "member"
         yield client
+
+
+__all__ = ["aws", "emulator"]
