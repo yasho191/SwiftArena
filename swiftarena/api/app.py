@@ -1,4 +1,5 @@
-"""The API application: the campaign routes, problem details for every error, and auth."""
+"""The API application: the campaign and evaluator routes, problem details for every error,
+and auth."""
 
 from collections.abc import Callable
 from typing import Any
@@ -11,7 +12,9 @@ from swiftarena.api import errors
 from swiftarena.api.auth import Authenticate, refuse_all
 from swiftarena.api.models.common import PROBLEM_MEDIA_TYPE
 from swiftarena.api.routes.campaigns import router as campaign_router
+from swiftarena.api.routes.evaluators import router as evaluator_router
 from swiftarena.api.services.campaigns import CampaignService
+from swiftarena.api.services.evaluators import EvaluatorService
 
 
 def _problem_responses(app: FastAPI) -> Callable[[], dict[str, Any]]:
@@ -34,8 +37,14 @@ def _problem_responses(app: FastAPI) -> Callable[[], dict[str, Any]]:
     return openapi
 
 
-def create_app(campaigns: CampaignService, *, authenticate: Authenticate = refuse_all) -> FastAPI:
-    """The API over `campaigns`; with no `authenticate`, every request is refused."""
+def create_app(
+    campaigns: CampaignService,
+    evaluators: EvaluatorService,
+    *,
+    authenticate: Authenticate = refuse_all,
+) -> FastAPI:
+    """The API over `campaigns` and `evaluators`; with no `authenticate`, every request is
+    refused."""
     app = FastAPI(
         title="SwiftArena",
         version=__version__,
@@ -44,8 +53,10 @@ def create_app(campaigns: CampaignService, *, authenticate: Authenticate = refus
         openapi_url=None,
     )
     app.state.campaigns = campaigns
+    app.state.evaluators = evaluators
     app.state.authenticate = authenticate
     errors.install(app)
     app.include_router(campaign_router)
+    app.include_router(evaluator_router)
     app.openapi = _problem_responses(app)  # type: ignore[method-assign]
     return app

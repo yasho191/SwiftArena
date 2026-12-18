@@ -14,7 +14,7 @@ from pydantic import (
     model_validator,
 )
 
-from swiftarena.evaluators.rules import AccuracyBenchmark
+from swiftarena.evaluators.rules import EvaluatorNameField
 from swiftarena.records import (
     CampaignIdField,
     CommitField,
@@ -142,8 +142,8 @@ class CampaignDefinition(Record):
     engine: Engine
     researchers: list[Researcher] = []
     plugin: PluginChoice = "swiftarena"
-    evaluator: AccuracyBenchmark = Field(
-        default="gsm8k", description="The AIPerf accuracy benchmark every candidate runs."
+    evaluator: EvaluatorNameField = Field(
+        default="default", description="The name of the evaluator that judges the campaign."
     )
     budget: Budget
 

@@ -3,7 +3,7 @@
 import hashlib
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Literal
@@ -84,6 +84,10 @@ class CampaignService(ABC):
     @abstractmethod
     async def advance(self, campaign_id: str, state: CampaignState) -> Campaign:
         """Move the campaign as the platform does: after its baseline, its stop, or its end."""
+
+    @abstractmethod
+    async def using(self, evaluator: str) -> Sequence[CampaignId]:
+        """The campaigns, in any state, that name `evaluator`."""
 
 
 class MemoryCampaignService(CampaignService):
@@ -199,6 +203,9 @@ class MemoryCampaignService(CampaignService):
                 f"the platform doesn't move a campaign from {current.state} to {state}"
             )
         return self._store(current, state=state)
+
+    async def using(self, evaluator: str) -> Sequence[CampaignId]:
+        return sorted(c.id for c in self.campaigns.values() if c.evaluator == evaluator)
 
     def _store(self, current: Campaign, **changes: object) -> Campaign:
         stored = Campaign.model_validate(

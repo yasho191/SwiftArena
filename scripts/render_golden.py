@@ -11,7 +11,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from swiftarena.api import MemoryCampaignService, create_app
+from swiftarena.api import MemoryCampaignService, MemoryEvaluatorService, create_app
 from swiftarena.executors.docker import DockerExecutor
 from swiftarena.serving import load_models
 from swiftarena.serving.compose import ComposeTarget
@@ -26,7 +26,7 @@ OPENAPI = ROOT / "docs" / "src" / "reference" / "openapi.json"
 
 def openapi() -> str:
     """The API's contract, as the golden file holds it."""
-    schema = create_app(MemoryCampaignService()).openapi()
+    schema = create_app(MemoryCampaignService(), MemoryEvaluatorService()).openapi()
     return json.dumps(schema, indent=2, sort_keys=True) + "\n"
 
 

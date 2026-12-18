@@ -50,6 +50,14 @@ class NotFound(ApiError):
     status, slug, title = 404, "not-found", "There is no such resource"
 
 
+class AlreadyExists(ApiError):
+    status, slug, title = 409, "already-exists", "A resource with this name already exists"
+
+
+class InUse(ApiError):
+    status, slug, title = 409, "in-use", "Something still uses this resource"
+
+
 class CampaignFrozen(ApiError):
     status, slug, title = 409, "campaign-frozen", "The campaign has started, so this can't change"
 

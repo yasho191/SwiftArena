@@ -52,7 +52,7 @@ def test_the_worked_example_parses_into_typed_records(campaign: Campaign) -> Non
     assert campaign.researchers[1].usd == Decimal("100.00")
     assert campaign.plugin == "swiftarena"
     assert campaign.budget.device_hours == 40
-    assert campaign.evaluator == "mmlu_pro"
+    assert campaign.evaluator == "default"
 
 
 def test_a_file_without_an_id_gets_a_fresh_one(campaign: Campaign) -> None:
@@ -63,13 +63,13 @@ def test_a_file_without_an_id_gets_a_fresh_one(campaign: Campaign) -> None:
     assert again.fingerprint() == campaign.fingerprint()
 
 
-def test_a_file_without_an_evaluator_is_judged_on_gsm8k(tmp_path: Path) -> None:
+def test_a_file_without_an_evaluator_is_judged_by_the_default(tmp_path: Path) -> None:
     document = yaml.safe_load(CAMPAIGN_FILE.read_text(encoding="utf-8"))
     del document["evaluator"]
     path = tmp_path / "campaign.yaml"
     path.write_text(yaml.safe_dump(document), encoding="utf-8")
 
-    assert load_campaign(path).evaluator == "gsm8k"
+    assert load_campaign(path).evaluator == "default"
 
 
 def test_a_file_keeps_its_own_id(tmp_path: Path) -> None:
@@ -114,7 +114,7 @@ def test_campaign_ids_sort_by_creation_time(monkeypatch: pytest.MonkeyPatch) -> 
         ({"budget__device_hours": -5}, "budget.device_hours"),
         ({"budget__tokens": 1000}, "budget.tokens"),
         ({"team": "Team A"}, "team"),
-        ({"evaluator": "aime"}, "evaluator: Input should be 'gsm8k'"),
+        ({"evaluator": "Llama Chat"}, "evaluator: String should match pattern"),
         ({"surprise": True}, "surprise"),
     ],
     ids=lambda value: value if isinstance(value, str) else None,
@@ -194,7 +194,7 @@ def test_what_the_campaign_registered_is_frozen_once_it_starts(
             *campaign.researchers[1:],
         ],
         "plugin": "none",
-        "evaluator": "gsm8k",
+        "evaluator": "strict",
         "model": campaign.model.model_copy(update={"revision": "f" * 40}),
     }
 

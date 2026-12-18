@@ -11,7 +11,7 @@ from pydantic import (
 )
 
 from swiftarena.artifacts.refs import ArtifactRef, require_audience
-from swiftarena.evaluators.rules import AccuracyBenchmark, EvaluatorRules
+from swiftarena.evaluators.rules import AccuracyDataset, Evaluator
 from swiftarena.records import (
     CampaignIdField,
     CommitField,
@@ -61,7 +61,7 @@ class AccuracyEval(Record):
     AIPerf benchmark that grades it, and the dev and held-out splits fixed at campaign start."""
 
     dataset: DatasetRef
-    benchmark: AccuracyBenchmark
+    benchmark: AccuracyDataset
     split: Split | None = None
 
 
@@ -116,7 +116,7 @@ class StageReport(Record):
     experiment: ExperimentIdField
     target: TargetNameField
     stage: Stage
-    rules: EvaluatorRules
+    evaluator: Evaluator
     verdict: Verdict
     rule: str | None
     trust: Literal["inside", "outside"]

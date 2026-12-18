@@ -1,36 +1,42 @@
 """The campaign routes: create, list, read, revise, and move a campaign through its states."""
 
-from typing import Annotated, Any
+from typing import Annotated
 
 from fastapi import APIRouter, Header, Query, Request, Response, status
 
 from swiftarena.api.auth import Caller
-from swiftarena.api.errors import PreconditionFailed, PreconditionRequired
+from swiftarena.api.errors import Invalid, NotFound, PreconditionFailed, PreconditionRequired
 from swiftarena.api.models.campaigns import (
     Campaign,
     CampaignCreate,
     CampaignSummary,
     CampaignUpdate,
 )
-from swiftarena.api.models.common import PROBLEM_MEDIA_TYPE, Page, Problem
+from swiftarena.api.models.common import FieldError, Page
+from swiftarena.api.routes.common import IdempotencyKey, problems
 from swiftarena.api.services.campaigns import MAX_PAGE, Action, CampaignService
+from swiftarena.api.services.evaluators import EvaluatorService
 from swiftarena.campaigns.records import CampaignState
 from swiftarena.records import TeamId
 
+router = APIRouter(prefix="/v1/campaigns", tags=["campaigns"], responses=problems(401, 403))
 
-def _problems(*statuses: int) -> dict[int | str, dict[str, Any]]:
-    return {code: {"model": Problem, "content": {PROBLEM_MEDIA_TYPE: {}}} for code in statuses}
-
-
-router = APIRouter(prefix="/v1/campaigns", tags=["campaigns"], responses=_problems(401, 403))
-
-IdempotencyKey = Annotated[str | None, Header(max_length=200, alias="Idempotency-Key")]
 IfMatch = Annotated[str | None, Header(alias="If-Match")]
 
 
 def _service(request: Request) -> CampaignService:
     service: CampaignService = request.app.state.campaigns
     return service
+
+
+async def _evaluator_exists(request: Request, name: str) -> None:
+    evaluators: EvaluatorService = request.app.state.evaluators
+    try:
+        await evaluators.get(name)
+    except NotFound:
+        raise Invalid(
+            errors=[FieldError(field="evaluator", message=f"no evaluator named {name!r}")]
+        ) from None
 
 
 def etag(revision: int) -> str:
@@ -52,7 +58,7 @@ def _with_etag(response: Response, campaign: Campaign) -> Campaign:
 @router.post(
     "",
     status_code=status.HTTP_201_CREATED,
-    responses=_problems(422),
+    responses=problems(422),
     summary="Create a draft campaign",
 )
 async def create_campaign(
@@ -63,6 +69,7 @@ async def create_campaign(
     idempotency_key: IdempotencyKey = None,
 ) -> Campaign:
     caller.require(body.team, "member", "campaigns:write")
+    await _evaluator_exists(request, body.evaluator)
     campaign = await _service(request).create(
         body, caller=caller.subject, idempotency_key=idempotency_key
     )
@@ -85,7 +92,7 @@ async def list_campaigns(
     return await _service(request).list(teams=teams, state=state, cursor=cursor, limit=limit)
 
 
-@router.get("/{campaign_id}", responses=_problems(404), summary="Read a campaign")
+@router.get("/{campaign_id}", responses=problems(404), summary="Read a campaign")
 async def get_campaign(
     campaign_id: str, caller: Caller, request: Request, response: Response
 ) -> Campaign:
@@ -96,7 +103,7 @@ async def get_campaign(
 
 @router.patch(
     "/{campaign_id}",
-    responses=_problems(404, 409, 412, 422, 428),
+    responses=problems(404, 409, 412, 422, 428),
     summary="Revise a campaign; each field given replaces that field whole",
 )
 async def update_campaign(
@@ -112,6 +119,8 @@ async def update_campaign(
     caller.require(current.team, "member", "campaigns:write")
     if if_match is None:
         raise PreconditionRequired()
+    if body.evaluator is not None:
+        await _evaluator_exists(request, body.evaluator)
     campaign = await service.update(campaign_id, body, revision=_revision(if_match))
     return _with_etag(response, campaign)
 
@@ -131,7 +140,7 @@ async def _act(
     return _with_etag(response, await service.act(campaign_id, action, revision=revision))
 
 
-_ACTION_RESPONSES = _problems(404, 409, 412)
+_ACTION_RESPONSES = problems(404, 409, 412)
 
 
 @router.post(

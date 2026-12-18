@@ -20,7 +20,8 @@ from records import (
 
 from swiftarena.campaigns import Campaign, Finding, Goal, LatencyGoal, ThroughputGoal, Workload
 from swiftarena.evaluators import (
-    RULES,
+    DEFAULT_EVALUATOR,
+    MAX_BLOCKS,
     AccuracyEval,
     Baseline,
     DatasetRef,
@@ -121,7 +122,7 @@ def records(campaign: Campaign) -> list[BaseModel]:
             experiment=EXP_3,
             target=TARGET,
             stage="correctness",
-            rules=RULES,
+            evaluator=DEFAULT_EVALUATOR,
             verdict="fail",
             rule="correctness.sentinel",
             trust="outside",
@@ -364,8 +365,12 @@ def test_a_throughput_goal_names_nothing_but_its_kind() -> None:
     assert goal.concurrencies == [1, 2, 4, 8, 16, 32, 64, 128, 256]
 
 
-def test_every_campaign_is_judged_by_one_set_of_rules() -> None:
-    assert (RULES.min_effect, RULES.max_blocks, RULES.max_accuracy_drop) == (0.03, 8, 0.01)
+def test_the_default_evaluator_judges_gsm8k_within_a_point_and_gains_of_3_percent() -> None:
+    accuracy, perf = DEFAULT_EVALUATOR.accuracy, DEFAULT_EVALUATOR.perf
+
+    assert DEFAULT_EVALUATOR.name == "default"
+    assert (accuracy.dataset, accuracy.max_drop, perf.min_effect) == ("gsm8k", 0.01, 0.03)
+    assert MAX_BLOCKS == 8
 
 
 def test_a_campaign_sets_no_evaluation_rules(campaign: Campaign) -> None:

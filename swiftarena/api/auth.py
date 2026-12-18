@@ -44,6 +44,13 @@ class Principal(BaseModel):
         if not self.can(team, role, scope):
             raise Forbidden(f"{scope} on team {team} needs the {role} role")
 
+    def require_scope(self, scope: str, *, write: bool) -> None:
+        """For what no team owns, such as evaluators: anyone may read; pods never write."""
+        if write and self.kind == "pod":
+            raise Forbidden(f"{scope}: a task's pod may not change this")
+        if self.scopes is not None and scope not in self.scopes:
+            raise Forbidden(f"{scope}: the caller's token doesn't grant it")
+
     def readable(self) -> list[TeamId]:
         """The teams whose campaigns this caller may read."""
         return sorted(team for team in self.roles if self.can(team, "viewer", "campaigns:read"))

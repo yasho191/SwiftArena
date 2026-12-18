@@ -1,68 +1,14 @@
 import copy
-from collections.abc import AsyncIterator
-from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx2
 import pytest
-from fastapi import Request
-from samples import definition
+from api_samples import as_, definition, problem
 
-from swiftarena.api import MemoryCampaignService, Principal, create_app
-from swiftarena.api.errors import InvalidTransition, Unauthenticated
+from swiftarena.api import MemoryCampaignService, MemoryEvaluatorService, create_app
+from swiftarena.api.errors import InvalidTransition
 from swiftarena.api.models import CampaignCreate
-from swiftarena.records import CampaignId, TeamId
-
-TEAM = TeamId("inference")
-PRINCIPALS = {
-    "member": Principal(subject="ana", kind="person", roles={TEAM: "member"}),
-    "viewer": Principal(subject="bo", kind="person", roles={TEAM: "viewer"}),
-    "outsider": Principal(subject="cy", kind="person", roles={TeamId("research"): "admin"}),
-    "pod": Principal(subject="pod-1", kind="pod", roles={TEAM: "admin"}),
-    "reader-client": Principal(
-        subject="ci", kind="client", roles={TEAM: "member"}, scopes=frozenset({"campaigns:read"})
-    ),
-    "writer-client": Principal(
-        subject="evolve",
-        kind="client",
-        roles={TEAM: "member"},
-        scopes=frozenset({"campaigns:read", "campaigns:write"}),
-    ),
-}
-
-
-async def authenticate(request: Request) -> Principal:
-    name = request.headers.get("X-Test-Principal")
-    if name not in PRINCIPALS:
-        raise Unauthenticated()
-    return PRINCIPALS[name]
-
-
-class Clock:
-    def __init__(self) -> None:
-        self.moment = datetime(2026, 12, 17, 9, 0, tzinfo=UTC)
-
-    def __call__(self) -> datetime:
-        self.moment += timedelta(seconds=1)
-        return self.moment
-
-
-@pytest.fixture
-def service() -> MemoryCampaignService:
-    return MemoryCampaignService(now=Clock())
-
-
-@pytest.fixture
-async def api(service: MemoryCampaignService) -> AsyncIterator[httpx2.AsyncClient]:
-    app = create_app(service, authenticate=authenticate)
-    transport = httpx2.ASGITransport(app=app)
-    async with httpx2.AsyncClient(transport=transport, base_url="http://api") as client:
-        client.headers["X-Test-Principal"] = "member"
-        yield client
-
-
-def as_(name: str) -> dict[str, str]:
-    return {"X-Test-Principal": name}
+from swiftarena.records import CampaignId
 
 
 async def created(api: httpx2.AsyncClient, who: str = "member", **changes: Any) -> dict[str, Any]:
@@ -72,19 +18,10 @@ async def created(api: httpx2.AsyncClient, who: str = "member", **changes: Any) 
     return body
 
 
-def problem(response: httpx2.Response, status: int, slug: str) -> dict[str, Any]:
-    assert response.status_code == status, response.text
-    assert response.headers["content-type"] == "application/problem+json"
-    body: dict[str, Any] = response.json()
-    assert body["type"] == f"https://swiftarena.dev/problems/{slug}"
-    assert body["status"] == status
-    return body
-
-
 async def test_with_no_authentication_configured_every_request_is_refused(
     service: MemoryCampaignService,
 ) -> None:
-    app = create_app(service)
+    app = create_app(service, MemoryEvaluatorService())
     async with httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=app), base_url="http://api"
     ) as client:
@@ -103,7 +40,7 @@ async def test_create_returns_a_draft_with_its_location_and_etag(api: httpx2.Asy
     assert response.headers["etag"] == '"1"'
     assert (body["state"], body["evaluator"], body["revision"]) == (
         "draft",
-        "mmlu_pro",
+        "default",
         1,
     )
     assert body["started_at"] is None
@@ -122,7 +59,7 @@ async def test_create_returns_a_draft_with_its_location_and_etag(api: httpx2.Asy
             "researchers.0.agent",
         ),
         ({"surprise": True}, "surprise"),
-        ({"evaluator": "aime"}, "evaluator"),
+        ({"evaluator": "strict"}, "evaluator"),
     ],
     ids=["no-slo", "researcher-agent", "unknown", "unknown-evaluator"],
 )

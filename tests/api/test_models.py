@@ -2,10 +2,17 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from api_samples import definition
 from pydantic import ValidationError
-from samples import definition
 
-from swiftarena.api.models import Campaign, CampaignCreate, CampaignUpdate, Page, Problem
+from swiftarena.api.models import (
+    Campaign,
+    CampaignCreate,
+    CampaignUpdate,
+    EvaluatorCreate,
+    Page,
+    Problem,
+)
 from swiftarena.campaigns import CampaignDefinition
 
 NOW = datetime(2026, 12, 17, 9, 30, tzinfo=UTC)
@@ -24,16 +31,39 @@ def test_a_create_body_cant_set_the_servers_fields(field: str) -> None:
         CampaignCreate.model_validate({**definition(), field: "1"})
 
 
-@pytest.mark.parametrize("accuracy", ["aime", "lcb_codegeneration", "openai/gsm8k"])
-def test_a_campaign_picks_its_accuracy_eval_from_the_supported_benchmarks(accuracy: str) -> None:
+@pytest.mark.parametrize("name", ["Strict", "strict rules", "", "-strict"])
+def test_a_campaign_names_its_evaluator_by_name(name: str) -> None:
     body = definition()
     del body["evaluator"]
 
-    assert CampaignCreate.model_validate(body).evaluator == "gsm8k"
+    assert CampaignCreate.model_validate(body).evaluator == "default"
     with pytest.raises(ValidationError, match="evaluator"):
-        CampaignCreate.model_validate({**body, "evaluator": accuracy})
+        CampaignCreate.model_validate({**body, "evaluator": name})
     with pytest.raises(ValidationError, match="evaluator"):
-        CampaignUpdate.model_validate({"evaluator": accuracy})
+        CampaignUpdate.model_validate({"evaluator": name})
+
+
+@pytest.mark.parametrize(
+    ("changes", "field"),
+    [
+        ({"accuracy": {"dataset": "aime", "max_drop": 0.01}}, "accuracy.dataset"),
+        ({"accuracy": {"dataset": "gsm8k", "max_drop": 1}}, "accuracy.max_drop"),
+        ({"accuracy": {"dataset": "gsm8k", "max_drop": -0.01}}, "accuracy.max_drop"),
+        ({"perf": {"min_effect": 0}}, "perf.min_effect"),
+        ({"perf": {"min_effect": 0.03, "max_blocks": 16}}, "perf.max_blocks"),
+        ({"name": "Strict"}, "name"),
+    ],
+)
+def test_an_evaluator_body_names_each_bad_field(changes: dict[str, Any], field: str) -> None:
+    body = {
+        "name": "strict",
+        "accuracy": {"dataset": "mmlu_pro", "max_drop": 0.005},
+        "perf": {"min_effect": 0.05},
+        **changes,
+    }
+
+    with pytest.raises(ValidationError, match=field.replace(".", r"\.")):
+        EvaluatorCreate.model_validate(body)
 
 
 def test_a_create_body_names_each_bad_field() -> None:
@@ -75,7 +105,7 @@ def test_the_resource_round_trips_through_json() -> None:
             **definition(),
             "id": "cmp-01JF0000000000000000000000",
             "state": "draft",
-            "evaluator": "mmlu_pro",
+            "evaluator": "default",
             "fingerprint": "ab" * 32,
             "revision": 1,
             "created_at": NOW,

@@ -1,8 +1,8 @@
 # Evaluators
 
-The accuracy evals a campaign may pick, the rules every campaign is judged by,
-and what the evaluators measure and decide: evals, baselines, stage reports, and
-the leaderboard.
+Evaluators, which judge a campaign on accuracy and on performance, and what the
+evaluators measure and decide: evals, baselines, stage reports, and the
+leaderboard.
 
 ::: swiftarena.evaluators.rules
 

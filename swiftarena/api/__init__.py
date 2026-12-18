@@ -3,12 +3,19 @@
 from swiftarena.api.app import create_app
 from swiftarena.api.auth import Principal
 from swiftarena.api.routes.tasks import task_app
-from swiftarena.api.services import CampaignService, MemoryCampaignService
+from swiftarena.api.services import (
+    CampaignService,
+    EvaluatorService,
+    MemoryCampaignService,
+    MemoryEvaluatorService,
+)
 from swiftarena.api.sockets import TaskServer
 
 __all__ = [
     "CampaignService",
+    "EvaluatorService",
     "MemoryCampaignService",
+    "MemoryEvaluatorService",
     "Principal",
     "TaskServer",
     "create_app",

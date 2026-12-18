@@ -13,6 +13,6 @@ explains how the pieces fit together.
 | [API](api.md) | `swiftarena.api` | The campaign routes and their OpenAPI contract, and the task routes that `TaskServer` serves on per-pod sockets |
 | [Campaigns](campaigns.md) | `swiftarena.records`, `swiftarena.campaigns`, `swiftarena.targets`, `swiftarena.researchers` | The shared ids, the campaign definition, `campaign.yaml` loading, hardware and engine, researchers |
 | [Experiments](experiments.md) | `swiftarena.experiments` | Candidates, experiments and their status, `submit` |
-| [Evaluators](evaluators.md) | `swiftarena.evaluators` | Accuracy evals, the rules, baselines, stage reports, the leaderboard |
+| [Evaluators](evaluators.md) | `swiftarena.evaluators` | Evaluators, baselines, stage reports, the leaderboard |
 | [Artifacts](artifacts.md) | `swiftarena.artifacts` | The stores, report and evidence keys, `ArtifactStoreContract` |
 | [Executors and workers](executors.md) | `swiftarena.executors`, `swiftarena.worker`, `swiftarena.cli` | `Executor`, `DockerExecutor`, the framed report, the pod roles, `ExecutorContract` |
