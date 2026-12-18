@@ -1,5 +1,6 @@
 """Submitting a candidate: a new experiment at `static`, or a duplicate of an earlier one."""
 
+import re
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 
@@ -23,14 +24,19 @@ def submit(
     experiment_id: ExperimentId,
     candidate: Candidate,
     *,
-    proposal: str,
+    reasoning: str,
+    registry: str,
     earlier: Iterable[Experiment],
     submitted_at: datetime,
     researcher: ResearcherId,
     session: SessionId | None = None,
     parents: Sequence[ExperimentId] = (),
 ) -> Experiment:
-    """A new experiment queued at `static`, or a `duplicate` of an earlier one."""
+    """A new experiment queued at `static`, or a `duplicate` of an earlier one.
+
+    The candidate runs the engine's image with other flags or environment, or an image in the
+    campaign's repository in `registry` with the patches that build it.
+    """
     known: dict[ExperimentId, Experiment] = {}
     for experiment in earlier:
         if experiment.campaign != campaign.id:
@@ -45,6 +51,7 @@ def submit(
     unknown = [parent for parent in parents if parent not in known]
     if unknown:
         raise CampaignError(f"parents: {', '.join(unknown)} is not an experiment of {campaign.id}")
+    _check_image(campaign, candidate, registry)
     fingerprint = candidate_fingerprint(candidate)
     original = _original_of(fingerprint, known.values())
     status: InProgress | Finished = (
@@ -59,7 +66,7 @@ def submit(
             researcher=researcher,
             session=session,
             parents=list(parents),
-            proposal=proposal,
+            reasoning=reasoning,
             candidate=candidate,
             fingerprint=fingerprint,
             status=status,
@@ -67,6 +74,22 @@ def submit(
         )
     except ValidationError as error:
         raise CampaignError(f"{experiment_id}: {describe(error)}") from error
+
+
+def _check_image(campaign: Campaign, candidate: Candidate, registry: str) -> None:
+    repository = campaign.repository(registry)
+    if candidate.image == campaign.engine.image:
+        if candidate.patches:
+            raise CampaignError("patches: a candidate with patches runs the image they build")
+        if not (candidate.flags or candidate.env):
+            raise CampaignError("candidate: the engine's image, unchanged, is the baseline")
+    elif re.fullmatch(re.escape(repository) + r"@sha256:[0-9a-f]{64}", candidate.image):
+        if not candidate.patches:
+            raise CampaignError("patches: a pushed image needs the patches that build it")
+    else:
+        raise CampaignError(
+            f"image: {candidate.image} is neither the engine's image nor one in {repository}"
+        )
 
 
 def _original_of(fingerprint: str, earlier: Iterable[Experiment]) -> ExperimentId | None:

@@ -1,13 +1,10 @@
 from swiftarena.experiments.records import (
     Candidate,
-    ConfigCandidate,
-    ConfigChange,
     Experiment,
     Finished,
     InProgress,
-    KernelCandidate,
     Outcome,
-    PatchCandidate,
+    PatchFile,
     Status,
     candidate_fingerprint,
 )
@@ -17,14 +14,11 @@ from swiftarena.experiments.submit import (
 
 __all__ = [
     "Candidate",
-    "ConfigCandidate",
-    "ConfigChange",
     "Experiment",
     "Finished",
     "InProgress",
-    "KernelCandidate",
     "Outcome",
-    "PatchCandidate",
+    "PatchFile",
     "Status",
     "candidate_fingerprint",
     "submit",

@@ -1,13 +1,14 @@
 import re
 import subprocess
 import sys
+from collections.abc import Sequence
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-from records import CAMPAIGN_FILE, EXP_1, KERNELS, NOW, flag_change
+from records import CAMPAIGN_FILE, ENGINE_IMAGE, EXP_1, KERNELS, NOW, REGISTRY, flag_change, pushed
 
 from swiftarena.campaigns import (
     Budget,
@@ -19,7 +20,7 @@ from swiftarena.campaigns import (
     revise_campaign,
 )
 from swiftarena.errors import CampaignError, CampaignFrozenError
-from swiftarena.experiments import Experiment, Finished, InProgress, submit
+from swiftarena.experiments import Candidate, Experiment, Finished, InProgress, submit
 from swiftarena.records import ExperimentId, ResearcherId
 
 STARTED: list[CampaignState] = ["baselining", "running", "stopping", "stopped", "finished"]
@@ -226,14 +227,85 @@ def test_a_revision_is_validated(campaign: Campaign) -> None:
 def submitted(
     campaign: Campaign, number: int, earlier: list[Experiment], **flags: int
 ) -> Experiment:
+    return submit_candidate(campaign, flag_change(**flags), number, earlier)
+
+
+def submit_candidate(
+    campaign: Campaign, candidate: Candidate, number: int = 1, earlier: Sequence[Experiment] = ()
+) -> Experiment:
     return submit(
         campaign,
         ExperimentId(f"EXP-{number}"),
-        flag_change(**flags),
-        proposal="try it",
+        candidate,
+        reasoning="try it",
+        registry=REGISTRY,
         earlier=earlier,
         submitted_at=NOW,
         researcher=KERNELS,
+    )
+
+
+def test_a_pushed_image_is_submitted_with_the_patches_that_build_it(campaign: Campaign) -> None:
+    candidate = pushed(campaign.id)
+
+    experiment = submit_candidate(campaign, candidate)
+
+    assert experiment.candidate.image.startswith(f"{REGISTRY}/swiftarena/{campaign.id}@sha256:")
+    assert experiment.reasoning == "try it"
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        ({"image": ENGINE_IMAGE, "patches": []}, "the engine's image, unchanged, is the baseline"),
+        ({"image": ENGINE_IMAGE, "flags": {"a": 1}}, "runs the image they build"),
+        ({"patches": []}, "a pushed image needs the patches"),
+        (
+            {"image": f"{REGISTRY}/swiftarena/cmp-01jf0000000000000000000000@sha256:" + "9" * 64},
+            "neither the engine's image nor one in",
+        ),
+        ({"image": "docker.io/someone/vllm@sha256:" + "9" * 64}, "neither the engine's image"),
+        (
+            {"image": f"{REGISTRY}/swiftarena/CAMPAIGN-evil@sha256:" + "9" * 64},
+            "neither the engine's image",
+        ),
+    ],
+    ids=[
+        "unchanged",
+        "patches-on-the-engine",
+        "no-patches",
+        "another-campaign",
+        "elsewhere",
+        "prefix",
+    ],
+)
+def test_a_candidate_image_is_the_engines_or_the_campaigns_own(
+    campaign: Campaign, change: dict[str, object], error: str
+) -> None:
+    fields = pushed(campaign.id).model_dump()
+    if "CAMPAIGN" in str(change.get("image")):
+        change = {**change, "image": str(change["image"]).replace("CAMPAIGN", campaign.id)}
+    candidate = Candidate.model_validate({**fields, **change})
+
+    with pytest.raises(CampaignError, match=error):
+        submit_candidate(campaign, candidate)
+
+
+def test_the_reasoning_is_no_part_of_the_duplicate_rule(campaign: Campaign) -> None:
+    first = submit_candidate(campaign, pushed(campaign.id))
+    again = submit(
+        campaign,
+        ExperimentId("EXP-2"),
+        pushed(campaign.id),
+        reasoning="the same image, argued differently",
+        registry=REGISTRY,
+        earlier=[first],
+        submitted_at=NOW,
+        researcher=KERNELS,
+    )
+
+    assert again.status == Finished(
+        state="finished", outcome="duplicate", rule=None, original=first.id
     )
 
 
@@ -279,7 +351,8 @@ def test_parents_and_researcher_belong_to_the_campaign(campaign: Campaign) -> No
             campaign,
             ExperimentId("EXP-2"),
             flag_change(a=1),
-            proposal="",
+            reasoning="why",
+            registry=REGISTRY,
             earlier=[],
             submitted_at=NOW,
             researcher=KERNELS,
@@ -290,7 +363,8 @@ def test_parents_and_researcher_belong_to_the_campaign(campaign: Campaign) -> No
             campaign,
             ExperimentId("EXP-2"),
             flag_change(a=1),
-            proposal="",
+            reasoning="why",
+            registry=REGISTRY,
             earlier=[],
             submitted_at=NOW,
             researcher=ResearcherId("researcher-3"),
@@ -302,7 +376,8 @@ def test_a_researcher_submits_by_its_numbered_id(campaign: Campaign) -> None:
         campaign,
         ExperimentId("EXP-1"),
         flag_change(a=1),
-        proposal="",
+        reasoning="why",
+        registry=REGISTRY,
         earlier=[],
         submitted_at=NOW,
         researcher=KERNELS,
@@ -317,7 +392,8 @@ def test_a_naive_submission_time_is_refused(campaign: Campaign) -> None:
             campaign,
             ExperimentId("EXP-1"),
             flag_change(a=1),
-            proposal="",
+            reasoning="why",
+            registry=REGISTRY,
             earlier=[],
             submitted_at=NOW.replace(tzinfo=None),
             researcher=KERNELS,

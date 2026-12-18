@@ -115,7 +115,8 @@ campaigns/<campaign>/            the shared space: everyone in the campaign read
   researchers/<id>.yaml          one Researcher spec each
   experiments/EXP-<n>/
     record.json                  the candidate, lineage, and fingerprints, written once at submission
-    proposal.md                  the hypothesis and the predicted gain
+    reasoning.md                 why the researcher expects it to win: the hypothesis, the evidence, the predicted gain
+    patches/<nnnn>-<name>.patch  the series that builds the candidate's image from the engine's source
     verdicts/<target>.json       the outcome on one target, written once by the evaluator service
   fingerprints/<fingerprint>     the experiment that first submitted a candidate, for the duplicate rule
   results/<experiment>/<target>/<stage>/<task>/<epoch>/report.json   every stage report
@@ -406,35 +407,27 @@ class Session(BaseModel):                     # one researcher run in the playgr
     ended_because: Literal["done", "budget", "deadline", "cancelled", "preempted", "error"] | None
 ```
 
-Experiments and candidates. Every candidate kind can carry a configuration
-change, because a kernel can need a flag. `ops` names the operations a
-candidate changes, and the kernel stages run only when it is not empty.
+Experiments and candidates. A candidate is an image, and the flags and
+environment it serves with. A candidate that only changes flags or environment
+runs the engine's image. One that changes code runs an image its researcher
+built and pushed to the campaign's repository, `<registry>/swiftarena/<campaign>`,
+and comes with the patch series that builds it: applied in order to the
+engine's pinned source, ancestors' patches included. The image is what runs;
+the patches and `reasoning.md` are what other researchers read and build on.
+`ops` names the operations a candidate changes, for attribution.
 
 ```pyi
-class ConfigChange(BaseModel):
+class PatchFile(BaseModel):                   # experiments/EXP-<n>/patches/<name>
+    name: str                                 # numbered as git format-patch numbers a series: "0001-fuse-rmsnorm.patch"
+    digest: Digest
+    size: int
+
+class Candidate(BaseModel):
+    image: str                                # pinned by digest: the engine's image, or one in the campaign's repository
     flags: dict[str, JsonValue] = {}          # over the engine's defaults; the baseline sets none
     env: dict[str, str] = {}
-    files: dict[str, ArtifactRef] = {}        # tuned kernel configuration files, by path in the engine tree
-
-class ConfigCandidate(BaseModel):             # serving flags, environment, tuned kernel configurations
-    kind: Literal["config"]
-    config: ConfigChange                      # must change something
-    ops: list[str] = []                       # set when `files` retunes a kernel, such as ["FusedMoE"]
-
-class KernelCandidate(BaseModel):             # a replacement for one or more ops
-    kind: Literal["kernel"]
-    ops: list[str]                            # at least one: the vLLM CustomOp names it replaces
-    language: Literal["triton", "cuda", "nki"]
-    package: ArtifactRef                      # a Python package with a vllm.general_plugins entry point
-    config: ConfigChange = ConfigChange()
-
-class PatchCandidate(BaseModel):              # a change to the engine itself
-    kind: Literal["patch"]
-    diff: ArtifactRef                         # a git diff against the baseline's engine_commit
-    ops: list[str] = []
-    config: ConfigChange = ConfigChange()
-
-Candidate = Annotated[ConfigCandidate | KernelCandidate | PatchCandidate, Field(discriminator="kind")]
+    patches: list[PatchFile] = []             # in the order they apply; required for a pushed image, refused for the engine's
+    ops: list[str] = []                       # the vLLM CustomOp names it changes, such as ["FusedMoE"]
 
 Stage = Literal["static", "correctness", "micro", "integration", "e2e", "attribution", "confirm", "promotion"]
 Outcome = Literal["duplicate", "rejected", "no_gain", "held", "verified", "errored", "cancelled", "promoted"]
@@ -449,9 +442,9 @@ class Experiment(BaseModel):                  # experiments/EXP-<n>/record.json
     researcher: ResearcherId                  # the campaign researcher that submitted it
     session: SessionId | None
     parents: list[ExperimentId]               # lineage, across researchers
-    proposal: str                             # proposal.md
+    reasoning: str                            # reasoning.md; required
     candidate: Candidate
-    fingerprint: str                          # of the candidate's canonical JSON, artifact digests included
+    fingerprint: str                          # of the candidate's canonical JSON, the image and patch digests included
     status: Annotated[InProgress | Finished, Field(discriminator="state")]
     submitted_at: datetime
 ```
@@ -510,7 +503,9 @@ Rules that follow from these records:
 
 - **Registration before results.** A campaign's goal, workload, target, researchers, plugin, and evaluator freeze when it starts. Changing any of them makes a new campaign with a new fingerprint. A campaign that tests hundreds of candidates would otherwise promote some on noise alone.
 - **Duplicates.** A candidate whose fingerprint matches an earlier experiment's in the same campaign becomes `duplicate`, and `Finished.original` names the first experiment with that fingerprint. No device time is spent on it.
-- **Hashing.** The API hashes every candidate file at submission. Every report records the digest of the hidden inputs that judged it, so a report says exactly which tests it faced without showing them.
+- **What a candidate may run.** The engine's image with other flags or environment, or an image in the campaign's own repository with its patches. An image from anywhere else, another campaign's included, is refused at submission.
+- **Reasoning is not identity.** The fingerprint covers the image, the flags, the environment, the patches, and the ops. The same candidate argued differently is still a duplicate.
+- **Hashing.** The API hashes every patch at submission. Every report records the digest of the hidden inputs that judged it, so a report says exactly which tests it faced without showing them.
 
 ### Experiment status
 
@@ -694,9 +689,9 @@ gain at `1 / (1 - f + f/s) - 1`. When that cap is below the minimum effect,
 
 ### Engine integration {#integration}
 
-The `integration` stage's engine pod runs the engine with the candidate built in
-by the target's `Builder`, and its evaluator pod talks to it over the engine
-port. The evaluator:
+The `integration` stage's experiment pod runs the candidate's image with its
+flags and environment ([candidate images](#images)), and its evaluator pod talks
+to it over the engine port. The evaluator:
 
 1. waits until the engine lists the model;
 2. requires 401 or 403 for unkeyed requests, using the existing anonymous-refusal gate, so a patch that turns off the engine's key check fails;
@@ -819,7 +814,7 @@ hour ([Lachesis](https://github.com/builtin-pb/lachesis/blob/main/DETAILS.md)).
 
 ### What researchers see {#visibility}
 
-Researchers see every experiment in their campaign: the proposal, the candidate,
+Researchers see every experiment in their campaign: its reasoning, the candidate and its patches,
 and each report's `summary`, with the rule a failing candidate broke and the
 public class of the failing case, such as "a shape above 4096 rows". They never
 see hidden prompts, references, seeds, the `detail` artifact, or the logs of
@@ -1447,7 +1442,6 @@ suite.
 | Executor | `Executor` | deterministic names, pinned-image and pod-class checks on rendered manifests, idempotent create, status mapping | `_render`, `_create`, `_status`, `_read_log`, `_delete` | `KubernetesExecutor`, `DockerExecutor`, `ScriptedExecutor` |
 | Hardware target | `Target` | pod resources, pools, node selection, device records, the timing protocol | `_resources`, `_devices`, `_idle`, `_timer`, `_profile` | `NvidiaTarget`; `NeuronTarget` (H.13) |
 | Researcher | `Researcher` | the session brief, budgets and deadline, the transcript upload, a clean stop | `_command`, `_environment`, `_transcript` | `ClaudeAgentResearcher`, `CodexResearcher`, `ScriptedResearcher`; `StrandsResearcher` (later, H.17) |
-| Engine builder | `Builder` | kind and path checks, the scratch copy, the record of what will run | `_apply_config`, `_install_kernel`, `_apply_patch`, `_serve_command` | `VllmBuilder`; `VllmNeuronBuilder` (H.13) |
 | Artifact store | `ArtifactStore` | hashing while streaming, content addresses, write-once, size caps, digest checks on read, upload URLs for one key | `_put`, `_get`, `_head`, `_list`, `_presign` | `S3ArtifactStore`, `FileArtifactStore` |
 | State store | `StateStore` | records to items and back, conditional creates and moves, epoch fencing, reservations that can't go negative, the open-task index | `_get`, `_put_if_absent`, `_update_if`, `_transact`, `_query` | `DynamoStateStore`, `MemoryStateStore` |
 
@@ -1613,7 +1607,8 @@ can run a command:
 | `swiftarena lab bench` | runs AIPerf against the researcher's own engine on its own device. The result is a playground result and never counts. |
 | `swiftarena lab profile` | profiles the researcher's own engine on a workload |
 | `swiftarena lab eval` | runs an accuracy eval's dev split against the researcher's own engine. Held-out items never reach the pod. |
-| `swiftarena lab submit` | submits a candidate with a proposal and its parent experiments |
+| `swiftarena lab push` | appends the researcher's changes to a base image and pushes it to the campaign's repository |
+| `swiftarena lab submit` | submits a candidate: its image, flags, patches, `reasoning.md`, and its parent experiments |
 | `swiftarena lab show EXP-n` | shows an experiment and its report summaries |
 | `swiftarena lab notebook add`, `list` | writes and reads findings |
 | `swiftarena lab leaderboard` | reads the leaderboard |
@@ -1700,36 +1695,17 @@ grouping by plugin set.
 - **A plugin holds no secrets.** An MCP server's `env` names variables, and the campaign maps each name to a Kubernetes Secret.
 - **Plugins are provenance.** Every experiment records the plugin digests of the session that submitted it. Two researchers with the same agent and model and different plugins are an A/B test of those plugins, and the leaderboard can group by plugin set.
 
-### Builder
+### Candidate images {#images}
 
-```pyi
-@dataclass(frozen=True)
-class BuiltEngine:
-    tree: Path                                       # the read-only baseline tree, or the candidate's scratch copy
-    command: Sequence[str]                           # how the supervisor starts it
-    env: Mapping[str, str]
-    digest: str                                      # hash of every file that differs from the baseline
+There is no builder. A researcher builds its candidate's image in its own pod
+and pushes it to the campaign's repository, `<registry>/swiftarena/<campaign>`.
+The experiment pod runs that image as it is, with the candidate's flags and
+environment over the engine's defaults.
 
-class Builder(ABC):                                  # puts a candidate into the pinned engine, inside a candidate pod
-    engine: ClassVar[Literal["vllm", "vllm-neuron"]]
-    def build(self, candidate: Candidate | None, engine: Engine, scratch: Path, port: int) -> BuiltEngine: ...
-        # template: None builds the baseline; checks kind and paths, copies the tree, applies, records the digest
-    def spec(self) -> ComponentSpec: ...
-    def _apply_config(self, change: ConfigChange, tree: Path) -> list[str]: ...   # hook: returns extra flags
-    def _install_kernel(self, candidate: KernelCandidate, tree: Path) -> None: ...
-    def _apply_patch(self, candidate: PatchCandidate, tree: Path) -> None: ...
-    def _serve_command(self, tree: Path, engine: Engine, flags: list[str], port: int) -> Sequence[str]: ...
-```
-
-`VllmBuilder` maps each kind onto vLLM's own extension points:
-
-- **Configuration.** Flags merge over the baseline's. Tuned kernel files go where the pinned vLLM reads them. Which path or variable applies is checked for each pinned version and is unverified today.
-- **Kernels.** The package registers through the `vllm.general_plugins` entry point, and `VLLM_PLUGINS` limits loading to it ([plugins](https://docs.vllm.ai/en/latest/design/plugin_system/)). Its op class uses `@CustomOp.register_oot("OpName")` with `forward_oot()`, which replaces the in-tree class ([custom ops](https://docs.vllm.ai/en/latest/design/custom_op/)).
-- **Patches.** `git apply` on a scratch copy of the source, reusing the image's compiled extensions. How vLLM runs from a patched Python tree with its compiled parts is unverified.
-
-`BuilderContract` checks that no candidate builds the baseline, that a patch
-that doesn't apply fails with rule `build.apply`, that a path outside the
-allowed set fails, and that the digest changes with every file that changes.
+- **Build without a daemon.** The researcher pod has no Docker daemon and no privilege. It appends a layer with its changed files to the pinned engine image, or to a parent experiment's image, and pushes the result, as `crane append` does ([crane](https://github.com/google/go-containerregistry/blob/main/cmd/crane/doc/crane_append.md)). The base's compiled extensions stay; a change that needs a new compile ships the compiled files in its layer.
+- **Patches come with the image.** The submission carries the patch series that builds the image from the engine's pinned source, the ancestors' patches included, and `reasoning.md`. Other researchers read both from the campaign tree, and pull the image to build on it.
+- **The image is judged, not trusted.** That the patches build the image is the researcher's claim. The experiment pod runs the image with no network, and the evaluator measures it from outside. What the image contains beyond its patches can only change how it measures.
+- **Repositories are per campaign.** A researcher pod's role can push and pull only its own campaign's repository ([AWS roles](#aws-roles)); submission refuses an image from any other.
 
 ### Artifact store
 
@@ -2072,7 +2048,7 @@ events, which the API reads from the Kubernetes API.
 | Researchers and sessions | each session's state, tokens, device time, plugins loaded and skipped, and live log | end a session |
 | Plugins | pushed plugins by name and digest, their components, and the campaigns that use them | push a plugin, attach one to a researcher before start |
 | Experiments | a table with filters by status, researcher, and kind; a lineage graph | cancel; accept or reject a `held` experiment |
-| Experiment | the proposal, the candidate's diff or configuration, each stage report, and the environment | download the pull-request bundle |
+| Experiment | the reasoning, the candidate's image, flags and patches, each stage report, and the environment | download the pull-request bundle |
 | Compare | candidate against baseline, on two axes: per eval, the accuracy difference with its interval and the fidelity rate; on the workload, the capacity gain with its interval, the cost per 1M output tokens, the per-block runs, and attribution with predicted against measured gain | |
 | Leaderboard | verified entries, ranked by gain | |
 | Notebook | findings by author and by cited experiment | add a finding |
@@ -2247,7 +2223,7 @@ before the platform layers.
 - [x] Files: `swiftarena/records.py`, `swiftarena/{campaigns,experiments,evaluators,targets,researchers}/`, `swiftarena/components.py`, `swiftarena/errors.py`, tests.
 - [x] Change: the records in [Domain model](#domain-model), `campaign.yaml` loading, candidate fingerprints, the duplicate rule, the frozen goal, and an allowlist mode in `build` that accepts registry names only.
 - [x] Result: a campaign file parses into typed records, or fails with an error that names the field.
-- [x] Unit: every record round-trips through JSON. An empty `ConfigCandidate` and a `KernelCandidate` without ops are refused. Changing the goal changes the campaign fingerprint, and changing the budget doesn't. `build` in allowlist mode refuses an import path. Live: n/a. Perf: n/a.
+- [x] Unit: every record round-trips through JSON. A candidate that changes nothing is refused. Changing the goal changes the campaign fingerprint, and changing the budget doesn't. `build` in allowlist mode refuses an import path. Live: n/a. Perf: n/a.
 
 ### H.2 Executor, evaluator, and runner
 - [x] Files: `swiftarena/executors/{records,base,docker,frame,testing}.py`, `swiftarena/artifacts/{records,base,file,memory,testing}.py`, `swiftarena/api/routes/tasks.py`, `swiftarena/api/sockets.py`, `swiftarena/{worker,cli}.py`, `infra/images/worker.Dockerfile`, golden manifests, tests. Each family's test helpers live beside it, in its `testing.py`, because the core's `swiftarena.testing` may not import the packages above the core.
@@ -2300,7 +2276,7 @@ before the platform layers.
 
 ### H.3 The e2e stage and `gate run`
 - [ ] Files: `swiftarena/targets/{base,nvidia}.py`, `swiftarena/builders/{base,vllm}.py`, `swiftarena/evaluators/{e2e,stats,supervisor,bench}.py`, `swiftarena/cli.py`, tests.
-- [ ] Change: `NvidiaTarget`, `VllmBuilder` for configuration candidates, the supervisor and its control port, ABBA turns driven by the evaluator, the concurrency sweep with interpolated capacity and the fixed-rate run, with per-request checks from `profile_export.jsonl`, the statistics and stopping rule, A/A noise bars, and `swiftarena gate run <candidate> --target <spec> --workload <workload>`.
+- [ ] Change: `NvidiaTarget`, the supervisor serving the candidate's image and its control port, ABBA turns driven by the evaluator, the concurrency sweep with interpolated capacity and the fixed-rate run, with per-request checks from `profile_export.jsonl`, the statistics and stopping rule, A/A noise bars, and `swiftarena gate run <candidate> --target <spec> --workload <workload>`.
 - [ ] Result: one command judges a configuration candidate against the pinned baseline on one EKS GPU node and writes a fingerprinted report.
 - [ ] Unit: the statistics on recorded runs, including the directional rule at 5 runs or fewer. A scripted candidate that leaves a background process is caught before the next baseline turn. A candidate process can't bind the control port, and the supervisor refuses a connection from loopback. The bench adapter reads a recorded AIPerf replay's `profile_export.jsonl` and drops the warmup's requests.
 - [ ] Live (GPU): A/A on the dense 8B model with a chat-shaped workload and a long-prompt one. A flag change with a known effect, such as halving `max-num-seqs`, shows the right sign. Perf: the A/A spread over 10 comparisons, which sets the default block count, and the wall time of one stage.
@@ -2369,7 +2345,7 @@ before the platform layers.
 
 ### H.13 Trainium 2
 - [ ] Files: `swiftarena/targets/neuron.py`, `swiftarena/builders/vllm_neuron.py`, NKI fixtures, tests.
-- [ ] Change: dev and benchmark pools of trn2.48xlarge nodes, `NeuronTarget` with `aws.amazon.com/neuron` and the scheduler extension, `VllmNeuronBuilder`, NKI kernels called through `@nki.jit` ([NKI](https://awsdocs-neuron.readthedocs-hosted.com/en/latest/nki/guides/framework_custom_op.html)), Neuron Explorer profiles, and compilation on the compile queue.
+- [ ] Change: dev and benchmark pools of trn2.48xlarge nodes, `NeuronTarget` with `aws.amazon.com/neuron` and the scheduler extension, NKI kernels called through `@nki.jit` ([NKI](https://awsdocs-neuron.readthedocs-hosted.com/en/latest/nki/guides/framework_custom_op.html)), Neuron Explorer profiles, and compilation on the compile queue.
 - [ ] Result: the same protocol, models, and traces run on Trainium 2.
 - [ ] Unit: golden Neuron manifests, and NKI fixtures through the correctness protocol on the simulator, for correctness only.
 - [ ] Live (Trainium 2 on Trn2): A/A, then one vllm-neuron change with a public report. Perf: compile time and the A/A spread without clock locking.

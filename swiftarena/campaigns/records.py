@@ -177,6 +177,11 @@ class Campaign(CampaignDefinition):
         """Stable hash of `identity`: a changed goal, workload, or engine makes a new campaign."""
         return digest_of(self.identity())
 
+    def repository(self, registry: str) -> str:
+        """The campaign's image repository in `registry`, such as
+        `123456789012.dkr.ecr.us-west-2.amazonaws.com`: its researchers push candidates there."""
+        return f"{registry}/swiftarena/{self.id}"
+
 
 class Finding(Record):
     """One append-only notebook entry from a researcher, a person, or the evaluators."""

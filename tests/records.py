@@ -3,7 +3,7 @@ from pathlib import Path
 
 from swiftarena.artifacts import ArtifactRef, Audience, ReportKey
 from swiftarena.executors import Container, TaskSpec
-from swiftarena.experiments import ConfigCandidate, ConfigChange
+from swiftarena.experiments import Candidate, PatchFile
 from swiftarena.records import Digest, ExperimentId, ResearcherId, SessionId, TargetName, TaskId
 
 CAMPAIGN_FILE = Path(__file__).parent / "fixtures" / "campaign.yaml"
@@ -28,8 +28,23 @@ def artifact(seed: str = "a", audience: Audience = "campaign") -> ArtifactRef:
     )
 
 
-def flag_change(**flags: int) -> ConfigCandidate:
-    return ConfigCandidate(kind="config", config=ConfigChange(flags=dict(flags)))
+# The engine image in fixtures/campaign.yaml, and the registry its campaign's repository is in.
+ENGINE_IMAGE = "vllm/vllm-openai:v0.35.0@sha256:" + "ab" * 32
+REGISTRY = "123456789012.dkr.ecr.us-west-2.amazonaws.com"
+
+
+def flag_change(**flags: int) -> Candidate:
+    return Candidate(image=ENGINE_IMAGE, flags=dict(flags))
+
+
+def patch(name: str = "0001-fuse-rmsnorm.patch", seed: str = "e") -> PatchFile:
+    return PatchFile(name=name, digest=digest(seed), size=2048)
+
+
+def pushed(campaign: str, seed: str = "9", *patches: PatchFile) -> Candidate:
+    """A candidate image pushed to `campaign`'s repository, with the patches that build it."""
+    image = f"{REGISTRY}/swiftarena/{campaign}@sha256:" + seed * 64
+    return Candidate(image=image, patches=list(patches) or [patch()])
 
 
 IMAGE = "registry.example/swiftarena/engine@sha256:" + "cd" * 32

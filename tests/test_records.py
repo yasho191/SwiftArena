@@ -16,6 +16,7 @@ from records import (
     artifact,
     digest,
     flag_change,
+    patch,
 )
 
 from swiftarena.campaigns import Campaign, Finding, Goal, LatencyGoal, ThroughputGoal, Workload
@@ -33,13 +34,11 @@ from swiftarena.evaluators import (
     StageReport,
 )
 from swiftarena.experiments import (
-    ConfigCandidate,
-    ConfigChange,
+    Candidate,
     Experiment,
     Finished,
     InProgress,
-    KernelCandidate,
-    PatchCandidate,
+    PatchFile,
     candidate_fingerprint,
 )
 from swiftarena.researchers import PluginLoad, PluginRef, Session
@@ -49,8 +48,11 @@ GOAL: TypeAdapter[Goal] = TypeAdapter(Goal)
 IMAGE = "vllm/vllm-openai:v0.35.0@sha256:" + "ab" * 32
 ENGINE = Engine(kind="vllm", image=IMAGE)
 GSM8K = DatasetRef(repo="openai/gsm8k", revision=COMMIT)
-KERNEL = KernelCandidate(
-    kind="kernel", ops=["SiluAndMul"], language="triton", package=artifact("b")
+KERNEL = Candidate(
+    image="registry.example/swiftarena/cmp@sha256:" + "9" * 64,
+    flags={"max-num-seqs": 128},
+    patches=[patch("0001-fuse-silu-and-mul.patch"), patch("0002-tune-blocks.patch", "d")],
+    ops=["SiluAndMul"],
 )
 
 
@@ -62,7 +64,7 @@ def experiment(campaign: Campaign) -> Experiment:
         researcher=KERNELS,
         session=None,
         parents=[EXP_1],
-        proposal="halve max-num-seqs",
+        reasoning="Halving max-num-seqs frees KV cache for longer batches at the SLO.",
         candidate=candidate,
         fingerprint=candidate_fingerprint(candidate),
         status=InProgress(state="in_progress", stage="e2e", queued=False),
@@ -116,7 +118,7 @@ def records(campaign: Campaign) -> list[BaseModel]:
             ended_because="budget",
         ),
         KERNEL,
-        PatchCandidate(kind="patch", diff=artifact("4"), ops=["FusedMoE"]),
+        patch(),
         experiment(campaign),
         StageReport(
             experiment=EXP_3,
@@ -177,35 +179,57 @@ def test_an_unknown_field_is_refused_by_name(campaign: Campaign) -> None:
         Campaign.model_validate({**campaign.model_dump(), "budgett": {}})
 
 
-def test_an_empty_config_candidate_is_refused() -> None:
-    with pytest.raises(ValidationError, match="must change"):
-        ConfigCandidate(kind="config", config=ConfigChange())
+@pytest.mark.parametrize(
+    "names",
+    [
+        ["0002-b.patch", "0001-a.patch"],
+        ["0001-a.patch", "0001-a.patch"],
+    ],
+    ids=["out-of-order", "twice"],
+)
+def test_a_patch_series_is_listed_once_in_order(names: list[str]) -> None:
+    with pytest.raises(ValidationError, match="in the order it applies"):
+        Candidate.model_validate(
+            {**KERNEL.model_dump(), "patches": [patch(name).model_dump() for name in names]}
+        )
 
 
-def test_a_kernel_candidate_without_ops_is_refused() -> None:
-    with pytest.raises(ValidationError, match="ops"):
-        KernelCandidate(kind="kernel", ops=[], language="triton", package=artifact("b"))
+@pytest.mark.parametrize(
+    "name", ["fuse.patch", "0001-../x.patch", "0001-a/b.patch", "0001-A.patch", "0001-a.diff"]
+)
+def test_a_patch_is_named_as_a_numbered_series_names_it(name: str) -> None:
+    with pytest.raises(ValidationError, match="name"):
+        PatchFile(name=name, digest=digest("e"), size=1)
 
 
-@pytest.mark.parametrize("path", ["/etc/passwd", "../vllm/x.json", "configs//x.json", "./x.json"])
-def test_a_config_file_outside_the_engine_tree_is_refused(path: str) -> None:
-    with pytest.raises(ValidationError, match="relative path"):
-        ConfigChange(files={path: artifact()})
+def test_an_experiments_files_live_in_its_campaigns_shared_tree(campaign: Campaign) -> None:
+    pushed = experiment(campaign).model_copy(update={"candidate": KERNEL})
+    prefix = f"campaigns/{campaign.id}/experiments/EXP-3/"
+
+    assert pushed.reasoning_key() == prefix + "reasoning.md"
+    assert pushed.patch_keys() == [
+        prefix + "patches/0001-fuse-silu-and-mul.patch",
+        prefix + "patches/0002-tune-blocks.patch",
+    ]
 
 
 def test_ops_are_a_set_so_their_order_keeps_the_fingerprint() -> None:
-    two = KernelCandidate.model_validate({**KERNEL.model_dump(), "ops": ["A", "B", "A"]})
-    three = KernelCandidate.model_validate({**KERNEL.model_dump(), "ops": ["B", "A"]})
+    two = Candidate.model_validate({**KERNEL.model_dump(), "ops": ["A", "B", "A"]})
+    three = Candidate.model_validate({**KERNEL.model_dump(), "ops": ["B", "A"]})
 
     assert three.ops == ["A", "B"]
     assert candidate_fingerprint(two) == candidate_fingerprint(three)
 
 
-def test_the_candidate_fingerprint_follows_every_artifact_digest() -> None:
-    other_package = KERNEL.model_copy(update={"package": artifact("c")})
+def test_the_candidate_fingerprint_follows_the_image_and_every_patch_digest() -> None:
+    other_image = KERNEL.model_copy(update={"image": KERNEL.image[:-1] + "8"})
+    other_patch = KERNEL.model_copy(
+        update={"patches": [patch("0001-fuse-silu-and-mul.patch", "c")]}
+    )
 
     assert candidate_fingerprint(KERNEL) == candidate_fingerprint(KERNEL.model_copy())
-    assert candidate_fingerprint(other_package) != candidate_fingerprint(KERNEL)
+    assert candidate_fingerprint(other_image) != candidate_fingerprint(KERNEL)
+    assert candidate_fingerprint(other_patch) != candidate_fingerprint(KERNEL)
 
 
 def test_the_candidate_fingerprint_ignores_key_order() -> None:
