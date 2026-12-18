@@ -520,7 +520,8 @@ resources the target created, such as the compose project.
 
 ```
 swiftarena/serving/
-  base.py              DeployTarget, Endpoint, ModelEntry, load_models, DeployError, GateError, probe, the gates
+  records.py           ModelEntry, ProbeReply, Engine
+  base.py              DeployTarget, Endpoint, load_models, DeployError, GateError, probe, the gates
   bench.py             bench, BenchResult, BenchError: the AIPerf adapter for the throughput gate
   compose.py           ComposeTarget and ENGINES (I.1): vLLM on GPU, Ollama on CPU or Mac
 infra/
@@ -604,17 +605,17 @@ swiftarena/
   connectors.py    RetryPolicy, PerLoop
   components.py    ComponentSpec, build, spec_of, BUILTINS
   sandboxes/       base.py (Sandbox, Session, Job, Limits, JobResult, OutputCapture), docker.py (DockerSandbox)
-  serving/         base.py (DeployTarget, Endpoint, ModelEntry, DeployError, GateError, probe), bench.py (the AIPerf adapter), compose.py (ComposeTarget)
+  serving/         records.py (ModelEntry, ProbeReply), base.py (DeployTarget, Endpoint, DeployError, GateError, probe), bench.py (the AIPerf adapter), compose.py (ComposeTarget)
   testing/         ScriptedSandbox, ScriptedResult; serving.py (ScriptedTarget, ScriptedEngine, ScriptedBench); contracts/ with one suite per family (SandboxContract, DeployTargetContract)
-  api/             app.py (create_app), models/, routes/campaigns.py, routes/tasks.py, services/ (CampaignService), auth.py, errors.py, sockets.py (TaskServer)
+  api/             app.py (create_app), models/ (every API model, Principal), routes/, services/ (CampaignService, EvaluatorService), auth.py, errors.py, sockets.py (TaskServer)
   records.py       Record, the ids and their constrained forms
-  artifacts/       refs.py, keys.py (ReportKey), base.py (ArtifactStore), file.py, memory.py, testing.py
+  artifacts/       records.py (ArtifactRef, ReportKey), base.py (ArtifactStore), file.py, memory.py, testing.py
   researchers/     records.py (Researcher, PluginRef, Session)
   targets/         records.py (Hardware, Engine)
-  evaluators/      rules.py (Evaluator, AccuracyRule, PerfRule), records.py (Baseline, StageReport, LeaderboardEntry)
+  evaluators/      records.py (Evaluator, AccuracyRule, PerfRule, Baseline, StageReport, LeaderboardEntry)
   campaigns/       records.py (CampaignDefinition, Campaign), campaign.py (load_campaign, revise_campaign)
   experiments/     records.py (candidates, Experiment), submit.py
-  executors/       base.py (Executor, TaskSpec), docker.py (DockerExecutor), frame.py, testing.py
+  executors/       records.py (TaskSpec, Container), base.py (Executor), docker.py (DockerExecutor), frame.py, testing.py
   worker.py        the pod roles
   cli.py           the swiftarena command
 ```

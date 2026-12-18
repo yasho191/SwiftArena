@@ -7,7 +7,8 @@ from dataclasses import asdict, dataclass, field
 import pytest
 
 from swiftarena.components import ComponentSpec, build, spec_of
-from swiftarena.executors.base import PODS, Executor, Observation, PodFacts, PodName, TaskSpec
+from swiftarena.executors.base import Executor, Observation, PodFacts
+from swiftarena.executors.records import PODS, PodName, TaskSpec
 
 
 def well_behaved(task: TaskSpec, pod: PodName) -> PodFacts:

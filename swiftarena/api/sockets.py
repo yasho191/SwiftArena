@@ -11,7 +11,8 @@ import uvicorn
 
 from swiftarena.api.routes.tasks import task_app
 from swiftarena.artifacts.base import ArtifactStore
-from swiftarena.executors.base import PODS, SOCKET_NAME, TaskSpec, socket_directory
+from swiftarena.executors.base import SOCKET_NAME, socket_directory
+from swiftarena.executors.records import PODS, TaskSpec
 
 _MAX_SOCKET_PATH = 107
 

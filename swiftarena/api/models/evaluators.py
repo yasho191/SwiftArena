@@ -2,7 +2,7 @@
 
 from pydantic import AwareDatetime, Field
 
-from swiftarena.evaluators.rules import Evaluator as EvaluatorRecord
+from swiftarena.evaluators.records import Evaluator as EvaluatorRecord
 
 
 class EvaluatorCreate(EvaluatorRecord):

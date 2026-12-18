@@ -20,7 +20,7 @@ from swiftarena.campaigns.records import (
     ModelRef,
     Workload,
 )
-from swiftarena.evaluators.rules import EvaluatorNameField
+from swiftarena.evaluators.records import EvaluatorNameField
 from swiftarena.records import CampaignId, TeamId
 from swiftarena.researchers.records import PluginChoice, Researcher
 from swiftarena.targets.records import AcceleratorType, Engine, Hardware

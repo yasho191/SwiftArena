@@ -1,106 +1,27 @@
-import re
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from types import MappingProxyType
-from typing import Annotated, Literal, Self
+from typing import Literal
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    JsonValue,
-    NonNegativeInt,
-    PositiveFloat,
-    PositiveInt,
-    model_validator,
-)
-
-from swiftarena.artifacts.keys import ReportKey
 from swiftarena.components import ComponentSpec
 from swiftarena.errors import ManifestError
 from swiftarena.executors.frame import read_frame
-from swiftarena.records import TaskId, TaskKind
+from swiftarena.executors.records import PINNED_IMAGE, PODS, PodClass, PodName, TaskSpec, task_name
+from swiftarena.records import TaskId
 
-PodName = Literal["researcher", "engine", "evaluator", "kernel", "static", "baseline", "staging"]
-PodClass = Literal["researcher", "trusted", "candidate"]
 Phase = Literal["absent", "suspended", "pending", "running", "succeeded", "failed"]
 
-_ENGINE_STAGE: Mapping[PodName, PodClass] = MappingProxyType(
-    {"engine": "candidate", "evaluator": "trusted"}
-)
-PODS: Mapping[TaskKind, Mapping[PodName, PodClass]] = MappingProxyType(
-    {
-        "session": MappingProxyType({"researcher": "researcher"}),
-        "static": MappingProxyType({"static": "trusted"}),
-        "kernel": MappingProxyType({"kernel": "candidate"}),
-        "integration": _ENGINE_STAGE,
-        "e2e": _ENGINE_STAGE,
-        "confirm": _ENGINE_STAGE,
-        "aa": _ENGINE_STAGE,
-        "baseline": MappingProxyType({"baseline": "trusted"}),
-        "stage-data": MappingProxyType({"staging": "trusted"}),
-    }
-)
 ENGINE_PORT = 8000
 API_SOCKET = "/run/swiftarena/api.sock"
 SOCKET_NAME = "api.sock"
 TASK_FILE = "/task/task.json"
-_PINNED_IMAGE = re.compile(r"(?:[^@\s]+@)?sha256:[0-9a-f]{64}")
-_MOUNT_PATH = re.compile(r"/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*")
 
 
-def socket_directory(run_dir: Path, task: "TaskSpec", pod: str) -> Path:
+def socket_directory(run_dir: Path, task: TaskSpec, pod: str) -> Path:
     """The host directory that holds one pod's task socket and is mounted into that pod alone."""
     return run_dir / task.name / pod
-
-
-def task_name(task: TaskId, attempt: int) -> str:
-    """The deterministic name of one attempt's JobSet, Job, or containers: `sa-<id[:12]>-<n>`."""
-    return f"sa-{task[:12]}-{attempt}"
-
-
-class Container(BaseModel):
-    """One pod's container: a pinned image, its command, devices, limits, and read-only data."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    image: Annotated[str, Field(pattern=_PINNED_IMAGE.pattern)]
-    command: list[str] = Field(min_length=1)
-    env: dict[str, str] = {}
-    devices: NonNegativeInt = 0
-    cpus: PositiveFloat = 1.0
-    memory_mb: PositiveInt = 4096
-    shm_mb: PositiveInt = 64
-    data: dict[Annotated[str, Field(pattern=_MOUNT_PATH.pattern)], str] = {}
-
-
-class TaskSpec(BaseModel):
-    """What an executor launches for one attempt of a task; each pod's class follows its kind."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    key: ReportKey
-    kind: TaskKind
-    attempt: PositiveInt
-    pods: dict[PodName, Container]
-    deadline_s: PositiveInt
-    secret: dict[str, JsonValue] = {}
-
-    @property
-    def name(self) -> str:
-        return task_name(self.key.task, self.attempt)
-
-    @model_validator(mode="after")
-    def _pods_fit_the_kind(self) -> Self:
-        expected = sorted(PODS[self.kind])
-        if sorted(self.pods) != expected:
-            raise ValueError(f"pods: a {self.kind} task has the pods {', '.join(expected)}")
-        if self.key.epoch < 1:
-            raise ValueError("key.epoch: a launched attempt has a lease epoch of 1 or more")
-        return self
 
 
 @dataclass(frozen=True)
@@ -213,7 +134,7 @@ def check_pods(task: TaskSpec, facts: Mapping[str, PodFacts]) -> None:
 
 def _broken(task: TaskSpec, pod: PodName, pod_class: PodClass, facts: PodFacts) -> list[str]:
     problems = []
-    if not _PINNED_IMAGE.fullmatch(facts.image):
+    if not PINNED_IMAGE.fullmatch(facts.image):
         problems.append(f"image {facts.image!r} is not pinned by digest")
     if facts.user is None or facts.user.split(":")[0] in {"0", "root"}:
         problems.append("runs as root")

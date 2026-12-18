@@ -9,8 +9,9 @@ from types import MappingProxyType
 import httpx2
 
 from swiftarena.components import ComponentSpec, spec_of
-from swiftarena.serving.base import Bench, DeployError, DeployTarget, Endpoint, Engine, ModelEntry
+from swiftarena.serving.base import Bench, DeployError, DeployTarget, Endpoint
 from swiftarena.serving.bench import bench
+from swiftarena.serving.records import Engine, ModelEntry
 
 VLLM_IMAGE = (
     "vllm/vllm-openai:v0.35.0"

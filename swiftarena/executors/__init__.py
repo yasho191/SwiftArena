@@ -1,20 +1,14 @@
 from swiftarena.executors.base import (
     API_SOCKET,
     ENGINE_PORT,
-    PODS,
     SOCKET_NAME,
     TASK_FILE,
-    Container,
     Executor,
     Observation,
     Phase,
-    PodClass,
     PodFacts,
-    PodName,
-    TaskSpec,
     check_pods,
     socket_directory,
-    task_name,
 )
 from swiftarena.executors.docker import (
     DEVICES,
@@ -28,6 +22,7 @@ from swiftarena.executors.frame import (
     frame_report,
     read_frame,
 )
+from swiftarena.executors.records import PODS, Container, PodClass, PodName, TaskSpec, task_name
 
 __all__ = [
     "API_SOCKET",

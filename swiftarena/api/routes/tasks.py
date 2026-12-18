@@ -16,7 +16,7 @@ from fastapi.responses import PlainTextResponse, Response
 
 from swiftarena.artifacts.base import REPORT_MAX_BYTES, ArtifactStore
 from swiftarena.errors import ArtifactError, ArtifactExistsError
-from swiftarena.executors.base import TaskSpec
+from swiftarena.executors.records import TaskSpec
 
 router = APIRouter(prefix="/v1/tasks")
 

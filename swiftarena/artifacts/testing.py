@@ -11,7 +11,7 @@ from swiftarena.artifacts.base import (
     ArtifactStore,
     artifact_key,
 )
-from swiftarena.artifacts.keys import ReportKey
+from swiftarena.artifacts.records import ReportKey
 from swiftarena.components import build
 from swiftarena.errors import ArtifactError, ArtifactExistsError, MissingArtifactError
 from swiftarena.records import CampaignId, TargetName, TaskId

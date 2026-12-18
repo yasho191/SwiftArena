@@ -7,8 +7,9 @@ from typing import Any
 import httpx2
 
 from swiftarena.components import ComponentSpec, spec_of
-from swiftarena.serving.base import DeployTarget, Endpoint, ModelEntry
+from swiftarena.serving.base import DeployTarget, Endpoint
 from swiftarena.serving.bench import REQUESTS, BenchResult
+from swiftarena.serving.records import ModelEntry
 
 PROBE_REPLY = '{"answer": 4}'
 

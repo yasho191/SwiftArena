@@ -1,24 +1,22 @@
 from swiftarena.evaluators.records import (
+    DEFAULT_EVALUATOR,
+    MAX_BLOCKS,
+    AccuracyDataset,
     AccuracyEval,
+    AccuracyRule,
     Baseline,
     DatasetRef,
+    Evaluator,
+    EvaluatorNameField,
     HuggingFaceDataset,
     Interval,
     LeaderboardEntry,
     NoiseBar,
+    PerfRule,
     RunEnvironment,
     Split,
     StageReport,
     Verdict,
-)
-from swiftarena.evaluators.rules import (
-    DEFAULT_EVALUATOR,
-    MAX_BLOCKS,
-    AccuracyDataset,
-    AccuracyRule,
-    Evaluator,
-    EvaluatorNameField,
-    PerfRule,
 )
 
 __all__ = [

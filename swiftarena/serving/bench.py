@@ -15,7 +15,8 @@ from swiftarena.errors import SwiftArenaError
 from swiftarena.types import JsonDict
 
 if TYPE_CHECKING:
-    from swiftarena.serving.base import Endpoint, ModelEntry
+    from swiftarena.serving.base import Endpoint
+    from swiftarena.serving.records import ModelEntry
 
 REQUESTS = 8
 CONCURRENCY = 4

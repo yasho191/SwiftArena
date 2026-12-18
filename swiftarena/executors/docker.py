@@ -15,15 +15,14 @@ from swiftarena.errors import TaskError, TransientTaskError
 from swiftarena.executors.base import (
     API_SOCKET,
     ENGINE_PORT,
-    PODS,
     TASK_FILE,
     Executor,
     Observation,
     Phase,
     PodFacts,
-    TaskSpec,
     socket_directory,
 )
+from swiftarena.executors.records import PODS, TaskSpec
 
 LOCAL_SOCKET = "unix:///var/run/docker.sock"
 USER = "65534:65534"

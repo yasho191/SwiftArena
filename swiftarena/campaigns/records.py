@@ -14,7 +14,7 @@ from pydantic import (
     model_validator,
 )
 
-from swiftarena.evaluators.rules import EvaluatorNameField
+from swiftarena.evaluators.records import EvaluatorNameField
 from swiftarena.records import (
     CampaignIdField,
     CommitField,

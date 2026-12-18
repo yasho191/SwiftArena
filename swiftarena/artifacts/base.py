@@ -4,8 +4,7 @@ from collections.abc import AsyncIterable, AsyncIterator
 from tempfile import SpooledTemporaryFile
 from typing import IO
 
-from swiftarena.artifacts.keys import ReportKey
-from swiftarena.artifacts.refs import ArtifactRef, Audience
+from swiftarena.artifacts.records import ArtifactRef, Audience, ReportKey
 from swiftarena.components import ComponentSpec
 from swiftarena.errors import ArtifactError, ArtifactExistsError
 from swiftarena.records import Digest

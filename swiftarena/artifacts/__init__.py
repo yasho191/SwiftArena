@@ -8,15 +8,13 @@ from swiftarena.artifacts.base import (
 from swiftarena.artifacts.file import (
     FileArtifactStore,
 )
-from swiftarena.artifacts.keys import (
-    ReportKey,
-)
 from swiftarena.artifacts.memory import (
     MemoryArtifactStore,
 )
-from swiftarena.artifacts.refs import (
+from swiftarena.artifacts.records import (
     ArtifactRef,
     Audience,
+    ReportKey,
     require_audience,
 )
 

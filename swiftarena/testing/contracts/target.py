@@ -6,7 +6,8 @@ import httpx2
 import pytest
 
 from swiftarena.components import build
-from swiftarena.serving.base import DeployTarget, GateError, ModelEntry, ProbeReply, probe
+from swiftarena.serving.base import DeployTarget, GateError, probe
+from swiftarena.serving.records import ModelEntry, ProbeReply
 
 MakeTarget = Callable[[], DeployTarget]
 

@@ -10,7 +10,7 @@ from swiftarena.api.errors import AlreadyExists, IdempotencyConflict, InUse, Not
 from swiftarena.api.models.common import Page
 from swiftarena.api.models.evaluators import Evaluator, EvaluatorCreate
 from swiftarena.api.services.paging import decode_cursor, encode_cursor
-from swiftarena.evaluators.rules import DEFAULT_EVALUATOR
+from swiftarena.evaluators.records import DEFAULT_EVALUATOR
 
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 BUILT_IN = (Evaluator(**dict(DEFAULT_EVALUATOR), created_by=None, created_at=None),)

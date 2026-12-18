@@ -7,7 +7,7 @@ from pydantic import (
     NonNegativeInt,
 )
 
-from swiftarena.artifacts.refs import ArtifactRef
+from swiftarena.artifacts.records import ArtifactRef
 from swiftarena.records import (
     CampaignIdField,
     DigestField,

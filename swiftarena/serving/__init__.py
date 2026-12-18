@@ -4,16 +4,14 @@ from swiftarena.serving.base import (
     DeployError,
     DeployTarget,
     Endpoint,
-    Engine,
     Gate,
     GateError,
-    ModelEntry,
-    ProbeReply,
     load_models,
     probe,
 )
 from swiftarena.serving.bench import BenchError, BenchResult, bench, key_headers
 from swiftarena.serving.compose import ComposeTarget
+from swiftarena.serving.records import Engine, ModelEntry, ProbeReply
 
 __all__ = [
     "BENCH_FLOOR",

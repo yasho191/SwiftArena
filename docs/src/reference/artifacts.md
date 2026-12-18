@@ -3,9 +3,7 @@
 The artifact stores, the keys of reports and evidence, and the contract every
 store passes.
 
-::: swiftarena.artifacts.refs
-
-::: swiftarena.artifacts.keys
+::: swiftarena.artifacts.records
 
 ::: swiftarena.artifacts.base
 

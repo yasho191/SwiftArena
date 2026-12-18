@@ -10,7 +10,7 @@ from pydantic import (
     model_validator,
 )
 
-from swiftarena.artifacts.refs import ArtifactRef
+from swiftarena.artifacts.records import ArtifactRef
 from swiftarena.records import (
     CampaignIdField,
     ExperimentIdField,

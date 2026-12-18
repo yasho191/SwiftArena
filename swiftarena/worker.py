@@ -22,8 +22,9 @@ from typing import Literal, TypeVar
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, ValidationError
 
-from swiftarena.executors.base import API_SOCKET, TASK_FILE, TaskSpec
+from swiftarena.executors.base import API_SOCKET, TASK_FILE
 from swiftarena.executors.frame import frame_report
+from swiftarena.executors.records import TaskSpec
 
 Role = Literal["engine", "evaluator", "runner"]
 TEMPORARY_FAILURE = 75

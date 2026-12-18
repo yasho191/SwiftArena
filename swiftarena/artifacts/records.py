@@ -1,22 +1,40 @@
-"""Where one attempt's report and evidence live in the bucket."""
+"""Artifact records: a reference to one stored object and who may read it, and where one
+attempt's report and evidence live in the bucket."""
 
 import re
 from typing import Literal, Self
 
-from pydantic import (
-    NonNegativeInt,
-    ValidationError,
-)
+from pydantic import NonNegativeInt, ValidationError
 
 from swiftarena.records import (
     CampaignIdField,
+    DigestField,
     ExperimentIdField,
     Record,
     Stage,
     TargetNameField,
     TaskIdField,
     TaskKind,
+    TextField,
 )
+
+Audience = Literal["campaign", "evaluator"]
+
+
+class ArtifactRef(Record):
+    """One object in the artifact store, addressed by its content digest."""
+
+    digest: DigestField
+    size: NonNegativeInt
+    media_type: TextField
+    audience: Audience
+    key: str | None = None
+
+
+def require_audience(field: str, ref: ArtifactRef | None, audience: Audience) -> None:
+    if ref is not None and ref.audience != audience:
+        raise ValueError(f"{field}: the audience must be {audience!r}, not {ref.audience!r}")
+
 
 _EVIDENCE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 
