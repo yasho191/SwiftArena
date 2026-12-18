@@ -11,7 +11,9 @@ from swiftarena.campaigns.records import Campaign, CampaignState
 from swiftarena.errors import CampaignError, CampaignFrozenError
 from swiftarena.records import CampaignId
 
-_CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+# Lowercase, so a campaign id can name its S3 prefix, its ECR repository, and its researchers'
+# service account alike: ECR and Kubernetes names are lowercase. Crockford decodes either case.
+_CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz"
 # A validator that spans fields names the field it faults at the start of its message.
 _PREFIXED = re.compile(r"(?P<field>[A-Za-z_][\w.]*): (?P<message>.+)", re.DOTALL)
 

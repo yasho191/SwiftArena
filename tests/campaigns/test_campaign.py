@@ -58,7 +58,7 @@ def test_the_worked_example_parses_into_typed_records(campaign: Campaign) -> Non
 def test_a_file_without_an_id_gets_a_fresh_one(campaign: Campaign) -> None:
     again = load_campaign(CAMPAIGN_FILE)
 
-    assert re.fullmatch(r"cmp-[0-9A-HJKMNP-TV-Z]{26}", campaign.id)
+    assert re.fullmatch(r"cmp-[0-9a-hjkmnp-tv-z]{26}", campaign.id)
     assert again.id != campaign.id
     assert again.fingerprint() == campaign.fingerprint()
 

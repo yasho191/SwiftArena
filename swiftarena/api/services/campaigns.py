@@ -47,7 +47,7 @@ ACTIONS = MappingProxyType(
 # What the platform moves a campaign through on its own: after its baseline, its stop, its end.
 ADVANCES = frozenset({("baselining", "running"), ("stopping", "stopped"), ("running", "finished")})
 MAX_PAGE = 200
-_CAMPAIGN_ID = re.compile(r"cmp-[0-9A-HJKMNP-TV-Z]{26}")
+_CAMPAIGN_ID = re.compile(r"cmp-[0-9a-hjkmnp-tv-z]{26}")
 
 
 class CampaignService(ABC):

@@ -103,7 +103,7 @@ def test_the_resource_round_trips_through_json() -> None:
     campaign = Campaign.model_validate(
         {
             **definition(),
-            "id": "cmp-01JF0000000000000000000000",
+            "id": "cmp-01jf0000000000000000000000",
             "state": "draft",
             "evaluator": "default",
             "fingerprint": "ab" * 32,

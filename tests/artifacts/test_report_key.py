@@ -4,7 +4,7 @@ from records import TARGET, TASK
 from swiftarena.artifacts import ReportKey
 from swiftarena.records import CampaignId, ExperimentId
 
-CAMPAIGN = CampaignId("cmp-01JF0000000000000000000000")
+CAMPAIGN = CampaignId("cmp-01jf0000000000000000000000")
 KEY = ReportKey(
     campaign=CAMPAIGN,
     experiment=ExperimentId("EXP-3"),

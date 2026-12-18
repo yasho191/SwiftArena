@@ -117,7 +117,7 @@ async def test_reading_another_teams_campaign_is_forbidden(api: httpx2.AsyncClie
 
 
 async def test_an_unknown_campaign_is_not_found(api: httpx2.AsyncClient) -> None:
-    problem(await api.get("/v1/campaigns/cmp-01JF0000000000000000000000"), 404, "not-found")
+    problem(await api.get("/v1/campaigns/cmp-01jf0000000000000000000000"), 404, "not-found")
 
 
 async def test_an_unknown_route_is_a_problem_too(api: httpx2.AsyncClient) -> None:

@@ -24,7 +24,7 @@ class MakeStore(Protocol):
 Corrupt = Callable[[ArtifactStore, str, bytes], None]
 
 KEY = ReportKey(
-    campaign=CampaignId("cmp-01JF0000000000000000000000"),
+    campaign=CampaignId("cmp-01jf0000000000000000000000"),
     experiment="campaign",
     target=TargetName("h100-vllm"),
     stage="aa",

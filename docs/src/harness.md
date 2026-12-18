@@ -230,7 +230,7 @@ Every record is a frozen pydantic model, parsed at the API boundary. Ids are
 branded strings, so an experiment id can't be passed where a task id belongs.
 
 ```pyi
-CampaignId = NewType("CampaignId", str)       # "cmp-<ulid>"
+CampaignId = NewType("CampaignId", str)       # "cmp-<ulid>", lowercase: it also names the ECR repository and service account
 ExperimentId = NewType("ExperimentId", str)   # "EXP-17", unique within a campaign
 ResearcherId = NewType("ResearcherId", str)   # the file name under researchers/
 SessionId = NewType("SessionId", str)

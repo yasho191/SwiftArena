@@ -42,7 +42,7 @@ Digest = NewType("Digest", str)
 NameField = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")]
 
 
-CampaignIdField = Annotated[CampaignId, Field(pattern=r"^cmp-[0-9A-HJKMNP-TV-Z]{26}$")]
+CampaignIdField = Annotated[CampaignId, Field(pattern=r"^cmp-[0-9a-hjkmnp-tv-z]{26}$")]
 
 
 ExperimentIdField = Annotated[ExperimentId, Field(pattern=r"^EXP-[1-9][0-9]*$")]

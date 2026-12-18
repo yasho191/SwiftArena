@@ -39,7 +39,7 @@ EVALUATOR_IMAGE = "registry.example/swiftarena/evaluator@sha256:" + "ef" * 32
 def report_key(stage: str = "aa", epoch: int = 1) -> ReportKey:
     return ReportKey.model_validate(
         {
-            "campaign": "cmp-01JF0000000000000000000000",
+            "campaign": "cmp-01jf0000000000000000000000",
             "experiment": "campaign",
             "target": TARGET,
             "stage": stage,
