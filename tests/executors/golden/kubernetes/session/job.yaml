@@ -22,7 +22,7 @@ spec:
       restartPolicy: Never
       automountServiceAccountToken: false
       enableServiceLinks: false
-      serviceAccountName: swiftarena-task
+      serviceAccountName: cmp-01jf0000000000000000000000
       securityContext:
         runAsNonRoot: true
         runAsUser: 65534

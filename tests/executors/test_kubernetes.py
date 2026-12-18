@@ -13,8 +13,12 @@ from swiftarena.executors.kubernetes import BENCH_SLOT, GPU, POOL_LABEL, pod_fac
 from swiftarena.executors.records import KubernetesConfig
 
 GOLDEN = Path(__file__).parent / "golden" / "kubernetes"
+REGISTRY_CIDRS = ["10.0.8.10/32", "10.0.8.11/32"]
 CONFIG = KubernetesConfig(
-    namespace="sa-team-a", s3_cidrs=["52.216.0.0/15"], staging_cidrs=["10.0.9.10/32"]
+    namespace="sa-team-a",
+    s3_cidrs=["52.216.0.0/15"],
+    registry_cidrs=REGISTRY_CIDRS,
+    staging_cidrs=["10.0.9.10/32"],
 )
 
 
@@ -131,13 +135,122 @@ def test_an_experiment_pod_admits_only_its_evaluator_and_reaches_nothing() -> No
     assert (stage["experiment"].egress, stage["experiment"].api) == (False, False)
 
 
-def test_only_staging_has_an_aws_role_and_a_way_out() -> None:
+def test_only_staging_and_researchers_have_aws_roles_and_only_staging_a_way_out() -> None:
     facts = {kind: pod_facts(task, render(task, CONFIG), CONFIG) for kind, task in TASKS.items()}
 
-    staging = facts["stage-data"]["staging"]
-    others = [f for kind, pods in facts.items() for f in pods.values() if kind != "stage-data"]
+    staging, researcher = facts["stage-data"]["staging"], facts["session"]["researcher"]
+    others = [
+        f
+        for kind, pods in facts.items()
+        for f in pods.values()
+        if kind not in {"stage-data", "session"}
+    ]
     assert (staging.aws_role, staging.egress) == (True, True)
+    assert (researcher.aws_role, researcher.egress) == (True, False)
     assert not any(f.aws_role or f.egress for f in others)
+
+
+def test_a_researcher_runs_as_its_campaign_and_reaches_s3_ecr_and_its_credentials() -> None:
+    task = TASKS["session"]
+    documents = docs(render(task, CONFIG))
+    egress = documents["policy-researcher.yaml"]["spec"]["egress"]
+    blocks = {
+        (peer["ipBlock"]["cidr"], rule["ports"][0]["port"])
+        for rule in egress
+        for peer in rule["to"]
+        if "ipBlock" in peer
+    }
+
+    assert template(documents, "researcher")["spec"]["serviceAccountName"] == task.key.campaign
+    assert blocks == {
+        ("52.216.0.0/15", 443),
+        *((cidr, 443) for cidr in REGISTRY_CIDRS),
+        ("169.254.170.23/32", 80),
+    }
+
+
+def research_tampered(change: Any) -> dict[str, str]:
+    return tampered("session", change)
+
+
+def researcher_egress(documents: dict[str, Any]) -> list[dict[str, Any]]:
+    return documents["policy-researcher.yaml"]["spec"]["egress"]  # type: ignore[no-any-return]
+
+
+def the_registry_on_every_port(documents: dict[str, Any]) -> None:
+    for rule in researcher_egress(documents):
+        if REGISTRY_CIDRS[0] in json.dumps(rule):
+            del rule["ports"]
+
+
+def the_agent_on_another_port(documents: dict[str, Any]) -> None:
+    for rule in researcher_egress(documents):
+        if "169.254.170.23/32" in json.dumps(rule):
+            rule["ports"] = [{"protocol": "TCP", "port": 443}]
+
+
+def the_metadata_service(documents: dict[str, Any]) -> None:
+    researcher_egress(documents).append(
+        {"to": [{"ipBlock": {"cidr": "169.254.169.254/32"}}], "ports": [{"port": 80}]}
+    )
+
+
+def s3_with_exceptions(documents: dict[str, Any]) -> None:
+    for rule in researcher_egress(documents):
+        for peer in rule["to"]:
+            if peer.get("ipBlock", {}).get("cidr") == "52.216.0.0/15":
+                peer["ipBlock"]["except"] = ["52.217.0.0/16"]
+
+
+def the_task_account(documents: dict[str, Any]) -> None:
+    template(documents, "researcher")["spec"]["serviceAccountName"] = CONFIG.task_service_account
+
+
+def another_campaigns_account(documents: dict[str, Any]) -> None:
+    template(documents, "researcher")["spec"]["serviceAccountName"] = (
+        "cmp-01jf0000000000000000000001"
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        (the_registry_on_every_port, "researcher: has egress"),
+        (the_agent_on_another_port, "researcher: has egress"),
+        (the_metadata_service, "researcher: has egress"),
+        (s3_with_exceptions, "researcher: has egress"),
+        (the_task_account, "researcher: it runs as 'swiftarena-task'"),
+        (another_campaigns_account, "researcher: it runs as 'cmp-01jf0000000000000000000001'"),
+    ],
+    ids=lambda value: getattr(value, "__name__", None),
+)
+def test_a_researcher_reaches_aws_only_as_its_campaign(change: Any, error: str) -> None:
+    task = TASKS["session"]
+
+    with pytest.raises(ManifestError, match=error):
+        check_pods(task, pod_facts(task, research_tampered(change), CONFIG))
+
+
+def the_registry_for_the_experiment(documents: dict[str, Any]) -> None:
+    documents["policy-experiment.yaml"]["spec"]["egress"] = [
+        {"to": [{"ipBlock": {"cidr": REGISTRY_CIDRS[0]}}], "ports": [{"port": 443}]}
+    ]
+
+
+def credentials_for_the_experiment(documents: dict[str, Any]) -> None:
+    documents["policy-experiment.yaml"]["spec"]["egress"] = [
+        {"to": [{"ipBlock": {"cidr": "169.254.170.23/32"}}], "ports": [{"port": 80}]}
+    ]
+
+
+@pytest.mark.parametrize(
+    "change", [the_registry_for_the_experiment, credentials_for_the_experiment]
+)
+def test_an_experiment_pod_reaches_neither_the_registry_nor_credentials(change: Any) -> None:
+    task = TASKS["aa"]
+
+    with pytest.raises(ManifestError, match="experiment: reaches the API"):
+        check_pods(task, pod_facts(task, tampered("aa", change), CONFIG))
 
 
 def test_a_researcher_reaches_the_api_with_a_token_the_kubernetes_api_refuses() -> None:
@@ -621,6 +734,7 @@ def test_a_manifest_the_reading_doesnt_understand_is_refused(change: Any, error:
         {"s3_cidrs": ["0.0.0.0/1"]},
         {"s3_cidrs": ["fd00:ec2::254/128"]},
         {"namespace": "swiftarena-system"},
+        {"registry_cidrs": []},
     ],
     ids=[
         "cidr",
@@ -633,12 +747,18 @@ def test_a_manifest_the_reading_doesnt_understand_is_refused(change: Any, error:
         "s3-spanning-the-vpc",
         "s3-at-the-ipv6-metadata-service",
         "the-control-plane",
+        "no-registry",
     ],
 )
 def test_a_bad_config_is_refused(fields: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         KubernetesConfig.model_validate(
-            {"namespace": "sa-team-a", "s3_cidrs": ["52.216.0.0/15"], **fields}
+            {
+                "namespace": "sa-team-a",
+                "s3_cidrs": ["52.216.0.0/15"],
+                "registry_cidrs": REGISTRY_CIDRS,
+                **fields,
+            }
         )
 
 

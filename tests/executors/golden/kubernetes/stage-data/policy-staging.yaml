@@ -38,6 +38,12 @@ spec:
       port: 443
   - to:
     - ipBlock:
+        cidr: 169.254.170.23/32
+    ports:
+    - protocol: TCP
+      port: 80
+  - to:
+    - ipBlock:
         cidr: 10.0.9.10/32
     ports:
     - protocol: TCP

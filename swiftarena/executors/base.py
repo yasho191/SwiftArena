@@ -136,7 +136,7 @@ def _broken(task: TaskSpec, pod: PodName, pod_class: PodClass, facts: PodFacts) 
         problems.append(f"runs under the {facts.seccomp} seccomp profile, not RuntimeDefault")
     if facts.kubernetes_token:
         problems.append("holds a Kubernetes API token")
-    if facts.aws_role and pod != "staging":
+    if facts.aws_role and pod not in {"staging", "researcher"}:
         problems.append("has an AWS role")
     if facts.devices != task.pods[pod].devices:
         problems.append(f"gets {facts.devices} devices, not {task.pods[pod].devices}")

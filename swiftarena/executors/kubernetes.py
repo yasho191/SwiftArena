@@ -32,6 +32,9 @@ BENCH_SLOT = "swiftarena.dev/bench-slot"
 QUEUE_LABEL = "kueue.x-k8s.io/queue-name"
 GPU = "nvidia.com/gpu"
 API_AUDIENCE = "swiftarena-api"
+# Where a pod with a Pod Identity association gets its credentials: the node's agent.
+POD_IDENTITY_AGENT = "169.254.170.23/32"
+POD_IDENTITY_PORT = 80
 USER = 65534
 ENGINE_STAGES = frozenset({"integration", "e2e", "confirm", "aa"})
 _DNS = {
@@ -309,9 +312,7 @@ def _pod_template(
         "restartPolicy": "Never",
         "automountServiceAccountToken": False,
         "enableServiceLinks": False,
-        "serviceAccountName": (
-            config.staging_service_account if pod == "staging" else config.task_service_account
-        ),
+        "serviceAccountName": service_account(task, config, pod),
         "securityContext": {
             "runAsNonRoot": True,
             "runAsUser": USER,
@@ -436,6 +437,15 @@ def _secret(task: TaskSpec, config: KubernetesConfig, pod: PodName) -> dict[str,
     }
 
 
+def service_account(task: TaskSpec, config: KubernetesConfig, pod: str) -> str:
+    """A researcher runs as its campaign's account, which Pod Identity maps to a role that reaches
+    only that campaign's prefix and repository; staging as the staging account; every other pod
+    as the task account, which no role is mapped to."""
+    if pod == "researcher":
+        return task.key.campaign
+    return config.staging_service_account if pod == "staging" else config.task_service_account
+
+
 def _same_task(task: TaskSpec, pod: str) -> dict[str, Any]:
     return {"podSelector": {"matchLabels": _labels(task, pod)}}
 
@@ -475,6 +485,9 @@ def _policy(task: TaskSpec, config: KubernetesConfig, pod: PodName) -> dict[str,
     elif pod == "researcher":
         egress = [
             dns,
+            _cidrs(config.s3_cidrs, 443),
+            _cidrs(config.registry_cidrs, 443),
+            _cidrs([POD_IDENTITY_AGENT], POD_IDENTITY_PORT),
             {
                 "to": [_control(config, config.api_labels)],
                 "ports": [{"protocol": "TCP", "port": config.api_port}],
@@ -487,7 +500,11 @@ def _policy(task: TaskSpec, config: KubernetesConfig, pod: PodName) -> dict[str,
     elif pod in {"static", "baseline"}:
         egress = [dns, _cidrs(config.s3_cidrs, 443)]
     elif pod == "staging":
-        egress = [dns, _cidrs(config.s3_cidrs, 443)]
+        egress = [
+            dns,
+            _cidrs(config.s3_cidrs, 443),
+            _cidrs([POD_IDENTITY_AGENT], POD_IDENTITY_PORT),
+        ]
         if config.staging_cidrs:
             egress.append(_cidrs(config.staging_cidrs, 443))
     return {
@@ -547,9 +564,9 @@ def _facts(
     }
     if data != dict(task.pods[role].data):
         raise ManifestError(f"{role}: it mounts the data {data}, not its task's")
-    accounts = {config.task_service_account, config.staging_service_account}
-    if spec.get("serviceAccountName") not in accounts:
-        raise ManifestError(f"{role}: it runs as {spec.get('serviceAccountName')!r}, not a task's")
+    account = service_account(task, config, role)
+    if spec.get("serviceAccountName") != account:
+        raise ManifestError(f"{role}: it runs as {spec.get('serviceAccountName')!r}, not {account}")
     security = {**spec.get("securityContext", {}), **container.get("securityContext", {})}
     capabilities = security.get("capabilities", {})
     user, group = security.get("runAsUser"), security.get("runAsGroup")
@@ -683,7 +700,7 @@ def _reach(
                         # Anything outside its own task that may connect in counts as egress too.
                         egress = True
                     elif (encoded in endpoints and _only(ports, "TCP", endpoints[encoded])) or (
-                        set(peer) == {"ipBlock"} and _s3(peer["ipBlock"], ports, config)
+                        set(peer) == {"ipBlock"} and _aws(peer["ipBlock"], ports, config)
                     ):
                         api = True
                     elif encoded == dns and role not in _CANDIDATES and _dns_only(ports):
@@ -720,11 +737,13 @@ def _dns_only(ports: list[dict[str, Any]] | None) -> bool:
     )
 
 
-def _s3(
+def _aws(
     block: dict[str, Any], ports: list[dict[str, Any]] | None, config: KubernetesConfig
 ) -> bool:
-    return (
-        block.get("cidr") in config.s3_cidrs
-        and not block.get("except")
-        and _only(ports, "TCP", 443)
-    )
+    """S3 and ECR on 443, or the node's Pod Identity agent on its port, and nothing wider."""
+    cidr = block.get("cidr")
+    if block.get("except"):
+        return False
+    if cidr in config.s3_cidrs or cidr in config.registry_cidrs:
+        return _only(ports, "TCP", 443)
+    return cidr == POD_IDENTITY_AGENT and _only(ports, "TCP", POD_IDENTITY_PORT)

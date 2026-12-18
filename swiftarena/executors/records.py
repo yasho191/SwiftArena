@@ -170,9 +170,9 @@ PublicCidr = Annotated[str, AfterValidator(_public_cidr)]
 class KubernetesConfig(BaseModel):
     """Where the Kubernetes executor puts a task's pods, and what their policies may reach.
 
-    Pods reach nothing outside the cluster except through these: the API and the gateway for
-    researcher pods, S3's addresses for the pods that upload, and the staging proxy for data
-    staging. The VPC has no other route out.
+    Pods reach nothing outside the cluster except through these: the API, the gateway, and ECR
+    for researcher pods, S3's addresses for researchers and the pods that upload, and the
+    staging proxy for data staging. The VPC has no other route out.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -188,6 +188,10 @@ class KubernetesConfig(BaseModel):
     api_port: PositiveInt = 8000
     gateway_port: PositiveInt = 8080
     s3_cidrs: list[PublicCidr] = Field(min_length=1, description="The region's S3 prefix list.")
+    registry_cidrs: list[Cidr] = Field(
+        min_length=1,
+        description="The addresses of the VPC's ECR endpoints, through which researchers push.",
+    )
     staging_cidrs: list[Cidr] = Field(
         default_factory=list, description="The staging proxy's addresses, the one way out."
     )

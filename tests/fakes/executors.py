@@ -25,7 +25,7 @@ def well_behaved(task: TaskSpec, pod: PodName) -> PodFacts:
         peers=frozenset({"experiment": {"evaluator"}, "evaluator": {"experiment"}}.get(pod, set())),
         api=pod_class != "candidate",
         kubernetes_token=False,
-        aws_role=pod == "staging",
+        aws_role=pod in {"staging", "researcher"},
         devices=task.pods[pod].devices,
     )
 
