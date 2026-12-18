@@ -38,7 +38,8 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -e ".[dev,serving]"
+      # The test suite's conftest loads the API and AWS fixtures, which need the harness extra.
+      - run: pip install -e ".[dev,harness,serving]"
       - run: docker version && docker compose version
       - name: Deploy qwen-05b on Ollama, pass the three gates, tear down; bench a keyed mock server
         run: pytest -m live tests/serving -o log_cli=true --log-cli-level=INFO
