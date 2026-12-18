@@ -10,5 +10,3 @@ next in K.1.
 ::: swiftarena.executors.base
 
 ::: swiftarena.executors.kubernetes
-
-::: swiftarena.executors.frame

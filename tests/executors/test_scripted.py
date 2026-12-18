@@ -1,9 +1,9 @@
 import itertools
 
 import pytest
-from contracts.executors import KERNEL_LOG, Attempts, ExecutorContract, MakeExecutor, Run
+from contracts.executors import EXPERIMENT_LOG, Attempts, ExecutorContract, MakeExecutor, Run
 from fakes.executors import ScriptedExecutor
-from records import engine_task, kernel_task
+from records import engine_task
 
 from swiftarena.executors import Executor, Observation, TaskSpec
 
@@ -24,19 +24,15 @@ class TestScriptedExecutor(ExecutorContract):
         return engine_task()
 
     @pytest.fixture
-    def kernel_task(self) -> TaskSpec:
-        return kernel_task()
-
-    @pytest.fixture
     def run(self) -> Run:
         async def run(executor: Executor, task: TaskSpec) -> Observation:
             assert isinstance(executor, ScriptedExecutor)
             await executor.launch(task)
-            pod = "evaluator" if "evaluator" in task.pods else "kernel"
+            pod = "evaluator"
             executor.script(
                 task.name,
                 Observation(phase="succeeded", exit_codes={f"{pod}/{pod}": 0}),
-                logs={"kernel": b"warming up\n" + KERNEL_LOG},
+                logs={"experiment": b"warming up\n" + EXPERIMENT_LOG},
             )
             return await executor.observe(task.key.task, task.attempt)
 

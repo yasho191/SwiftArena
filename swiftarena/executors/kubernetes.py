@@ -1,8 +1,9 @@
 """A task's Kubernetes manifests, and the facts each pod's manifests give it, read back.
 
-An engine stage is one JobSet: the engine's replicated job on a GPU node and the evaluator's
-on the CPU pool, in the engine's zone. Every other task is one Job. Each pod gets a Secret that
-holds only its own part of the task, and a NetworkPolicy that names everything it may reach.
+An engine stage is one JobSet: the experiment pod, which serves the candidate's image, on a
+GPU node, and the evaluator on the CPU pool, in the experiment pod's zone. Every other task is
+one Job. Each pod gets a Secret that holds only its own part of the task, and a NetworkPolicy
+that names everything it may reach.
 `pod_facts` reads those manifests back, so the pod-class rules check what was rendered.
 """
 
@@ -185,12 +186,12 @@ def _pod_template(
     if bench:
         spec["tolerations"] = [{"key": BENCH_TAINT, "value": "true", "effect": "NoSchedule"}]
     if pod == "evaluator":
-        engine = {**_labels(task, "engine")}
+        experiment = {**_labels(task, "experiment")}
         spec["affinity"] = {
             "podAffinity": {
                 "requiredDuringSchedulingIgnoredDuringExecution": [
                     {
-                        "labelSelector": {"matchLabels": engine},
+                        "labelSelector": {"matchLabels": experiment},
                         "topologyKey": "topology.kubernetes.io/zone",
                     }
                 ]
@@ -235,7 +236,7 @@ def _jobset(task: TaskSpec, config: KubernetesConfig) -> dict[str, Any]:
                         }
                     },
                 }
-                for pod in ("engine", "evaluator")
+                for pod in ("experiment", "evaluator")
             ],
         },
     }
@@ -301,11 +302,11 @@ def _policy(task: TaskSpec, config: KubernetesConfig, pod: PodName) -> dict[str,
     dns = {"to": [_DNS], "ports": _DNS_PORTS}
     ingress: list[dict[str, Any]] = []
     egress: list[dict[str, Any]] = []
-    if pod == "engine":
+    if pod == "experiment":
         ingress = [{"from": [_same_task(task, "evaluator")], "ports": engine_ports}]
     elif pod == "evaluator":
         egress = [
-            {"to": [_same_task(task, "engine")], "ports": engine_ports},
+            {"to": [_same_task(task, "experiment")], "ports": engine_ports},
             dns,
             _cidrs(config.s3_cidrs, 443),
         ]

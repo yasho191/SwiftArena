@@ -23,7 +23,7 @@ spec:
         matchLabels:
           swiftarena.dev/task: 9f9f9f9f9f9f
           swiftarena.dev/attempt: '1'
-          swiftarena.dev/role: engine
+          swiftarena.dev/role: experiment
     ports:
     - protocol: TCP
       port: 8000

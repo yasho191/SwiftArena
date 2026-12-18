@@ -55,8 +55,8 @@ def engine_task(**changes: object) -> TaskSpec:
         kind="aa",
         attempt=1,
         pods={
-            "engine": Container(
-                image=IMAGE, command=["worker", "run", "--role", "engine"], devices=1
+            "experiment": Container(
+                image=IMAGE, command=["worker", "run", "--role", "experiment"], devices=1
             ),
             "evaluator": Container(
                 image=EVALUATOR_IMAGE, command=["worker", "run", "--role", "evaluator"]
@@ -65,17 +65,3 @@ def engine_task(**changes: object) -> TaskSpec:
         deadline_s=600,
     )
     return task.model_copy(update=changes) if changes else task
-
-
-def kernel_task() -> TaskSpec:
-    return TaskSpec(
-        key=report_key("kernel"),
-        kind="kernel",
-        attempt=1,
-        pods={
-            "kernel": Container(
-                image=IMAGE, command=["worker", "run", "--role", "runner"], devices=1
-            )
-        },
-        deadline_s=600,
-    )

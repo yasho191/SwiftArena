@@ -1,18 +1,18 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: sa-9f9f9f9f9f9f-1-engine
+  name: sa-9f9f9f9f9f9f-1-experiment
   namespace: sa-team-a
   labels:
     swiftarena.dev/task: 9f9f9f9f9f9f
     swiftarena.dev/attempt: '1'
-    swiftarena.dev/role: engine
+    swiftarena.dev/role: experiment
 spec:
   podSelector:
     matchLabels:
       swiftarena.dev/task: 9f9f9f9f9f9f
       swiftarena.dev/attempt: '1'
-      swiftarena.dev/role: engine
+      swiftarena.dev/role: experiment
   policyTypes:
   - Ingress
   - Egress

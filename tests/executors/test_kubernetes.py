@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 import yaml
-from records import EVALUATOR_IMAGE, IMAGE, engine_task, kernel_task, report_key
+from records import EVALUATOR_IMAGE, IMAGE, engine_task, report_key
 
 from swiftarena.errors import ManifestError
 from swiftarena.executors import Container, TaskSpec, check_pods
@@ -32,18 +32,17 @@ def golden_tasks() -> dict[str, TaskSpec]:
     """One task of every kind, whose manifests are golden files."""
     engine = engine_task(
         secret={
-            "engine": {"command": ["vllm", "serve"]},
+            "experiment": {"command": ["vllm", "serve"]},
             "evaluator": {"uploads": {"report.json": "https://s3.example/report?signed"}},
         }
     )
     pods = dict(engine.pods)
-    pods["engine"] = pods["engine"].model_copy(
+    pods["experiment"] = pods["experiment"].model_copy(
         update={"data": {"/data/model": "weights/qwen3-0.6b"}, "shm_mb": 8192, "cpus": 16.0}
     )
     return {
         "aa": engine.model_copy(update={"pods": pods}),
         "integration": engine.model_copy(update={"kind": "integration"}),
-        "kernel": kernel_task(),
         "static": single("static", "static"),
         "baseline": single("baseline", "baseline", devices=1),
         "stage-data": single("stage-data", "staging"),
@@ -87,7 +86,7 @@ def test_the_manifests_match_their_golden_files(kind: str) -> None:
 
 def test_an_engine_stage_is_one_jobset_with_the_evaluator_on_the_cpu_pool_in_its_zone() -> None:
     documents = docs(render(TASKS["aa"], CONFIG))
-    engine, evaluator = template(documents, "engine"), template(documents, "evaluator")
+    experiment, evaluator = template(documents, "experiment"), template(documents, "evaluator")
     (term,) = evaluator["spec"]["affinity"]["podAffinity"][
         "requiredDuringSchedulingIgnoredDuringExecution"
     ]
@@ -95,41 +94,40 @@ def test_an_engine_stage_is_one_jobset_with_the_evaluator_on_the_cpu_pool_in_its
     assert documents["jobset.yaml"]["spec"]["successPolicy"]["targetReplicatedJobs"] == [
         "evaluator"
     ]
-    assert engine["spec"]["nodeSelector"] == {POOL_LABEL: "bench"}
-    assert engine["spec"]["containers"][0]["resources"]["limits"][BENCH_SLOT] == 1
+    assert experiment["spec"]["nodeSelector"] == {POOL_LABEL: "bench"}
+    assert experiment["spec"]["containers"][0]["resources"]["limits"][BENCH_SLOT] == 1
     assert evaluator["spec"]["nodeSelector"] == {POOL_LABEL: "cpu"}
     assert GPU not in evaluator["spec"]["containers"][0]["resources"]["limits"]
     assert "tolerations" not in evaluator["spec"]
     assert term["topologyKey"] == "topology.kubernetes.io/zone"
-    assert term["labelSelector"]["matchLabels"]["swiftarena.dev/role"] == "engine"
+    assert term["labelSelector"]["matchLabels"]["swiftarena.dev/role"] == "experiment"
 
 
 def test_integration_runs_its_engine_on_the_dev_pool() -> None:
-    engine = template(docs(render(TASKS["integration"], CONFIG)), "engine")
+    experiment = template(docs(render(TASKS["integration"], CONFIG)), "experiment")
 
-    assert engine["spec"]["nodeSelector"] == {POOL_LABEL: "dev"}
-    assert BENCH_SLOT not in engine["spec"]["containers"][0]["resources"]["limits"]
+    assert experiment["spec"]["nodeSelector"] == {POOL_LABEL: "dev"}
+    assert BENCH_SLOT not in experiment["spec"]["containers"][0]["resources"]["limits"]
 
 
 def test_each_pods_secret_holds_only_its_own_part_of_the_task() -> None:
     documents = docs(render(TASKS["aa"], CONFIG))
 
-    engine = json.loads(documents["secret-engine.yaml"]["stringData"]["task.json"])
+    experiment = json.loads(documents["secret-experiment.yaml"]["stringData"]["task.json"])
     evaluator = json.loads(documents["secret-evaluator.yaml"]["stringData"]["task.json"])
 
-    assert engine["secret"] == {"engine": {"command": ["vllm", "serve"]}}
+    assert experiment["secret"] == {"experiment": {"command": ["vllm", "serve"]}}
     assert list(evaluator["secret"]) == ["evaluator"]
-    assert "https://s3.example" not in documents["secret-engine.yaml"]["stringData"]["task.json"]
+    assert (
+        "https://s3.example" not in documents["secret-experiment.yaml"]["stringData"]["task.json"]
+    )
 
 
-def test_a_kernel_pod_has_no_network_and_an_engine_pod_admits_only_its_evaluator() -> None:
-    kernel = pod_facts(render(TASKS["kernel"], CONFIG), CONFIG)["kernel"]
+def test_an_experiment_pod_admits_only_its_evaluator_and_reaches_nothing() -> None:
     stage = pod_facts(render(TASKS["aa"], CONFIG), CONFIG)
 
-    assert (kernel.network, kernel.egress, kernel.api) == (False, False, False)
-    assert stage["engine"].peers == {"evaluator"}
-    assert (stage["engine"].egress, stage["engine"].api) == (False, False)
-    assert (stage["evaluator"].egress, stage["evaluator"].api) == (False, True)
+    assert stage["experiment"].peers == {"evaluator"}
+    assert (stage["experiment"].egress, stage["experiment"].api) == (False, False)
 
 
 def test_only_staging_has_an_aws_role_and_a_way_out() -> None:
@@ -161,33 +159,35 @@ def tampered(kind: str, change: Any) -> dict[str, str]:
 
 
 def open_egress(documents: dict[str, Any]) -> None:
-    documents["policy-engine.yaml"]["spec"]["egress"] = [
+    documents["policy-experiment.yaml"]["spec"]["egress"] = [
         {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}]}
     ]
 
 
 def keep_capabilities(documents: dict[str, Any]) -> None:
-    template(documents, "engine")["spec"]["containers"][0]["securityContext"]["capabilities"] = {}
+    template(documents, "experiment")["spec"]["containers"][0]["securityContext"][
+        "capabilities"
+    ] = {}
 
 
 def mount_token(documents: dict[str, Any]) -> None:
-    template(documents, "engine")["spec"]["automountServiceAccountToken"] = True
+    template(documents, "experiment")["spec"]["automountServiceAccountToken"] = True
 
 
 def run_as_root(documents: dict[str, Any]) -> None:
-    template(documents, "engine")["spec"]["securityContext"]["runAsUser"] = 0
+    template(documents, "experiment")["spec"]["securityContext"]["runAsUser"] = 0
 
 
 def more_gpus(documents: dict[str, Any]) -> None:
-    template(documents, "engine")["spec"]["containers"][0]["resources"]["limits"][GPU] = 2
+    template(documents, "experiment")["spec"]["containers"][0]["resources"]["limits"][GPU] = 2
 
 
 def drop_policy(documents: dict[str, Any]) -> None:
-    del documents["policy-kernel.yaml"]
+    del documents["policy-experiment.yaml"]
 
 
 def open_ingress(documents: dict[str, Any]) -> None:
-    documents["policy-engine.yaml"]["spec"]["ingress"].append(
+    documents["policy-experiment.yaml"]["spec"]["ingress"].append(
         {"from": [{"ipBlock": {"cidr": "10.0.0.0/8"}}]}
     )
 
@@ -195,13 +195,13 @@ def open_ingress(documents: dict[str, Any]) -> None:
 @pytest.mark.parametrize(
     ("kind", "change", "rule"),
     [
-        ("aa", open_egress, "engine: has egress"),
-        ("aa", open_ingress, "engine: has egress"),
-        ("aa", keep_capabilities, "engine: keeps Linux capabilities"),
-        ("aa", mount_token, "engine: holds a Kubernetes API token"),
-        ("aa", run_as_root, "engine: runs as root"),
-        ("aa", more_gpus, "engine: gets 2 devices, not 1"),
-        ("kernel", drop_policy, "kernel: has egress"),
+        ("aa", open_egress, "experiment: has egress"),
+        ("aa", open_ingress, "experiment: has egress"),
+        ("aa", keep_capabilities, "experiment: keeps Linux capabilities"),
+        ("aa", mount_token, "experiment: holds a Kubernetes API token"),
+        ("aa", run_as_root, "experiment: runs as root"),
+        ("aa", more_gpus, "experiment: gets 2 devices, not 1"),
+        ("aa", drop_policy, "experiment: has egress"),
     ],
     ids=["egress", "ingress", "capabilities", "token", "root", "devices", "no-policy"],
 )
@@ -215,4 +215,4 @@ def test_a_tampered_manifest_is_refused_by_rule(kind: str, change: Any, rule: st
 def test_the_images_are_the_tasks_own() -> None:
     facts = pod_facts(render(TASKS["aa"], CONFIG), CONFIG)
 
-    assert (facts["engine"].image, facts["evaluator"].image) == (IMAGE, EVALUATOR_IMAGE)
+    assert (facts["experiment"].image, facts["evaluator"].image) == (IMAGE, EVALUATOR_IMAGE)

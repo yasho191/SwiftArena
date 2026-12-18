@@ -5,7 +5,7 @@ from typing import Any, get_args
 import pytest
 from fakes.executors import ScriptedExecutor, well_behaved
 from pydantic import ValidationError
-from records import engine_task, kernel_task
+from records import engine_task
 
 from swiftarena.errors import ManifestError
 from swiftarena.executors import GROUPS, PodFacts, PodName, TaskSpec, check_pods
@@ -19,30 +19,34 @@ def facts(task: TaskSpec, pod: str = "", **broken: Any) -> dict[str, PodFacts]:
 
 
 def test_well_behaved_pods_pass() -> None:
-    for task in (engine_task(), kernel_task()):
+    for task in (engine_task(),):
         check_pods(task, facts(task))
 
 
 @pytest.mark.parametrize(
     ("pod", "broken", "rule"),
     [
-        ("engine", {"egress": True}, "engine: has egress"),
-        ("engine", {"api": True}, "engine: reaches the API"),
-        ("engine", {"kubernetes_token": True}, "engine: holds a Kubernetes API token"),
+        ("experiment", {"egress": True}, "experiment: has egress"),
+        ("experiment", {"api": True}, "experiment: reaches the API"),
+        ("experiment", {"kubernetes_token": True}, "experiment: holds a Kubernetes API token"),
         ("evaluator", {"kubernetes_token": True}, "evaluator: holds a Kubernetes API token"),
-        ("engine", {"user": "0:0"}, "engine: runs as root"),
+        ("experiment", {"user": "0:0"}, "experiment: runs as root"),
         ("evaluator", {"user": None}, "evaluator: runs as root"),
-        ("engine", {"aws_role": True}, "engine: has an AWS role"),
+        ("experiment", {"aws_role": True}, "experiment: has an AWS role"),
         ("evaluator", {"aws_role": True}, "evaluator: has an AWS role"),
-        ("engine", {"image": "vllm/vllm-openai:latest"}, "is not pinned by digest"),
-        ("engine", {"privileged": True}, "engine: is privileged"),
-        ("engine", {"capabilities_dropped": False}, "engine: keeps Linux capabilities"),
-        ("engine", {"no_new_privileges": False}, "engine: may gain privileges"),
-        ("engine", {"seccomp": "unconfined"}, "engine: runs without a seccomp profile"),
-        ("engine", {"read_only_root": False}, "engine: has a writable root filesystem"),
-        ("engine", {"devices": 2}, "engine: gets 2 devices, not 1"),
-        ("engine", {"peers": frozenset({"evaluator", "researcher"})}, "engine: reaches the pods"),
-        ("evaluator", {"peers": frozenset()}, "evaluator: reaches the pods [], not ['engine']"),
+        ("experiment", {"image": "vllm/vllm-openai:latest"}, "is not pinned by digest"),
+        ("experiment", {"privileged": True}, "experiment: is privileged"),
+        ("experiment", {"capabilities_dropped": False}, "experiment: keeps Linux capabilities"),
+        ("experiment", {"no_new_privileges": False}, "experiment: may gain privileges"),
+        ("experiment", {"seccomp": "unconfined"}, "experiment: runs without a seccomp profile"),
+        ("experiment", {"read_only_root": False}, "experiment: has a writable root filesystem"),
+        ("experiment", {"devices": 2}, "experiment: gets 2 devices, not 1"),
+        (
+            "experiment",
+            {"peers": frozenset({"evaluator", "researcher"})},
+            "experiment: reaches the pods",
+        ),
+        ("evaluator", {"peers": frozenset()}, "evaluator: reaches the pods [], not ['experiment']"),
     ],
     ids=lambda value: value if isinstance(value, str) and ":" not in value else None,
 )
@@ -53,13 +57,6 @@ def test_a_broken_engine_stage_pod_is_refused_by_rule(
 
     with pytest.raises(ManifestError, match=rule.replace("[", r"\[").replace("]", r"\]")):
         check_pods(task, facts(task, pod, **broken))
-
-
-def test_a_kernel_pod_has_no_network() -> None:
-    task = kernel_task()
-
-    with pytest.raises(ManifestError, match="kernel: has a network"):
-        check_pods(task, facts(task, "kernel", network=True))
 
 
 def test_missing_or_extra_rendered_pods_are_refused() -> None:
@@ -74,7 +71,7 @@ def test_missing_or_extra_rendered_pods_are_refused() -> None:
 class LeakyExecutor(ScriptedExecutor):
     def _pods(self, manifests: Mapping[str, str]) -> Mapping[str, PodFacts]:
         pods = dict(super()._pods(manifests))
-        pods["engine"] = dataclasses.replace(pods["engine"], egress=True)
+        pods["experiment"] = dataclasses.replace(pods["experiment"], egress=True)
         return pods
 
 
@@ -95,9 +92,9 @@ def test_every_pod_has_a_group() -> None:
     ("pod", "devices", "error"),
     [
         ("evaluator", 1, "evaluator runs on the CPU pool, with no accelerator"),
-        ("engine", 0, "engine runs on a GPU node and needs an accelerator"),
+        ("experiment", 0, "experiment runs on a GPU node and needs an accelerator"),
     ],
-    ids=["evaluator-with-gpu", "engine-without-gpu"],
+    ids=["evaluator-with-gpu", "experiment-without-gpu"],
 )
 def test_a_pod_holds_accelerators_only_in_a_gpu_group(pod: str, devices: int, error: str) -> None:
     task = engine_task()

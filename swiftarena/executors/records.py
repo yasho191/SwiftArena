@@ -19,17 +19,17 @@ from pydantic import (
 from swiftarena.artifacts.records import ReportKey
 from swiftarena.records import TaskId, TaskKind
 
-PodName = Literal["researcher", "engine", "evaluator", "kernel", "static", "baseline", "staging"]
+PodName = Literal["researcher", "experiment", "evaluator", "static", "baseline", "staging"]
 PodClass = Literal["researcher", "trusted", "candidate"]
 # Where a pod runs, beside its class, which decides its network and credentials. Researcher and
-# experiment pods hold accelerators. Evaluator pods hold none: an evaluator that measures an
-# engine runs on its engine's node, on cores the engine doesn't use, and the rest on the CPU pool.
+# experiment pods hold accelerators; an experiment pod serves the candidate's image. Evaluator
+# pods hold none and run on the CPU pool: an evaluator measures its experiment pod from there,
+# in the same zone.
 PodGroup = Literal["researcher", "experiment", "evaluator"]
 GROUPS: Mapping[PodName, PodGroup] = MappingProxyType(
     {
         "researcher": "researcher",
-        "engine": "experiment",
-        "kernel": "experiment",
+        "experiment": "experiment",
         "baseline": "experiment",
         "evaluator": "evaluator",
         "static": "evaluator",
@@ -38,13 +38,12 @@ GROUPS: Mapping[PodName, PodGroup] = MappingProxyType(
 )
 
 _ENGINE_STAGE: Mapping[PodName, PodClass] = MappingProxyType(
-    {"engine": "candidate", "evaluator": "trusted"}
+    {"experiment": "candidate", "evaluator": "trusted"}
 )
 PODS: Mapping[TaskKind, Mapping[PodName, PodClass]] = MappingProxyType(
     {
         "session": MappingProxyType({"researcher": "researcher"}),
         "static": MappingProxyType({"static": "trusted"}),
-        "kernel": MappingProxyType({"kernel": "candidate"}),
         "integration": _ENGINE_STAGE,
         "e2e": _ENGINE_STAGE,
         "confirm": _ENGINE_STAGE,

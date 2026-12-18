@@ -12,14 +12,13 @@ MakeExecutor = Callable[[], Executor]
 Run = Callable[[Executor, TaskSpec], Awaitable[Observation]]
 Attempts = Callable[[TaskSpec], Awaitable[int]]
 
-KERNEL_LOG = b"kernel done\n"
+EXPERIMENT_LOG = b"experiment done\n"
 
 
 class ExecutorContract:
     """Behavior every `Executor` keeps on its backend; subclass it and override the fixtures.
 
-    `kernel_task`'s kernel pod must print `KERNEL_LOG` and exit 0, and `engine_task`'s
-    evaluator must exit 0.
+    `engine_task`'s experiment pod must print `EXPERIMENT_LOG`, and its evaluator must exit 0.
     """
 
     @pytest.fixture
@@ -30,10 +29,6 @@ class ExecutorContract:
     @pytest.fixture
     def engine_task(self) -> TaskSpec:
         raise NotImplementedError("override `engine_task` in the integration's test class")
-
-    @pytest.fixture
-    def kernel_task(self) -> TaskSpec:
-        raise NotImplementedError("override `kernel_task` in the integration's test class")
 
     @pytest.fixture
     def run(self) -> Run:
@@ -83,18 +78,18 @@ class ExecutorContract:
             await executor.delete(engine_task.key.task, engine_task.attempt)
 
     async def test_a_pods_log_is_readable_after_the_pod_ends(
-        self, connector: MakeExecutor, kernel_task: TaskSpec, run: Run
+        self, connector: MakeExecutor, engine_task: TaskSpec, run: Run
     ) -> None:
         executor = connector()
         try:
-            await run(executor, kernel_task)
+            await run(executor, engine_task)
             logs = connector().logs(
-                kernel_task.key.task, kernel_task.attempt, "kernel", follow=False
+                engine_task.key.task, engine_task.attempt, "experiment", follow=False
             )
 
-            assert KERNEL_LOG in b"".join([chunk async for chunk in logs])
+            assert EXPERIMENT_LOG in b"".join([chunk async for chunk in logs])
         finally:
-            await executor.delete(kernel_task.key.task, kernel_task.attempt)
+            await executor.delete(engine_task.key.task, engine_task.attempt)
 
     async def test_deleting_an_absent_attempt_is_success(
         self, connector: MakeExecutor, engine_task: TaskSpec

@@ -84,13 +84,11 @@ HfRepoField = Annotated[str, Field(pattern=r"^[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.
 UsdField = Annotated[Decimal, Field(ge=0, decimal_places=6)]
 
 
-Stage = Literal[
-    "static", "correctness", "micro", "integration", "e2e", "attribution", "confirm", "promotion"
-]
+Stage = Literal["static", "integration", "e2e", "attribution", "confirm", "promotion"]
 
 
 TaskKind = Literal[
-    "session", "static", "kernel", "integration", "e2e", "confirm", "aa", "baseline", "stage-data"
+    "session", "static", "integration", "e2e", "confirm", "aa", "baseline", "stage-data"
 ]
 
 

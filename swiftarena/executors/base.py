@@ -12,7 +12,8 @@ from swiftarena.records import TaskId
 Phase = Literal["absent", "suspended", "pending", "running", "succeeded", "failed"]
 
 ENGINE_PORT = 8000
-# The supervisor's port, on which the evaluator switches the engine between baseline and candidate.
+# The supervisor's port, on which the evaluator switches the experiment pod between baseline
+# and candidate.
 CONTROL_PORT = 8001
 
 
@@ -143,9 +144,7 @@ def _broken(task: TaskSpec, pod: PodName, pod_class: PodClass, facts: PodFacts) 
         problems.append("has egress")
     if pod_class == "candidate" and facts.api:
         problems.append("reaches the API")
-    if pod == "kernel" and facts.network:
-        problems.append("has a network")
-    expected_peers = {"engine": {"evaluator"}, "evaluator": {"engine"}}.get(pod, set())
+    expected_peers = {"experiment": {"evaluator"}, "evaluator": {"experiment"}}.get(pod, set())
     if facts.peers != expected_peers:
         problems.append(f"reaches the pods {sorted(facts.peers)}, not {sorted(expected_peers)}")
     return problems
