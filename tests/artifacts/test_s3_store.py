@@ -3,11 +3,11 @@ from typing import Any
 
 import pytest
 from botocore.stub import ANY, Stubber
+from contracts.artifacts import KEY, ArtifactStoreContract, MakeStore, chunks, collect
 from emulator import unique
 
 from swiftarena.artifacts import ArtifactRef, ArtifactStore, S3ArtifactStore
 from swiftarena.artifacts.base import DEFAULT_MAX_BYTES
-from swiftarena.artifacts.testing import KEY, ArtifactStoreContract, MakeStore, chunks, collect
 from swiftarena.aws import AwsClients, AwsConfig
 from swiftarena.components import build
 from swiftarena.errors import ArtifactError, ArtifactExistsError, MissingArtifactError

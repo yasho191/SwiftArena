@@ -3,11 +3,11 @@ from collections.abc import Mapping
 from typing import Any
 
 import pytest
+from fakes.executors import ScriptedExecutor, well_behaved
 from records import engine_task, kernel_task
 
 from swiftarena.errors import ManifestError
 from swiftarena.executors import PodFacts, TaskSpec, check_pods
-from swiftarena.executors.testing import ScriptedExecutor, well_behaved
 
 
 def facts(task: TaskSpec, pod: str = "", **broken: Any) -> dict[str, PodFacts]:

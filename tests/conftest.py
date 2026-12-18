@@ -9,6 +9,10 @@ from records import CAMPAIGN_FILE
 from swiftarena.api import MemoryCampaignService, MemoryEvaluatorService, create_app
 from swiftarena.campaigns import Campaign, load_campaign
 
+# The contract suites and fakes are helper modules, not test modules, so pytest rewrites their
+# asserts only when they are named before a test module imports them.
+pytest.register_assert_rewrite("contracts", "fakes")
+
 
 @pytest.fixture
 def campaign() -> Campaign:

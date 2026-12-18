@@ -80,16 +80,14 @@ pip install "swiftarena[serving] @ git+https://github.com/yasho191/SwiftArena"
 ## Quickstart
 
 <!-- --8<-- [start:quickstart] -->
-This script runs a check on a candidate's code in a sandbox. It writes a
+This script runs a check on a candidate's code in a Docker sandbox. It writes a
 solution and a test under `/workspace`, runs the test with no network, and
-prints the exit code and the output. `ScriptedSandbox` stands in for Docker, so
-the script runs offline and prints the same result every time.
+prints the exit code and the output. Start Docker first.
 
-```python
+```python live
 import asyncio
 
-from swiftarena import Job, Limits
-from swiftarena.testing import ScriptedResult, ScriptedSandbox
+from swiftarena import DockerSandbox, Job, Limits
 
 PYTHON = "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"
 files = {
@@ -98,7 +96,7 @@ files = {
 }
 job = Job(PYTHON, ["python", "check.py"], files=files, limits=Limits(timeout_s=30))
 
-sandbox = ScriptedSandbox([ScriptedResult(stdout="ok\n")])
+sandbox = DockerSandbox()
 result = asyncio.run(sandbox.run(job))
 print(result.exit_code, result.stdout, result.timed_out)
 ```
@@ -109,19 +107,8 @@ The output shows that the check passed and finished before its deadline:
 0 b'ok\n' False
 ```
 
-`ScriptedSandbox` runs nothing. It replays the `ScriptedResult` it was given,
-so a test of your own code can script a pass, a failure, or a timeout.
-
-### Run it on Docker
-
-To run the check for real, start Docker and replace the
-`sandbox = ScriptedSandbox(...)` statement with this sandbox:
-
-```python
-from swiftarena import DockerSandbox
-
-sandbox = DockerSandbox()
-```
+`DockerSandbox()` reaches the local daemon. `DockerSandbox("ssh://builder@gpu-host")`
+runs the same job on a host you reach over SSH.
 
 `DockerSandbox` runs the job in a fresh container with `--network none`, as a
 non-root user, and removes the container when the job ends. The first run

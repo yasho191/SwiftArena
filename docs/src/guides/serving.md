@@ -161,23 +161,18 @@ routes, the routes that the gates and the bench call. The `qwen-7b` deploy
 returns
 `Endpoint(model='Qwen/Qwen2.5-7B-Instruct', api_base='http://127.0.0.1:8000/v1', api_key_env='VLLM_API_KEY')`.
 
-`ScriptedTarget`, from `swiftarena.testing.serving`, runs the same `deploy`
-template and gates against an in-memory engine, with a scripted bench. The
-rest of this page's examples use it, so they run without Docker.
-`api_key_env=None` makes it keyless, like Ollama:
+The rest of this page deploys the `qwen-05b` entry above, which runs on a CPU,
+so start Docker first:
 
-```python
+```python live
 import asyncio
 
-from swiftarena.testing.serving import ScriptedTarget
-
-scripted = ScriptedTarget(api_key_env=None)
-endpoint = asyncio.run(scripted.deploy(entry))
+endpoint = asyncio.run(target.deploy(entry))
 print(endpoint)
 ```
 
 ```text
-Endpoint(model='qwen2.5:0.5b', api_base='http://127.0.0.1:8000/v1', api_key_env=None)
+Endpoint(model='qwen2.5:0.5b', api_base='http://127.0.0.1:11434/v1', api_key_env=None)
 ```
 
 ## Pass the deploy gates
@@ -200,36 +195,32 @@ Once the endpoint lists the model, `deploy` runs three gates in order:
 Any failure tears the deploy down before the error reaches you. A failed gate
 raises `GateError`, whose `gate` is `"anonymous"`, `"contract"`, or `"bench"`.
 Other failures, such as a Compose error or a readiness timeout, raise
-`DeployError`, which `GateError` subclasses. Here the scripted endpoint serves
-10 output tokens a second against the entry's baseline of 18.6:
+`DeployError`, which `GateError` subclasses. On a machine that serves the
+entry at 10 output tokens a second, against its baseline of 18.6:
 
-```python
+```py
 from swiftarena import GateError
 
-slow = ScriptedTarget(api_key_env=None, tokens_per_s=10.0)
 try:
-    asyncio.run(slow.deploy(entry))
+    asyncio.run(ComposeTarget().deploy(entry))
 except GateError as error:
     print(error.gate)
     print(error)
-print(slow.engine.served)
 ```
 
 ```text
 bench
 bench gate: 10.0 output tokens/s is below 14.9, 80% of the 18.6 baseline
-set()
 ```
 
-The engine serves nothing afterwards, because the failed deploy was torn down.
+Nothing is left running afterwards, because the failed deploy was torn down.
 
 ## Record a baseline for a new entry
 
 A new entry has no `baseline_tokens_per_s`. Its deploy passes the bench gate,
-and logs the measured rate as a warning on the `swiftarena` logger. This
-scripted deploy logs:
+and logs the measured rate as a warning on the `swiftarena` logger:
 
-```python
+```py
 from swiftarena import ModelEntry
 
 qwen_15b = ModelEntry(
@@ -239,11 +230,11 @@ qwen_15b = ModelEntry(
     context=4096,
     tokenizer="Qwen/Qwen2.5-1.5B-Instruct",
 )
-asyncio.run(ScriptedTarget(api_key_env=None, tokens_per_s=18.4).deploy(qwen_15b))
+asyncio.run(ComposeTarget().deploy(qwen_15b))
 ```
 
 ```text
-qwen-15b has no baseline: it served 18.4 output tokens/s (TTFT 0 ms, ITL 0.0 ms); record baseline_tokens_per_s: 18.4 in its models.yaml entry
+qwen-15b has no baseline: it served 18.4 output tokens/s (TTFT 412 ms, ITL 51.2 ms); record baseline_tokens_per_s: 18.4 in its models.yaml entry
 ```
 
 Record the rate in the entry, in the pull request that adds it, and every later
@@ -260,30 +251,32 @@ the key from `endpoint.api_key_env` as a bearer token. `key_headers`, from
 `swiftarena.serving`, builds that header, and returns no header for a keyless
 engine:
 
-```python
+```python live
+import httpx2
+
 from swiftarena.serving import key_headers
 
 
 async def ask(question: str) -> str:
-    response = await scripted.http_client.post(
-        f"{endpoint.api_base}/chat/completions",
-        headers=key_headers(endpoint),
-        json={"model": endpoint.model, "messages": [{"role": "user", "content": question}]},
-    )
+    async with httpx2.AsyncClient(timeout=120) as http:
+        response = await http.post(
+            f"{endpoint.api_base}/chat/completions",
+            headers=key_headers(endpoint),
+            json={"model": endpoint.model, "messages": [{"role": "user", "content": question}]},
+        )
     response.raise_for_status()
     return response.json()["choices"][0]["message"]["content"]
 
 
-print(asyncio.run(ask("What is 2 + 2?")))
+print(asyncio.run(ask("What is 2 + 2? Answer with the number only.")))
 ```
 
 ```text
-{"answer": 4}
+4
 ```
 
-`scripted.http_client` routes the request to the scripted engine. Against a
-real deploy, use a client of your own, such as `httpx2.AsyncClient()`. On a
-vLLM deploy, `key_headers` reads the key from `VLLM_API_KEY` when you call it.
+On a vLLM deploy, `key_headers` reads the key from `VLLM_API_KEY` when you call
+it.
 
 ## Reach the model from another machine
 
@@ -307,8 +300,8 @@ On your laptop, call the endpoint that the deploy returned, at
 
 `teardown` removes what the deploy created:
 
-```pyi
-asyncio.run(ComposeTarget().teardown(entry))
+```python live
+asyncio.run(target.teardown(entry))
 ```
 
 It runs `docker compose down --volumes --remove-orphans` on the entry's
@@ -317,17 +310,6 @@ so the next deploy downloads the weights again. Pulled images stay, because
 other projects can use them. The project is named from the entry, so a new
 `ComposeTarget` in a new process can tear down a deploy. Teardown doesn't need
 `VLLM_API_KEY`, and with nothing deployed it does nothing.
-
-The scripted target tears down the same way:
-
-```python
-asyncio.run(scripted.teardown(entry))
-print(scripted.engine.served)
-```
-
-```text
-set()
-```
 
 ## Other targets
 

@@ -2,10 +2,10 @@ import os
 from pathlib import Path
 
 import pytest
+from contracts.artifacts import KEY, ArtifactStoreContract, MakeStore, chunks
 
 from swiftarena.artifacts import ArtifactStore, FileArtifactStore
 from swiftarena.artifacts.base import DEFAULT_MAX_BYTES
-from swiftarena.artifacts.testing import KEY, ArtifactStoreContract, MakeStore, chunks
 
 
 class TestFileArtifactStore(ArtifactStoreContract):

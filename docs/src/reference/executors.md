@@ -11,7 +11,6 @@ worker is what each pod runs, and the `swiftarena` command starts it.
 
 ::: swiftarena.executors.frame
 
-::: swiftarena.executors.testing
 
 ::: swiftarena.worker
 

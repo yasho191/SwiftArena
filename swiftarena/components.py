@@ -16,10 +16,6 @@ BUILTINS: Mapping[str, str] = MappingProxyType(
         "import": "swiftarena.components:resolve",
         "retry_policy": "swiftarena.connectors:RetryPolicy",
         "s3_artifact_store": "swiftarena.artifacts.s3:S3ArtifactStore",
-        "scripted_result": "swiftarena.testing:ScriptedResult",
-        "scripted_sandbox": "swiftarena.testing:ScriptedSandbox",
-        "scripted_executor": "swiftarena.executors.testing:ScriptedExecutor",
-        "scripted_target": "swiftarena.testing.serving:ScriptedTarget",
     }
 )
 _BUILTIN_NAMES = {path: name for name, path in BUILTINS.items()}

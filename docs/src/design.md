@@ -15,10 +15,10 @@ keeps it.
 
 | Package | Holds | Public API |
 |---|---|---|
-| `swiftarena` | Types, errors, component specs and the registry, connector helpers, sandboxes, serving, and the scripted fakes and contract suites in `swiftarena.testing` | `swiftarena.__all__` |
+| `swiftarena` | Types, errors, component specs and the registry, connector helpers, sandboxes, and serving | `swiftarena.__all__` |
 | `swiftarena.records` | What every record shares: the base, the ids, and their constrained forms | the module |
 | `swiftarena.aws` | `AwsConfig` and the shared boto3 clients for S3, DynamoDB, SQS, and Bedrock Runtime, which take credentials only from the default chain | `swiftarena.aws.__all__` |
-| `swiftarena.artifacts` | `ArtifactRef`, `ReportKey`, the artifact stores (file and S3), and `ArtifactStoreContract` | `swiftarena.artifacts.__all__` |
+| `swiftarena.artifacts` | `ArtifactRef`, `ReportKey`, and the artifact stores (file and S3) | `swiftarena.artifacts.__all__` |
 | `swiftarena.researchers` | `Researcher`, `PluginRef`, and sessions | `swiftarena.researchers.__all__` |
 | `swiftarena.targets` | `Hardware` and the baseline `Engine` | `swiftarena.targets.__all__` |
 | `swiftarena.evaluators` | Evaluators (an accuracy part and a perf part), baselines, splits, stage reports, and the leaderboard | `swiftarena.evaluators.__all__` |
@@ -84,8 +84,9 @@ harness reuses each piece.
 
 ## Core (`swiftarena`) {#core}
 
-Everything in `swiftarena` is public through `swiftarena.__all__`, except the
-test helpers in `swiftarena.testing`.
+Everything in `swiftarena` is public through `swiftarena.__all__`. The package
+ships no test code: the contract suites and the scripted fakes live in the
+repository's tests, under `tests/contracts/` and `tests/fakes/`.
 
 ### Types (`swiftarena.types`) {#types}
 
@@ -223,8 +224,8 @@ Every family base follows the same rules:
   an optional extra, such as `swiftarena[serving]`.
 - **Per-loop clients.** A connector, such as a sandbox, opens its
   client lazily, once per event loop, through the shared `PerLoop` helper.
-- **A contract suite earns a registry entry.** `swiftarena.testing.contracts`
-  has one pytest class per family. An integration's test module subclasses its
+- **A contract suite earns a registry entry.** `tests/contracts/` has one
+  pytest class per family. An integration's test module subclasses its
   family's class and overrides the `connector` fixture. The fixture returns a
   function, because a contract needs more than one connector per test:
   `DeployTargetContract` calls it for each new handle onto one deploy.
@@ -338,7 +339,7 @@ class OutputCapture:                      # one output stream, kept up to a byte
 - **Cost is bounded.** `max_sessions` (runtime) caps concurrent sessions per
   sandbox in each event loop, however many jobs the caller starts.
 - **Implementations.** `DockerSandbox`, and `ScriptedSandbox` in
-  `swiftarena.testing`. `ScriptedSandbox` runs nothing. It replays
+  `tests/fakes/sandbox.py`. `ScriptedSandbox` runs nothing. It replays
   `ScriptedResult` values in order and records what each session received. The
   template tests use it.
 - **The contract runs live.** `SandboxContract` runs real jobs on
@@ -584,7 +585,7 @@ infra/
 the key. The suite calls `probe` through the target's `http_client`, or a new
 client when the target has none. A second deploy returns the same endpoint. A teardown with
 nothing deployed does nothing. `render` is repeatable, and the spec rebuilds the
-target. `ScriptedTarget` in `swiftarena.testing.serving` is the second
+target. `ScriptedTarget` in `tests/fakes/serving.py` is the second
 implementation. It serves on an in-memory `ScriptedEngine` through a mock
 transport, so it passes the contract offline. Its tests make each gate fail and
 check that the deploy was torn down.
@@ -612,17 +613,16 @@ swiftarena/
   components.py    ComponentSpec, build, spec_of, BUILTINS
   sandboxes/       base.py (Sandbox, Session, Job, Limits, JobResult, OutputCapture), docker.py (DockerSandbox)
   serving/         records.py (ModelEntry, ProbeReply), base.py (DeployTarget, Endpoint, DeployError, GateError, probe), bench.py (the AIPerf adapter), compose.py (ComposeTarget)
-  testing/         ScriptedSandbox, ScriptedResult; serving.py (ScriptedTarget, ScriptedEngine, ScriptedBench); contracts/ with one suite per family (SandboxContract, DeployTargetContract)
   api/             app.py (create_app), models/ (every API model, Principal), routes/, services/ (CampaignService, EvaluatorService), auth.py, errors.py, sockets.py (TaskServer)
   records.py       Record, the ids and their constrained forms
   aws/             records.py (AwsConfig), clients.py (AwsClients, iterate_in_thread)
-  artifacts/       records.py (ArtifactRef, ReportKey), base.py (ArtifactStore), file.py, s3.py (S3ArtifactStore), testing.py
+  artifacts/       records.py (ArtifactRef, ReportKey), base.py (ArtifactStore), file.py, s3.py (S3ArtifactStore)
   researchers/     records.py (Researcher, PluginRef, Session)
   targets/         records.py (Hardware, Engine)
   evaluators/      records.py (Evaluator, AccuracyRule, PerfRule, Baseline, StageReport, LeaderboardEntry)
   campaigns/       records.py (CampaignDefinition, Campaign), campaign.py (load_campaign, revise_campaign)
   experiments/     records.py (candidates, Experiment), submit.py
-  executors/       records.py (TaskSpec, Container), base.py (Executor), docker.py (DockerExecutor), frame.py, testing.py
+  executors/       records.py (TaskSpec, Container), base.py (Executor), docker.py (DockerExecutor), frame.py
   worker.py        the pod roles
   cli.py           the swiftarena command
 ```

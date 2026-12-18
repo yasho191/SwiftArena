@@ -1,7 +1,7 @@
 # Artifacts
 
-The artifact stores (in a directory and in an S3 bucket), the keys
-of reports and evidence, and the contract every store passes.
+The artifact stores, in a directory and in an S3 bucket, and the keys of
+reports and evidence.
 
 ::: swiftarena.artifacts.records
 
@@ -11,4 +11,3 @@ of reports and evidence, and the contract every store passes.
 
 ::: swiftarena.artifacts.s3
 
-::: swiftarena.artifacts.testing

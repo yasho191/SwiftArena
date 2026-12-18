@@ -1,3 +1,5 @@
+"""ScriptedSandbox, which runs nothing and replays ScriptedResults."""
+
 import asyncio
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field

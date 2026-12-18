@@ -6,8 +6,9 @@ path, optionally called or used as a decorator, whose first part is capitalized,
 as functions, so they are not checked. File names such as `README.md` are not names.
 
 A checked name exists when its first part is in `swiftarena.__all__`, is a public attribute of
-a `swiftarena` module, is a builtin, or is the key variable of a serving engine, and each later
-part is an attribute or field of the part before it.
+a `swiftarena` module or of a test helper in `tests/contracts/` or `tests/fakes/`, is a
+builtin, or is the key variable of a serving engine, and each later part is an attribute or
+field of the part before it.
 
 A name that doesn't exist passes only when its line, or the nearest heading above it, names a
 step of the harness roadmap, such as "H.1".
@@ -29,6 +30,8 @@ import swiftarena
 from swiftarena.serving.compose import ENGINES
 
 ROOT = Path(__file__).parent.parent
+# The contract suites and fakes the docs describe live in the tests, as top-level packages.
+TEST_HELPERS = ("contracts", "fakes")
 DESIGN = ROOT / "docs" / "src" / "design.md"
 SPAN = re.compile(r"`([^`]+)`")
 NAME = re.compile(r"@?(?P<path>[A-Za-z_]\w*(?:\.\w+)*)(?:\(.*\))?")
@@ -39,6 +42,11 @@ PHASE_MARKER = re.compile(r"\bH\.\d+\b")
 def code_names() -> dict[str, object]:
     packages = pkgutil.walk_packages(swiftarena.__path__, "swiftarena.")
     modules = [swiftarena, *(importlib.import_module(info.name) for info in packages)]
+    sys.path.insert(0, str(ROOT / "tests"))
+    for helper in TEST_HELPERS:
+        package = importlib.import_module(helper)
+        found = pkgutil.walk_packages(package.__path__, f"{helper}.")
+        modules += [importlib.import_module(info.name) for info in found]
     names: dict[str, object] = {name: getattr(builtins, name) for name in dir(builtins)}
     for module in modules:
         names.update({name: value for name, value in vars(module).items() if name[0] != "_"})

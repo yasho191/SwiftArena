@@ -12,22 +12,19 @@ digest, the command as a list of arguments, the files to write under
 writes the files, runs the command, destroys the session, and returns a
 `JobResult`.
 
-The examples on this page use `ScriptedSandbox` from `swiftarena.testing`. It
-runs nothing: each command replays a `ScriptedResult`, so the examples run
-offline. With `DockerSandbox`, from [Run jobs on Docker](#run-jobs-on-docker),
-the code is the same.
+The examples on this page run on `DockerSandbox`, so start Docker first.
+[Run jobs on Docker](#run-jobs-on-docker) covers its settings.
 
-```python
+```python live
 import asyncio
 
-from swiftarena import Job
-from swiftarena.testing import ScriptedResult, ScriptedSandbox
+from swiftarena import DockerSandbox, Job
 
 PYTHON = "python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"
 SOLUTION = b"def add(a, b):\n    return a + b\n"
 CHECK = b"from solution import add\n\nassert add(2, 2) == 4\nprint('ok')\n"
 
-sandbox = ScriptedSandbox([ScriptedResult(stdout="ok\n")])
+sandbox = DockerSandbox()
 job = Job(PYTHON, ["python", "check.py"], files={"solution.py": SOLUTION, "check.py": CHECK})
 result = asyncio.run(sandbox.run(job))
 print(result.exit_code, result.stdout, result.timed_out)
@@ -52,7 +49,7 @@ A sandbox refuses an image that isn't pinned by digest, because a tag can move
 between two runs, and two results from one spec could then come from two
 environments. The refusal is a `SandboxError`, which is not retried:
 
-```python
+```python live
 from swiftarena import SandboxError
 
 try:
@@ -89,16 +86,15 @@ exit code, and the output it printed before the deadline. The sandbox waits a
 little longer than `timeout_s`, by its `timeout_grace_s`, for the provider to
 start and stop the command: 2 seconds on Docker.
 
-```python
+```python live
 from swiftarena import Limits
 
-slow = ScriptedSandbox([ScriptedResult(stdout="started\n", seconds=5.0)])
 job = Job(
     PYTHON,
     ["python", "-c", "print('started', flush=True)\nwhile True: pass"],
-    limits=Limits(timeout_s=0.1),
+    limits=Limits(timeout_s=2),
 )
-result = asyncio.run(slow.run(job))
+result = asyncio.run(sandbox.run(job))
 print(result.timed_out, result.exit_code, result.stdout)
 ```
 
@@ -109,10 +105,9 @@ True None b'started\n'
 Output past `output_bytes` is dropped while the command runs on. Nothing marks
 the cut, so a stream exactly `output_bytes` long may have been truncated:
 
-```python
-loud = ScriptedSandbox([ScriptedResult(stdout="x" * 100 + "\n")])
+```python live
 job = Job(PYTHON, ["python", "-c", "print('x' * 100)"], limits=Limits(output_bytes=10))
-print(asyncio.run(loud.run(job)).stdout)
+print(asyncio.run(sandbox.run(job)).stdout)
 ```
 
 ```text
@@ -130,14 +125,12 @@ Docker applies `cpus` and `memory_mb` as hard limits with no swap.
 processes persist between `exec` calls until the `async with` block ends. The
 session is then destroyed, however the block ends.
 
-```python
+```python live
 from swiftarena import JobResult
-
-warm = ScriptedSandbox([ScriptedResult(), ScriptedResult(stdout="ok\n")])
 
 
 async def compile_then_check() -> tuple[JobResult, JobResult]:
-    async with warm.session(PYTHON, Limits(timeout_s=30)) as session:
+    async with sandbox.session(PYTHON, Limits(timeout_s=30)) as session:
         await session.write({"solution.py": SOLUTION, "check.py": CHECK})
         compiled = await session.exec(["python", "-m", "py_compile", "solution.py"])
         checked = await session.exec(["python", "check.py"])
@@ -179,7 +172,7 @@ can record the failed job and go on:
 A path must be relative and stay inside `/workspace`, so a bad file name that an
 agent chose fails its job with a `SandboxError`:
 
-```python
+```python live
 try:
     asyncio.run(sandbox.run(Job(PYTHON, ["python", "check.py"], files={"../check.py": CHECK})))
 except SandboxError as error:
@@ -200,20 +193,22 @@ rerun would leave a second session behind.
 once in each event loop. Jobs past the cap wait for a slot, so the cap bounds
 cost however many jobs your code starts at once.
 
-```python
-capped = ScriptedSandbox([ScriptedResult(seconds=0.01)], max_sessions=2)
+```python live
+capped = DockerSandbox(max_sessions=2)
 
 
 async def run_six() -> list[JobResult]:
     return await asyncio.gather(*(capped.run(Job(PYTHON, ["true"])) for _ in range(6)))
 
 
-print(len(asyncio.run(run_six())), capped.peak_sessions)
+print([result.exit_code for result in asyncio.run(run_six())])
 ```
 
 ```text
-6 2
+[0, 0, 0, 0, 0, 0]
 ```
+
+At most two of the six containers existed at any moment.
 
 `max_sessions` and `retry` are runtime settings, so changing them doesn't
 change the sandbox's spec fingerprint.
@@ -223,9 +218,7 @@ change the sandbox's spec fingerprint.
 `DockerSandbox` drives the `docker` CLI, which must be on `PATH`. It reaches
 the local daemon, or a host you manage over SSH:
 
-```python
-from swiftarena import DockerSandbox
-
+```python live
 local = DockerSandbox()
 remote = DockerSandbox("ssh://builder@gpu-host")
 ```

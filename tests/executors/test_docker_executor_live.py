@@ -17,6 +17,8 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from contracts.executors import RUNNER_REPORT, Attempts, ExecutorContract, MakeExecutor, Run
+from contracts.sandbox import EGRESS_PROBE, PYTHON_IMAGE
 from records import TARGET
 
 from swiftarena.api import TaskServer
@@ -24,15 +26,7 @@ from swiftarena.artifacts import FileArtifactStore, ReportKey
 from swiftarena.executors import Container, Executor, Observation, TaskSpec
 from swiftarena.executors.docker import DockerExecutor
 from swiftarena.executors.frame import frame_report
-from swiftarena.executors.testing import (
-    RUNNER_REPORT,
-    Attempts,
-    ExecutorContract,
-    MakeExecutor,
-    Run,
-)
 from swiftarena.serving.compose import ENGINES
-from swiftarena.testing.contracts.sandbox import EGRESS_PROBE, PYTHON_IMAGE
 
 pytestmark = pytest.mark.live
 logger = logging.getLogger("swiftarena")

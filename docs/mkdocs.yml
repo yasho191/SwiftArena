@@ -147,7 +147,6 @@ nav:
       - Types, errors, and specs: reference/types.md
       - Sandboxes: reference/sandboxes.md
       - Serving: reference/serving.md
-      - Testing: reference/testing.md
       - Campaigns: reference/campaigns.md
       - Experiments: reference/experiments.md
       - Evaluators: reference/evaluators.md

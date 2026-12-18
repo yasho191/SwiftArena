@@ -10,6 +10,13 @@ to add one. This page gives you the code to start from: a skeleton for each
 family, with its test module. The docs tests run every skeleton and its tests,
 so the skeletons can't drift from the bases.
 
+Each family's contract suite, the tests every connector of the family passes,
+lives in the repository's tests, under `tests/contracts/`, and the scripted
+fakes the suites use under `tests/fakes/`. They aren't part of the installed
+package. A connector in this repository imports them as the examples below do.
+A connector elsewhere copies the suite it needs, and the fakes it imports, into
+its own tests, with the same module names.
+
 [Connectors](design.md#connectors) in the design lists
 each family's template and hooks. The
 [connector diagram](architecture.md#every-connector-fills-in-the-same-template)
@@ -288,8 +295,7 @@ contract can check that no job leaves one behind. Run the contract with
 `pytest -m live`:
 
 ```python
-from swiftarena.testing.contracts import SandboxContract
-from swiftarena.testing.contracts.sandbox import MakeSandbox, OpenSessions
+from contracts.sandbox import MakeSandbox, OpenSessions, SandboxContract
 
 
 @pytest.mark.live
@@ -418,7 +424,7 @@ Its test module subclasses `DeployTargetContract`. The `connector` fixture
 returns a function that opens a new handle onto one hosting account. Here the
 account is in memory: the target's `http_client` wraps a mock transport, and
 the suite calls each endpoint through that same client. Behind it, a
-`ScriptedEngine` from `swiftarena.testing.serving` answers for each app the
+`ScriptedEngine` from `tests/fakes/serving.py` answers for each app the
 way an OpenAI-compatible engine does, and it refuses a request without the
 key. A `ScriptedBench` stands in for AIPerf and reports a fixed rate:
 
@@ -430,9 +436,8 @@ import httpx2
 import pytest
 
 from swiftarena import ModelEntry
-from swiftarena.testing.contracts import DeployTargetContract
-from swiftarena.testing.contracts.target import MakeTarget
-from swiftarena.testing.serving import ScriptedBench, ScriptedEngine
+from contracts.target import DeployTargetContract, MakeTarget
+from fakes.serving import ScriptedBench, ScriptedEngine
 
 
 class Hosting:

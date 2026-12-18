@@ -11,13 +11,12 @@ from urllib.parse import urlsplit
 import httpx2
 import pytest
 import yaml
+from contracts.target import DeployTargetContract, MakeTarget
+from fakes.serving import ScriptedBench, ScriptedEngine
 
 from swiftarena.components import build
 from swiftarena.serving import DeployError, Endpoint, Engine, GateError, ModelEntry, load_models
 from swiftarena.serving.compose import ENGINES, ComposeTarget
-from swiftarena.testing.contracts import DeployTargetContract
-from swiftarena.testing.contracts.target import MakeTarget
-from swiftarena.testing.serving import ScriptedBench, ScriptedEngine
 
 INFRA = Path(__file__).parents[2] / "infra"
 GOLDEN = Path(__file__).parent / "golden" / "compose"

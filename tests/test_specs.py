@@ -1,11 +1,11 @@
 import pytest
+from fakes.sandbox import ScriptedResult, ScriptedSandbox
+from fakes.serving import ScriptedTarget
 
 from swiftarena.components import BUILTINS, Component, ComponentSpec, build, import_path, resolve
 from swiftarena.connectors import RetryPolicy
 from swiftarena.sandboxes import DockerSandbox
 from swiftarena.serving import ComposeTarget
-from swiftarena.testing import ScriptedResult, ScriptedSandbox
-from swiftarena.testing.serving import ScriptedTarget
 
 PASSES = ScriptedResult(stdout="ok\n")
 
@@ -120,7 +120,7 @@ def test_registry_only_refuses_the_import_entry() -> None:
 
 def test_registry_only_refuses_an_import_path_nested_in_params() -> None:
     nested = ComponentSpec(type=f"{__name__}:Thing", params={"size": 3})
-    spec = ComponentSpec(type="scripted_sandbox", params={"results": [nested.model_dump()]})
+    spec = ComponentSpec(type="retry_policy", params={"jitter": [nested.model_dump()]})
 
-    with pytest.raises(ValueError, match="registry"):
+    with pytest.raises(ValueError, match=f"'{__name__}:Thing' is not a registry name"):
         build(spec, registry_only=True)

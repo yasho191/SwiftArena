@@ -24,6 +24,8 @@ jobs:
       - run: pip install -e ".[dev,harness]"
       - run: docker version
       - run: pytest -m live tests/sandboxes -v
+      # The README's and the sandbox guide's examples, which run on Docker.
+      - run: pytest -m live tests/test_docs.py -k "README or sandboxes" -v
 
   serving-compose:
     runs-on: ubuntu-latest
@@ -43,6 +45,8 @@ jobs:
       - run: docker version && docker compose version
       - name: Deploy qwen-05b on Ollama, pass the three gates, tear down; bench a keyed mock server
         run: pytest -m live tests/serving -o log_cli=true --log-cli-level=INFO
+      - name: The serving guide's examples, which deploy qwen-05b and tear it down
+        run: pytest -m live tests/test_docs.py -k serving -v
       - name: Teardown left nothing behind
         if: always()
         run: |

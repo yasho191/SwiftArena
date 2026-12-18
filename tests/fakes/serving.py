@@ -1,3 +1,5 @@
+"""ScriptedEngine, ScriptedBench, and ScriptedTarget: the serving family without a model."""
+
 import asyncio
 import json
 import os

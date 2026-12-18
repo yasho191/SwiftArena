@@ -1,18 +1,12 @@
 import itertools
 
 import pytest
+from contracts.executors import RUNNER_REPORT, Attempts, ExecutorContract, MakeExecutor, Run
+from fakes.executors import ScriptedExecutor
 from records import engine_task, kernel_task
 
 from swiftarena.executors import Executor, Observation, TaskSpec
 from swiftarena.executors.frame import frame_report
-from swiftarena.executors.testing import (
-    RUNNER_REPORT,
-    Attempts,
-    ExecutorContract,
-    MakeExecutor,
-    Run,
-    ScriptedExecutor,
-)
 
 WORLDS = itertools.count()
 

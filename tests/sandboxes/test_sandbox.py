@@ -3,12 +3,12 @@ import time
 from collections.abc import Mapping, Sequence
 
 import pytest
+from fakes.sandbox import ScriptedResult, ScriptedSandbox
 
 from swiftarena.components import ComponentSpec, build, spec_of
 from swiftarena.connectors import RetryPolicy
 from swiftarena.errors import SandboxError, TransientSandboxError
 from swiftarena.sandboxes import Job, JobResult, Limits, OutputCapture, Sandbox
-from swiftarena.testing import ScriptedResult, ScriptedSandbox
 
 IMAGE = "python:3.12-slim@sha256:" + "5b" * 32
 

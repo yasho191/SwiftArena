@@ -31,8 +31,11 @@ class Block(NamedTuple):
     source: str
 
 
-def python_blocks(page: Path) -> list[Block]:
-    """The page's ```python blocks; other fences, such as ```pyi interface sketches, don't run."""
+def python_blocks(page: Path, *, live: bool = False) -> list[Block]:
+    """The page's ```python blocks, and with `live` its ```python live blocks, which need Docker.
+
+    Other fences, such as ```pyi interface sketches and ```py snippets, don't run.
+    """
     blocks: list[Block] = []
     info: str | None = None
     fence_line = 0
@@ -42,7 +45,8 @@ def python_blocks(page: Path) -> list[Block]:
         if info is None and fence:
             info, fence_line, body = fence["info"].strip(), number, []
         elif info is not None and fence and not fence["info"].strip():
-            if info.partition(" ")[0] == "python":
+            words = info.split()
+            if words[:1] == ["python"] and (live or "live" not in words[1:]):
                 blocks.append(Block(fence_line, textwrap.dedent("\n".join(body))))
             info = None
         elif info is not None:
@@ -51,16 +55,19 @@ def python_blocks(page: Path) -> list[Block]:
 
 
 @cache
-def run_page(page: Path) -> ModuleType:
-    """Run a page's python blocks once, in order, as one importable module named after the page."""
-    module = ModuleType(f"docs_{page.parent.name}_{page.stem}".lower().replace("-", "_"))
+def run_page(page: Path, *, live: bool = False) -> ModuleType:
+    """Run a page's blocks once, in order, as one importable module named after the page."""
+    name = f"docs_{page.parent.name}_{page.stem}{'_live' if live else ''}"
+    module = ModuleType(name.lower().replace("-", "_"))
     sys.modules[module.__name__] = module
-    for block in python_blocks(page):
+    for block in python_blocks(page, live=live):
         exec(compile("\n" * block.fence_line + block.source, page, "exec"), module.__dict__)
     return module
 
 
-PAGES = [page for page in [ROOT / "README.md", *sorted(DOCS.rglob("*.md"))] if python_blocks(page)]
+ALL_PAGES = [ROOT / "README.md", *sorted(DOCS.rglob("*.md"))]
+PAGES = [page for page in ALL_PAGES if python_blocks(page)]
+LIVE_PAGES = [page for page in ALL_PAGES if python_blocks(page, live=True) != python_blocks(page)]
 
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda page: page.name)
@@ -70,6 +77,24 @@ def test_every_python_block_runs_offline(
     monkeypatch.chdir(tmp_path)
 
     run_page(page)
+
+
+@pytest.mark.live
+@pytest.mark.parametrize("page", LIVE_PAGES, ids=lambda page: page.name)
+def test_every_live_block_runs_on_docker(
+    page: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    run_page(page, live=True)
+
+
+def test_a_live_block_runs_only_live(tmp_path: Path) -> None:
+    page = tmp_path / "page.md"
+    page.write_text("```python\nx = 1\n```\n\n```python live\ny = x + 1\n```\n")
+
+    assert [block.source for block in python_blocks(page)] == ["x = 1"]
+    assert [block.source for block in python_blocks(page, live=True)] == ["x = 1", "y = x + 1"]
 
 
 def test_sketches_are_skipped_and_errors_name_the_page_line(tmp_path: Path) -> None:

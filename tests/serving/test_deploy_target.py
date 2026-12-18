@@ -5,6 +5,8 @@ from collections.abc import Mapping
 
 import httpx2
 import pytest
+from contracts.target import DeployTargetContract, MakeTarget
+from fakes.serving import ScriptedBench, ScriptedEngine, ScriptedTarget
 
 from swiftarena.serving import (
     BenchError,
@@ -16,9 +18,6 @@ from swiftarena.serving import (
     ProbeReply,
     probe,
 )
-from swiftarena.testing.contracts import DeployTargetContract
-from swiftarena.testing.contracts.target import MakeTarget
-from swiftarena.testing.serving import ScriptedBench, ScriptedEngine, ScriptedTarget
 
 TINY = ModelEntry(name="tiny", model="tiny:1b", engine="ollama", context=2048, tokenizer="org/tiny")
 
