@@ -1,7 +1,5 @@
 """What the campaign routes need from storage, and an implementation that keeps it in memory."""
 
-import base64
-import binascii
 import hashlib
 import re
 from abc import ABC, abstractmethod
@@ -28,6 +26,7 @@ from swiftarena.api.models.campaigns import (
     CampaignUpdate,
 )
 from swiftarena.api.models.common import FieldError, Page
+from swiftarena.api.services.paging import decode_cursor, encode_cursor
 from swiftarena.campaigns.campaign import new_campaign_id, revise_campaign
 from swiftarena.campaigns.records import Campaign as CampaignRecord
 from swiftarena.campaigns.records import CampaignDefinition, CampaignState
@@ -138,7 +137,7 @@ class MemoryCampaignService(CampaignService):
         cursor: str | None,
         limit: int,
     ) -> Page[CampaignSummary]:
-        after = _decode_cursor(cursor) if cursor else ""
+        after = decode_cursor(cursor, _CAMPAIGN_ID) if cursor else ""
         chosen = [
             campaign
             for campaign_id, campaign in sorted(self.campaigns.items())
@@ -149,7 +148,7 @@ class MemoryCampaignService(CampaignService):
         page, more = chosen[:limit], len(chosen) > limit
         return Page[CampaignSummary](
             items=[_summary(campaign) for campaign in page],
-            next_cursor=_encode_cursor(page[-1].id) if more else None,
+            next_cursor=encode_cursor(page[-1].id) if more else None,
         )
 
     async def update(self, campaign_id: str, update: CampaignUpdate, *, revision: int) -> Campaign:
@@ -235,18 +234,3 @@ def _check_revision(campaign: Campaign, revision: int) -> None:
         raise PreconditionFailed(
             f"the campaign is at revision {campaign.revision}, and the request read {revision}"
         )
-
-
-def _encode_cursor(campaign_id: str) -> str:
-    return base64.urlsafe_b64encode(campaign_id.encode()).decode().rstrip("=")
-
-
-def _decode_cursor(cursor: str) -> str:
-    try:
-        padded = cursor + "=" * (-len(cursor) % 4)
-        decoded = base64.b64decode(padded, altchars=b"-_", validate=True).decode()
-    except (binascii.Error, UnicodeDecodeError):
-        decoded = ""
-    if not _CAMPAIGN_ID.fullmatch(decoded):
-        raise Invalid(errors=[FieldError(field="cursor", message="not a cursor this API issued")])
-    return decoded
