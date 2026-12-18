@@ -1,16 +1,12 @@
 import asyncio
 import threading
-import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import boto3
-import httpx2
 import pytest
-from botocore.exceptions import ClientError
 from botocore.stub import Stubber
-from moto.server import ThreadedMotoServer
 from pydantic import ValidationError
 
 from swiftarena import __version__
@@ -19,7 +15,9 @@ from swiftarena.aws import AwsClients, AwsConfig, iterate_in_thread
 
 @pytest.fixture(autouse=True)
 def no_real_aws(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Every test signs with throwaway keys and reads no profile, so none reaches real AWS."""
+    """Every test signs with throwaway keys and reads no profile, so none reaches real AWS.
+
+    The tests that call the services themselves are in test_emulator.py."""
     empty = tmp_path / "empty"
     empty.write_text("")
     for name in ("AWS_PROFILE", "AWS_SESSION_TOKEN", "AWS_ROLE_ARN", "AWS_WEB_IDENTITY_TOKEN_FILE"):
@@ -29,26 +27,6 @@ def no_real_aws(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("AWS_CONFIG_FILE", str(empty))
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(empty))
     monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
-
-
-@pytest.fixture(scope="module")
-def moto() -> Iterator[str]:
-    """moto's S3, DynamoDB, and SQS on a loopback port, for the module."""
-    server = ThreadedMotoServer(ip_address="127.0.0.1", port=0, verbose=False)
-    server.start()
-    host, port = server.get_host_and_port()
-    yield f"http://{host}:{port}"
-    server.stop()
-
-
-@pytest.fixture
-def aws(moto: str) -> Iterator[AwsClients]:
-    with AwsClients(AwsConfig(region="us-east-1", endpoint_url=moto)) as clients:
-        yield clients
-
-
-def unique(prefix: str) -> str:
-    return f"{prefix}-{uuid.uuid4().hex[:12]}"
 
 
 @pytest.mark.parametrize(
@@ -132,90 +110,6 @@ def test_a_profile_comes_from_the_aws_config(
     clients = AwsClients(AwsConfig(region="us-east-1", profile="swiftarena-dev"))
 
     assert clients._session.profile_name == "swiftarena-dev"
-
-
-async def test_s3_writes_are_create_only_and_uploads_go_through_presigned_urls(
-    aws: AwsClients,
-) -> None:
-    bucket = unique("campaigns")
-    await asyncio.to_thread(aws.s3.create_bucket, Bucket=bucket)
-    await asyncio.to_thread(aws.s3.put_object, Bucket=bucket, Key="a", Body=b"1", IfNoneMatch="*")
-
-    with pytest.raises(ClientError) as raised:
-        await asyncio.to_thread(
-            aws.s3.put_object, Bucket=bucket, Key="a", Body=b"2", IfNoneMatch="*"
-        )
-    url = aws.s3.generate_presigned_url(
-        "put_object", Params={"Bucket": bucket, "Key": "b"}, ExpiresIn=60
-    )
-    async with httpx2.AsyncClient() as http:
-        uploaded = await http.put(url, content=b"report")
-    stored = await asyncio.to_thread(aws.s3.get_object, Bucket=bucket, Key="b")
-
-    assert raised.value.response["ResponseMetadata"]["HTTPStatusCode"] == 412
-    assert uploaded.status_code == 200
-    assert stored["Body"].read() == b"report"
-
-
-async def test_dynamodb_creates_are_conditional_and_transactions_apply_together(
-    aws: AwsClients,
-) -> None:
-    table = unique("state")
-    await asyncio.to_thread(
-        aws.dynamodb.create_table,
-        TableName=table,
-        AttributeDefinitions=[{"AttributeName": "pk", "AttributeType": "S"}],
-        KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}],
-        BillingMode="PAY_PER_REQUEST",
-    )
-    task = {"pk": {"S": "TASK#1"}}
-    await asyncio.to_thread(
-        aws.dynamodb.put_item,
-        TableName=table,
-        Item=task,
-        ConditionExpression="attribute_not_exists(pk)",
-    )
-
-    with pytest.raises(aws.dynamodb.exceptions.ConditionalCheckFailedException):
-        await asyncio.to_thread(
-            aws.dynamodb.put_item,
-            TableName=table,
-            Item=task,
-            ConditionExpression="attribute_not_exists(pk)",
-        )
-    await asyncio.to_thread(
-        aws.dynamodb.transact_write_items,
-        TransactItems=[
-            {"Put": {"TableName": table, "Item": {"pk": {"S": "BUDGET#1"}}}},
-            {
-                "Update": {
-                    "TableName": table,
-                    "Key": task,
-                    "UpdateExpression": "SET #s = :s",
-                    "ExpressionAttributeNames": {"#s": "state"},
-                    "ExpressionAttributeValues": {":s": {"S": "running"}},
-                }
-            },
-        ],
-    )
-    item = await asyncio.to_thread(aws.dynamodb.get_item, TableName=table, Key=task)
-
-    assert item["Item"]["state"] == {"S": "running"}
-
-
-async def test_sqs_delivers_a_message_until_it_is_deleted(aws: AwsClients) -> None:
-    queue = (await asyncio.to_thread(aws.sqs.create_queue, QueueName=unique("reports")))["QueueUrl"]
-    await asyncio.to_thread(aws.sqs.send_message, QueueUrl=queue, MessageBody="campaigns/x")
-
-    received = await asyncio.to_thread(aws.sqs.receive_message, QueueUrl=queue, WaitTimeSeconds=1)
-    (message,) = received["Messages"]
-    await asyncio.to_thread(
-        aws.sqs.delete_message, QueueUrl=queue, ReceiptHandle=message["ReceiptHandle"]
-    )
-    after = await asyncio.to_thread(aws.sqs.receive_message, QueueUrl=queue, WaitTimeSeconds=0)
-
-    assert message["Body"] == "campaigns/x"
-    assert "Messages" not in after
 
 
 async def test_bedrock_calls_go_through_the_shared_client() -> None:

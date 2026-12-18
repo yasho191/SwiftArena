@@ -18,7 +18,7 @@ class AwsConfig(Record):
     )
     endpoint_url: Annotated[str, Field(pattern=r"^https?://[^\s/]+(/\S*)?$")] | None = Field(
         default=None,
-        description="An emulator such as moto or DynamoDB Local; null for AWS itself.",
+        description="An emulator such as AWS Emulator; null for AWS itself.",
     )
     max_attempts: Annotated[int, Field(ge=1, le=10)] = Field(
         default=5, description="Attempts per call, the first included, under standard retries."

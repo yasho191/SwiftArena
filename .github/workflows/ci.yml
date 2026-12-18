@@ -28,3 +28,15 @@ jobs:
       - run: lint-imports
       - run: python scripts/check_code_rules.py
       - run: pytest
+
+  # The AWS clients against AWS Emulator, pinned and verified by infra/images/aws-emulator.Dockerfile.
+  emulator:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[dev,harness]"
+      - run: pytest -m emulator tests/aws

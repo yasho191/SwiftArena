@@ -34,8 +34,16 @@ python scripts/check_docs.py
 its models in its `records.py`. A new top-level package needs a layer in
 `[tool.importlinter]` in `pyproject.toml` before the checks pass.
 
-The default `pytest` run never touches the network or a GPU. Tests that need a
-real service carry the `live` marker and run in the Live workflow:
+The default `pytest` run never touches the network or a GPU. The AWS clients'
+tests against AWS Emulator need Docker, and build its pinned image on first
+use; CI runs them in their own job:
+
+```bash
+pytest -m emulator tests/aws
+```
+
+Tests that need a real service, such as a GPU, carry the `live` marker and run
+in the Live workflow:
 
 ```bash
 pytest -m live tests/sandboxes

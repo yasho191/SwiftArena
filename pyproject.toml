@@ -35,8 +35,6 @@ dev = [
     "pytest-asyncio>=1.0",
     # 2.7 and later need rich>=14.2, which conflicts with aiperf 0.15's rich~=14.1 in the serving extra.
     "import-linter>=2.6,<2.7",
-    # An in-process emulator of S3, DynamoDB, and SQS on loopback, for the AWS client tests.
-    "moto[server]>=5.2,<6",
     "pytest-cov>=7",
     "pyyaml>=6",
     "ruff>=0.17,<0.18",
@@ -114,9 +112,10 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 # AIPerf, in the serving extra, pulls in Dash, whose pytest plugin fails to load under pytest 9.
-addopts = ["--strict-markers", "--strict-config", "-m", "not live", "-p", "no:dash"]
+addopts = ["--strict-markers", "--strict-config", "-m", "not live and not emulator", "-p", "no:dash"]
 markers = [
     "live: needs a real external service such as Docker; run with `pytest -m live`",
     "gpu: needs an NVIDIA GPU and the NVIDIA Container Toolkit, on top of `live`",
+    "emulator: runs against AWS Emulator in Docker; run with `pytest -m emulator`",
 ]
 filterwarnings = ["error"]
