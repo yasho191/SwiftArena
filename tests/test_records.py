@@ -365,11 +365,11 @@ def test_a_throughput_goal_names_nothing_but_its_kind() -> None:
     assert goal.concurrencies == [1, 2, 4, 8, 16, 32, 64, 128, 256]
 
 
-def test_the_default_evaluator_judges_gsm8k_within_a_point_and_gains_of_3_percent() -> None:
+def test_the_default_evaluator_judges_gsm8k_within_two_points_and_gains_of_3_percent() -> None:
     accuracy, perf = DEFAULT_EVALUATOR.accuracy, DEFAULT_EVALUATOR.perf
 
     assert DEFAULT_EVALUATOR.name == "default"
-    assert (accuracy.dataset, accuracy.max_drop, perf.min_effect) == ("gsm8k", 0.01, 0.03)
+    assert (accuracy.dataset, accuracy.max_drop, perf.min_effect) == ("gsm8k", 0.02, 0.03)
     assert MAX_BLOCKS == 8
 
 

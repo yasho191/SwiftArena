@@ -188,7 +188,7 @@ baseline's, and `perf`, the least a candidate must gain for its optimization to
 count. Anyone may create one through the API (`POST /v1/evaluators`), but an
 evaluator never changes once made, so a campaign's rules can't change under it;
 to change the rules, create another. One that no campaign names may be deleted.
-The built-in `default` judges GSM8K within 1 point and needs a 3% gain; a campaign
+The built-in `default` judges GSM8K within 2 points and needs a 3% gain; a campaign
 that names no evaluator gets it.
 
 The dataset is one of AIPerf's accuracy benchmarks. Each fixes its Hugging Face
@@ -590,7 +590,7 @@ asks the scheduler for pods, and turns their reports into verdicts, because
 
 The campaign's accuracy eval is judged by its evaluator's `accuracy`:
 
-- **Non-inferiority.** The lower bound of the paired 95% interval of candidate minus baseline must stay above `-max_drop`, 1 point for the default evaluator. So a change that trades accuracy for speed on purpose, such as quantization or an fp8 KV cache, can win if it stays within the margin.
+- **Non-inferiority.** The lower bound of the paired 95% interval of candidate minus baseline must stay above `-max_drop`, 2 points for the default evaluator, whose GSM8K is too small to resolve one. So a change that trades accuracy for speed on purpose, such as quantization or an fp8 KV cache, can win if it stays within the margin.
 - **No unexplained gain.** A score significantly above the baseline's, beyond its A/A spread, holds the experiment for a person ([public datasets](#datasets)).
 - **Fidelity is reported, not gating.** How often greedy outputs agree with the baseline's goes in every report, with the baseline's own A/A agreement beside it.
 
@@ -2197,7 +2197,7 @@ no difference in the engine that stands out from noise.
 **EXP-2, a configuration that dies at integration.** `researcher-2`, the configuration owner, submits
 `--kv-cache-dtype fp8`. `static` passes. In `integration`, greedy outputs
 diverge on 31% of held-out prompts, against 0.4% across A/A runs, and the GSM8K
-screen drops 2.6 points, past the evaluators' 1-point margin, so the experiment
+screen drops 2.6 points, past `llama-chat`'s 0.5-point margin, so the experiment
 ends as `rejected` with rule `integration.accuracy` and never uses a benchmark
 hour. An fp8 change that stayed within the margin would go on to `e2e`.
 

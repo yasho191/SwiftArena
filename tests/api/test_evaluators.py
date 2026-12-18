@@ -35,7 +35,7 @@ async def test_the_default_evaluator_is_built_in(api: httpx2.AsyncClient) -> Non
 
     assert response.json() == {
         "name": "default",
-        "accuracy": {"dataset": "gsm8k", "max_drop": 0.01},
+        "accuracy": {"dataset": "gsm8k", "max_drop": 0.02},
         "perf": {"min_effect": 0.03},
         "created_by": None,
         "created_at": None,

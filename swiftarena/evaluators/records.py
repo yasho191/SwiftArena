@@ -66,7 +66,9 @@ class Evaluator(Record):
 # Every campaign that leaves `evaluator` out is judged by this one.
 DEFAULT_EVALUATOR = Evaluator(
     name="default",
-    accuracy=AccuracyRule(dataset="gsm8k", max_drop=0.01),
+    # GSM8K's 1,319 problems are estimated too few to resolve a one-point drop between paired
+    # runs; the A/A runs of the accuracy stage measure it.
+    accuracy=AccuracyRule(dataset="gsm8k", max_drop=0.02),
     perf=PerfRule(min_effect=0.03),
 )
 
