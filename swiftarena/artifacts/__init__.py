@@ -8,9 +8,6 @@ from swiftarena.artifacts.base import (
 from swiftarena.artifacts.file import (
     FileArtifactStore,
 )
-from swiftarena.artifacts.memory import (
-    MemoryArtifactStore,
-)
 from swiftarena.artifacts.records import (
     ArtifactRef,
     Audience,
@@ -29,7 +26,6 @@ __all__ = [
     "ArtifactStore",
     "Audience",
     "FileArtifactStore",
-    "MemoryArtifactStore",
     "ReportKey",
     "S3ArtifactStore",
     "artifact_key",

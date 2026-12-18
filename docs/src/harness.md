@@ -1462,7 +1462,7 @@ suite.
 | Hardware target | `Target` | pod resources, pools, node selection, device records, the timing protocol | `_resources`, `_devices`, `_idle`, `_timer`, `_profile` | `NvidiaTarget`; `NeuronTarget` (H.13) |
 | Researcher | `Researcher` | the session brief, budgets and deadline, the transcript upload, a clean stop | `_command`, `_environment`, `_transcript` | `ClaudeAgentResearcher`, `CodexResearcher`, `ScriptedResearcher`; `StrandsResearcher` (later, H.17) |
 | Engine builder | `Builder` | kind and path checks, the scratch copy, the record of what will run | `_apply_config`, `_install_kernel`, `_apply_patch`, `_serve_command` | `VllmBuilder`; `VllmNeuronBuilder` (H.13) |
-| Artifact store | `ArtifactStore` | hashing while streaming, content addresses, write-once, size caps, digest checks on read, upload URLs for one key | `_put`, `_get`, `_head`, `_list`, `_presign` | `S3ArtifactStore`, `FileArtifactStore`, `MemoryArtifactStore` |
+| Artifact store | `ArtifactStore` | hashing while streaming, content addresses, write-once, size caps, digest checks on read, upload URLs for one key | `_put`, `_get`, `_head`, `_list`, `_presign` | `S3ArtifactStore`, `FileArtifactStore` |
 | State store | `StateStore` | records to items and back, conditional creates and moves, epoch fencing, reservations that can't go negative, the open-task index | `_get`, `_put_if_absent`, `_update_if`, `_transact`, `_query` | `DynamoStateStore`, `MemoryStateStore` |
 
 ### Executor
@@ -1786,7 +1786,7 @@ did. A hard link fails when the name exists
 ([link(2)](https://man7.org/linux/man-pages/man2/link.2.html)), so its writes
 are create-only too, and its objects are read-only files. A container under
 `DockerExecutor` uploads through the task socket instead of a URL.
-`MemoryArtifactStore` serves the offline tests. `ArtifactStoreContract`
+`FileArtifactStore`, in a temporary directory, also serves the offline tests. `ArtifactStoreContract`
 checks a round trip, digest and size checks on read, write-once, two concurrent creates
 of one key with exactly one winner, a listing that shows a new key at once,
 and, from H.9, the expiry of an upload URL.
@@ -2062,7 +2062,7 @@ with `consolidationPolicy: WhenEmpty`
 
 - **Without Kubernetes:** `swiftarena dev up` starts DynamoDB Local in Docker with no published port, runs the API and the scheduler on `127.0.0.1` with `DockerExecutor` and `FileArtifactStore`, and starts the gateway in a container on the internal network, signing Bedrock calls with the machine's own role.
 - **Control-plane work without a GPU:** a kind cluster with Kueue and JobSet, and pods whose devices are faked by an extended resource. The scheduler, Kueue objects, JobSets, NetworkPolicies, and token review all run there. `FileArtifactStore` stands in for S3, and its upload URLs point at the API's own route.
-- **Default test run:** offline, through `ScriptedExecutor`, `ScriptedResearcher`, `MemoryArtifactStore`, `MemoryStateStore`, a scripted engine, and a scripted Bedrock behind the gateway.
+- **Default test run:** offline, through `ScriptedExecutor`, `ScriptedResearcher`, `FileArtifactStore` in a temporary directory, `MemoryStateStore`, a scripted engine, and a scripted Bedrock behind the gateway.
 
 ### A first campaign on one GPU node
 

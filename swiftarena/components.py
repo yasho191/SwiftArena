@@ -14,7 +14,6 @@ BUILTINS: Mapping[str, str] = MappingProxyType(
         "docker_sandbox": "swiftarena.sandboxes.docker:DockerSandbox",
         "file_artifact_store": "swiftarena.artifacts.file:FileArtifactStore",
         "import": "swiftarena.components:resolve",
-        "memory_artifact_store": "swiftarena.artifacts.memory:MemoryArtifactStore",
         "retry_policy": "swiftarena.connectors:RetryPolicy",
         "s3_artifact_store": "swiftarena.artifacts.s3:S3ArtifactStore",
         "scripted_result": "swiftarena.testing:ScriptedResult",

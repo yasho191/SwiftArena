@@ -8,7 +8,7 @@ import pytest
 from records import engine_task
 
 from swiftarena.api import TaskServer
-from swiftarena.artifacts import REPORT_MAX_BYTES, MemoryArtifactStore
+from swiftarena.artifacts import REPORT_MAX_BYTES, FileArtifactStore
 from swiftarena.executors import TaskSpec
 from swiftarena.executors.base import SOCKET_NAME, socket_directory
 
@@ -25,7 +25,7 @@ def run_dir() -> Iterator[Path]:
 
 @pytest.fixture
 async def served(run_dir: Path) -> AsyncIterator[TaskServer]:
-    async with TaskServer(TASK, MemoryArtifactStore(), run_dir) as server:
+    async with TaskServer(TASK, FileArtifactStore(run_dir / "store"), run_dir) as server:
         yield server
 
 
@@ -60,8 +60,8 @@ async def test_the_report_lands_under_the_tasks_key_once(served: TaskServer, run
     assert (first.status_code, again.status_code) == (201, 412)
     assert served.written == [TASK.key.report()]
     store = served.store
-    assert isinstance(store, MemoryArtifactStore)
-    assert store.objects[TASK.key.report()] == b'{"verdict": "pass"}'
+    assert isinstance(store, FileArtifactStore)
+    assert (store.root / TASK.key.report()).read_bytes() == b'{"verdict": "pass"}'
 
 
 async def test_evidence_lands_under_the_evidence_prefix(served: TaskServer, run_dir: Path) -> None:
@@ -105,7 +105,7 @@ async def test_a_report_past_the_cap_is_refused_before_its_body(
 
 
 async def test_the_socket_is_gone_after_the_server_closes(run_dir: Path) -> None:
-    async with TaskServer(TASK, MemoryArtifactStore(), run_dir):
+    async with TaskServer(TASK, FileArtifactStore(run_dir / "store"), run_dir):
         pass
 
     async with client(run_dir) as http:
@@ -115,5 +115,5 @@ async def test_the_socket_is_gone_after_the_server_closes(run_dir: Path) -> None
 
 async def test_a_long_run_dir_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="shorter run_dir"):
-        async with TaskServer(TASK, MemoryArtifactStore(), tmp_path / ("x" * 100)):
+        async with TaskServer(TASK, FileArtifactStore(tmp_path / "store"), tmp_path / ("x" * 100)):
             pass

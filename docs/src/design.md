@@ -18,7 +18,7 @@ keeps it.
 | `swiftarena` | Types, errors, component specs and the registry, connector helpers, sandboxes, serving, and the scripted fakes and contract suites in `swiftarena.testing` | `swiftarena.__all__` |
 | `swiftarena.records` | What every record shares: the base, the ids, and their constrained forms | the module |
 | `swiftarena.aws` | `AwsConfig` and the shared boto3 clients for S3, DynamoDB, SQS, and Bedrock Runtime, which take credentials only from the default chain | `swiftarena.aws.__all__` |
-| `swiftarena.artifacts` | `ArtifactRef`, `ReportKey`, the artifact stores (memory, file, and S3), and `ArtifactStoreContract` | `swiftarena.artifacts.__all__` |
+| `swiftarena.artifacts` | `ArtifactRef`, `ReportKey`, the artifact stores (file and S3), and `ArtifactStoreContract` | `swiftarena.artifacts.__all__` |
 | `swiftarena.researchers` | `Researcher`, `PluginRef`, and sessions | `swiftarena.researchers.__all__` |
 | `swiftarena.targets` | `Hardware` and the baseline `Engine` | `swiftarena.targets.__all__` |
 | `swiftarena.evaluators` | Evaluators (an accuracy part and a perf part), baselines, splits, stage reports, and the leaderboard | `swiftarena.evaluators.__all__` |
@@ -616,7 +616,7 @@ swiftarena/
   api/             app.py (create_app), models/ (every API model, Principal), routes/, services/ (CampaignService, EvaluatorService), auth.py, errors.py, sockets.py (TaskServer)
   records.py       Record, the ids and their constrained forms
   aws/             records.py (AwsConfig), clients.py (AwsClients, iterate_in_thread)
-  artifacts/       records.py (ArtifactRef, ReportKey), base.py (ArtifactStore), file.py, memory.py, s3.py (S3ArtifactStore), testing.py
+  artifacts/       records.py (ArtifactRef, ReportKey), base.py (ArtifactStore), file.py, s3.py (S3ArtifactStore), testing.py
   researchers/     records.py (Researcher, PluginRef, Session)
   targets/         records.py (Hardware, Engine)
   evaluators/      records.py (Evaluator, AccuracyRule, PerfRule, Baseline, StageReport, LeaderboardEntry)

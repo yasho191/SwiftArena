@@ -3,26 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from swiftarena.artifacts import ArtifactStore, FileArtifactStore, MemoryArtifactStore
+from swiftarena.artifacts import ArtifactStore, FileArtifactStore
 from swiftarena.artifacts.base import DEFAULT_MAX_BYTES
 from swiftarena.artifacts.testing import KEY, ArtifactStoreContract, MakeStore, chunks
-
-
-class TestMemoryArtifactStore(ArtifactStoreContract):
-    @pytest.fixture
-    def connector(self) -> MakeStore:
-        def make(*, max_bytes: int = DEFAULT_MAX_BYTES) -> ArtifactStore:
-            return MemoryArtifactStore(max_bytes=max_bytes)
-
-        return make
-
-    @pytest.fixture
-    def corrupt(self) -> object:
-        def replace(store: ArtifactStore, key: str, data: bytes) -> None:
-            assert isinstance(store, MemoryArtifactStore)
-            store.objects[key] = data
-
-        return replace
 
 
 class TestFileArtifactStore(ArtifactStoreContract):

@@ -11,7 +11,7 @@ import pytest
 from records import engine_task, kernel_task
 
 from swiftarena.api import TaskServer
-from swiftarena.artifacts import MemoryArtifactStore
+from swiftarena.artifacts import FileArtifactStore
 from swiftarena.executors import TaskSpec
 from swiftarena.executors.base import SOCKET_NAME, socket_directory
 from swiftarena.executors.frame import read_frame
@@ -106,8 +106,8 @@ async def engine_url(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Engine]:
 
 async def run_evaluator(
     task: TaskSpec, run_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> tuple[int, MemoryArtifactStore]:
-    store = MemoryArtifactStore()
+) -> tuple[int, FileArtifactStore]:
+    store = FileArtifactStore(run_dir / "store")
     socket = socket_directory(run_dir, task, "evaluator") / SOCKET_NAME
     monkeypatch.setenv("SWIFTARENA_API_SOCKET", str(socket))
     async with TaskServer(task, store, run_dir):
@@ -122,7 +122,7 @@ async def test_the_evaluator_uploads_its_report_once_the_engine_answers(
 
     code, store = await run_evaluator(task, run_dir, monkeypatch)
 
-    report = json.loads(store.objects[task.key.report()])
+    report = json.loads((store.root / task.key.report()).read_bytes())
     assert code == 0
     assert (report["verdict"], report["rule"]) == ("pass", None)
     assert report["summary"]["engine_ready_s"] > 0
@@ -137,6 +137,6 @@ async def test_an_engine_that_never_answers_fails_with_its_rule(
 
     code, store = await run_evaluator(task, run_dir, monkeypatch)
 
-    report = json.loads(store.objects[task.key.report()])
+    report = json.loads((store.root / task.key.report()).read_bytes())
     assert code == 0
     assert (report["verdict"], report["rule"]) == ("fail", "engine.unready")
