@@ -1,0 +1,2248 @@
+{
+  "components": {
+    "schemas": {
+      "AccuracyRule": {
+        "additionalProperties": false,
+        "description": "The accuracy eval every candidate runs, and how far below the baseline it may score.",
+        "properties": {
+          "dataset": {
+            "enum": [
+              "gsm8k",
+              "math_500",
+              "mmlu",
+              "mmlu_pro",
+              "hellaswag",
+              "bigbench"
+            ],
+            "title": "Dataset",
+            "type": "string"
+          },
+          "max_drop": {
+            "description": "Absolute: 0.01 lets a candidate score at most 1 point below the baseline.",
+            "exclusiveMaximum": 1.0,
+            "minimum": 0.0,
+            "title": "Max Drop",
+            "type": "number"
+          }
+        },
+        "required": [
+          "dataset",
+          "max_drop"
+        ],
+        "title": "AccuracyRule",
+        "type": "object"
+      },
+      "Budget": {
+        "additionalProperties": false,
+        "description": "The campaign's device hours on its target, and its deadline.\n\nModel spend has no campaign total: each researcher has its own cap, in USD.",
+        "properties": {
+          "deadline": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline"
+          },
+          "device_hours": {
+            "minimum": 0.0,
+            "title": "Device Hours",
+            "type": "number"
+          }
+        },
+        "required": [
+          "device_hours"
+        ],
+        "title": "Budget",
+        "type": "object"
+      },
+      "Campaign": {
+        "additionalProperties": false,
+        "description": "A campaign as the API returns it: its definition and the server's own fields.",
+        "properties": {
+          "budget": {
+            "$ref": "#/components/schemas/Budget"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "engine": {
+            "$ref": "#/components/schemas/Engine"
+          },
+          "evaluator": {
+            "description": "The evaluator that judges it; frozen at start.",
+            "title": "Evaluator",
+            "type": "string"
+          },
+          "fingerprint": {
+            "description": "Hash of all but id, team, name, and budget.",
+            "title": "Fingerprint",
+            "type": "string"
+          },
+          "goal": {
+            "discriminator": {
+              "mapping": {
+                "latency": "#/components/schemas/LatencyGoal",
+                "throughput": "#/components/schemas/ThroughputGoal"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LatencyGoal"
+              },
+              {
+                "$ref": "#/components/schemas/ThroughputGoal"
+              }
+            ],
+            "title": "Goal"
+          },
+          "hardware": {
+            "$ref": "#/components/schemas/Hardware-Output"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "model": {
+            "$ref": "#/components/schemas/ModelRef"
+          },
+          "name": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "plugin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginRef"
+              },
+              {
+                "enum": [
+                  "swiftarena",
+                  "none"
+                ],
+                "type": "string"
+              }
+            ],
+            "default": "swiftarena",
+            "title": "Plugin"
+          },
+          "researchers": {
+            "items": {
+              "$ref": "#/components/schemas/Researcher-Output"
+            },
+            "minItems": 1,
+            "title": "Researchers",
+            "type": "array"
+          },
+          "revision": {
+            "description": "Raised by every accepted change; the ETag.",
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "enum": [
+              "draft",
+              "baselining",
+              "running",
+              "paused",
+              "stopping",
+              "stopped",
+              "finished"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "team": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "title": "Team",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "workload": {
+            "$ref": "#/components/schemas/Workload"
+          }
+        },
+        "required": [
+          "team",
+          "name",
+          "model",
+          "goal",
+          "workload",
+          "hardware",
+          "engine",
+          "researchers",
+          "evaluator",
+          "budget",
+          "id",
+          "state",
+          "fingerprint",
+          "revision",
+          "created_at",
+          "updated_at",
+          "started_at"
+        ],
+        "title": "Campaign",
+        "type": "object"
+      },
+      "CampaignCreate": {
+        "additionalProperties": false,
+        "description": "The body that creates a campaign: `campaign.yaml`. Unknown fields are refused.",
+        "properties": {
+          "budget": {
+            "$ref": "#/components/schemas/Budget"
+          },
+          "engine": {
+            "$ref": "#/components/schemas/Engine"
+          },
+          "evaluator": {
+            "default": "default",
+            "description": "The name of the evaluator that judges the campaign.",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "title": "Evaluator",
+            "type": "string"
+          },
+          "goal": {
+            "discriminator": {
+              "mapping": {
+                "latency": "#/components/schemas/LatencyGoal",
+                "throughput": "#/components/schemas/ThroughputGoal"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LatencyGoal"
+              },
+              {
+                "$ref": "#/components/schemas/ThroughputGoal"
+              }
+            ],
+            "title": "Goal"
+          },
+          "hardware": {
+            "$ref": "#/components/schemas/Hardware-Input"
+          },
+          "model": {
+            "$ref": "#/components/schemas/ModelRef"
+          },
+          "name": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "plugin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginRef"
+              },
+              {
+                "enum": [
+                  "swiftarena",
+                  "none"
+                ],
+                "type": "string"
+              }
+            ],
+            "default": "swiftarena",
+            "title": "Plugin"
+          },
+          "researchers": {
+            "items": {
+              "$ref": "#/components/schemas/Researcher-Input"
+            },
+            "minItems": 1,
+            "title": "Researchers",
+            "type": "array"
+          },
+          "team": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "title": "Team",
+            "type": "string"
+          },
+          "workload": {
+            "$ref": "#/components/schemas/Workload"
+          }
+        },
+        "required": [
+          "team",
+          "name",
+          "model",
+          "goal",
+          "workload",
+          "hardware",
+          "engine",
+          "researchers",
+          "budget"
+        ],
+        "title": "CampaignCreate",
+        "type": "object"
+      },
+      "CampaignSummary": {
+        "description": "One campaign in a list.",
+        "properties": {
+          "accelerator": {
+            "enum": [
+              "A10G",
+              "L4",
+              "L40S",
+              "A100",
+              "H100",
+              "H200",
+              "B200",
+              "Trainium",
+              "Trainium2",
+              "Inferentia2"
+            ],
+            "title": "Accelerator",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "state": {
+            "enum": [
+              "draft",
+              "baselining",
+              "running",
+              "paused",
+              "stopping",
+              "stopped",
+              "finished"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "team": {
+            "title": "Team",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "team",
+          "name",
+          "state",
+          "accelerator",
+          "created_at",
+          "started_at"
+        ],
+        "title": "CampaignSummary",
+        "type": "object"
+      },
+      "CampaignUpdate": {
+        "additionalProperties": false,
+        "description": "The body of `PATCH /v1/campaigns/{id}`: each field given replaces that field whole.\n\nOnce a campaign leaves draft, only `name` and `budget` may change. A field left out keeps\nits value; an explicit null is refused.",
+        "properties": {
+          "budget": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Budget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "engine": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Engine"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evaluator": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluator"
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "latency": "#/components/schemas/LatencyGoal",
+                    "throughput": "#/components/schemas/ThroughputGoal"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/LatencyGoal"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ThroughputGoal"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal"
+          },
+          "hardware": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Hardware-Input"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "plugin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PluginRef"
+              },
+              {
+                "enum": [
+                  "swiftarena",
+                  "none"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plugin"
+          },
+          "researchers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Researcher-Input"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Researchers"
+          },
+          "workload": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Workload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "CampaignUpdate",
+        "type": "object"
+      },
+      "Engine": {
+        "additionalProperties": false,
+        "description": "The pinned baseline engine, run with its own defaults: no campaign sets its flags.\n\n`image` is pinned by digest, from any registry, such as Docker Hub or ECR. The engine's\nsource commit is read from the image when the baseline is measured, and recorded with it.\nCandidates change flags; the baseline they're measured against is the engine as released,\nso a win can't come from a baseline configured to lose.",
+        "properties": {
+          "image": {
+            "pattern": "^[^@\\s]+@sha256:[0-9a-f]{64}$",
+            "title": "Image",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "vllm",
+              "vllm-neuron"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "image"
+        ],
+        "title": "Engine",
+        "type": "object"
+      },
+      "Evaluator": {
+        "additionalProperties": false,
+        "description": "An evaluator as the API returns it.",
+        "properties": {
+          "accuracy": {
+            "$ref": "#/components/schemas/AccuracyRule"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for a built-in evaluator.",
+            "title": "Created At"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who created it; null for a built-in evaluator.",
+            "title": "Created By"
+          },
+          "name": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "perf": {
+            "$ref": "#/components/schemas/PerfRule"
+          }
+        },
+        "required": [
+          "name",
+          "accuracy",
+          "perf",
+          "created_by",
+          "created_at"
+        ],
+        "title": "Evaluator",
+        "type": "object"
+      },
+      "EvaluatorCreate": {
+        "additionalProperties": false,
+        "description": "The body that creates an evaluator. Unknown fields are refused, and a name is taken\nonce: an evaluator never changes, so a campaign's rules can't change under it.",
+        "properties": {
+          "accuracy": {
+            "$ref": "#/components/schemas/AccuracyRule"
+          },
+          "name": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "title": "Name",
+            "type": "string"
+          },
+          "perf": {
+            "$ref": "#/components/schemas/PerfRule"
+          }
+        },
+        "required": [
+          "name",
+          "accuracy",
+          "perf"
+        ],
+        "title": "EvaluatorCreate",
+        "type": "object"
+      },
+      "FieldError": {
+        "description": "One problem with one field of a request, named by its dotted path.",
+        "properties": {
+          "field": {
+            "examples": [
+              "goal.min_effect"
+            ],
+            "title": "Field",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "message"
+        ],
+        "title": "FieldError",
+        "type": "object"
+      },
+      "Hardware-Input": {
+        "additionalProperties": false,
+        "description": "What a campaign's candidates run on: an accelerator type, the EC2 instance type that\ncarries it, and how many accelerators one engine uses; every candidate uses the same.\n\n`usd_per_hour` is what those accelerators cost: the instance's price times\n`accelerators` over the instance's total. It turns capacity into the cost per 1M output\ntokens that ranks the leaderboard.",
+        "properties": {
+          "accelerator": {
+            "enum": [
+              "A10G",
+              "L4",
+              "L40S",
+              "A100",
+              "H100",
+              "H200",
+              "B200",
+              "Trainium",
+              "Trainium2",
+              "Inferentia2"
+            ],
+            "title": "Accelerator",
+            "type": "string"
+          },
+          "accelerators": {
+            "default": 1,
+            "exclusiveMinimum": 0.0,
+            "title": "Accelerators",
+            "type": "integer"
+          },
+          "instance": {
+            "examples": [
+              "p5.48xlarge",
+              "trn2.48xlarge"
+            ],
+            "title": "Instance",
+            "type": "string"
+          },
+          "usd_per_hour": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Usd Per Hour"
+          }
+        },
+        "required": [
+          "accelerator",
+          "instance",
+          "usd_per_hour"
+        ],
+        "title": "Hardware",
+        "type": "object"
+      },
+      "Hardware-Output": {
+        "additionalProperties": false,
+        "description": "What a campaign's candidates run on: an accelerator type, the EC2 instance type that\ncarries it, and how many accelerators one engine uses; every candidate uses the same.\n\n`usd_per_hour` is what those accelerators cost: the instance's price times\n`accelerators` over the instance's total. It turns capacity into the cost per 1M output\ntokens that ranks the leaderboard.",
+        "properties": {
+          "accelerator": {
+            "enum": [
+              "A10G",
+              "L4",
+              "L40S",
+              "A100",
+              "H100",
+              "H200",
+              "B200",
+              "Trainium",
+              "Trainium2",
+              "Inferentia2"
+            ],
+            "title": "Accelerator",
+            "type": "string"
+          },
+          "accelerators": {
+            "default": 1,
+            "exclusiveMinimum": 0.0,
+            "title": "Accelerators",
+            "type": "integer"
+          },
+          "instance": {
+            "examples": [
+              "p5.48xlarge",
+              "trn2.48xlarge"
+            ],
+            "title": "Instance",
+            "type": "string"
+          },
+          "usd_per_hour": {
+            "title": "Usd Per Hour",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accelerator",
+          "instance",
+          "usd_per_hour"
+        ],
+        "title": "Hardware",
+        "type": "object"
+      },
+      "LatencyGoal": {
+        "additionalProperties": false,
+        "description": "Online serving: keep latency within these SLOs, and serve as much traffic as possible.\n\nEach turn sweeps `concurrencies`, the requests kept in flight, for both sides. Capacity is\nthe throughput at which the first SLO breaks, interpolated between the last level that\nmeets every SLO and the first that doesn't.",
+        "properties": {
+          "concurrencies": {
+            "items": {
+              "exclusiveMinimum": 0.0,
+              "type": "integer"
+            },
+            "minItems": 2,
+            "title": "Concurrencies",
+            "type": "array"
+          },
+          "kind": {
+            "const": "latency",
+            "title": "Kind",
+            "type": "string"
+          },
+          "slos": {
+            "additionalProperties": {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            "minProperties": 1,
+            "propertyNames": {
+              "enum": [
+                "ttft_p50_ms",
+                "ttft_p99_ms",
+                "itl_p50_ms",
+                "itl_p99_ms",
+                "latency_p99_ms"
+              ]
+            },
+            "title": "Slos",
+            "type": "object"
+          }
+        },
+        "required": [
+          "kind",
+          "slos"
+        ],
+        "title": "LatencyGoal",
+        "type": "object"
+      },
+      "ModelRef": {
+        "additionalProperties": false,
+        "description": "A Hugging Face model at a pinned commit, served in the precision its weights use.",
+        "properties": {
+          "repo": {
+            "pattern": "^[A-Za-z0-9][\\w.-]*/[A-Za-z0-9][\\w.-]*$",
+            "title": "Repo",
+            "type": "string"
+          },
+          "revision": {
+            "pattern": "^[0-9a-f]{40}$",
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "revision"
+        ],
+        "title": "ModelRef",
+        "type": "object"
+      },
+      "Page_CampaignSummary_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CampaignSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "Page[CampaignSummary]",
+        "type": "object"
+      },
+      "Page_Evaluator_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Evaluator"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "Page[Evaluator]",
+        "type": "object"
+      },
+      "PerfRule": {
+        "additionalProperties": false,
+        "description": "How much faster a candidate must be for its optimization to count.",
+        "properties": {
+          "min_effect": {
+            "description": "Relative: 0.03 needs a gain of at least 3% over the baseline.",
+            "exclusiveMaximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Min Effect",
+            "type": "number"
+          }
+        },
+        "required": [
+          "min_effect"
+        ],
+        "title": "PerfRule",
+        "type": "object"
+      },
+      "PluginRef": {
+        "additionalProperties": false,
+        "description": "One pushed plugin, pinned by the digest of its tarball.",
+        "properties": {
+          "digest": {
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Digest",
+            "type": "string"
+          },
+          "name": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "digest"
+        ],
+        "title": "PluginRef",
+        "type": "object"
+      },
+      "Problem": {
+        "description": "Every error response: an RFC 9457 problem, with the fields a request got wrong.",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "errors": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FieldError"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "type": {
+            "examples": [
+              "https://swiftarena.dev/problems/campaign-frozen"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status"
+        ],
+        "title": "Problem",
+        "type": "object"
+      },
+      "Researcher-Input": {
+        "additionalProperties": false,
+        "description": "One coding agent: which agent, which Bedrock model, what it is responsible for, and\nwhat its sessions may spend on models, in USD.",
+        "properties": {
+          "agent": {
+            "enum": [
+              "claude-code",
+              "codex"
+            ],
+            "title": "Agent",
+            "type": "string"
+          },
+          "instructions": {
+            "minLength": 1,
+            "title": "Instructions",
+            "type": "string"
+          },
+          "model": {
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "usd": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Usd"
+          }
+        },
+        "required": [
+          "agent",
+          "model",
+          "instructions",
+          "usd"
+        ],
+        "title": "Researcher",
+        "type": "object"
+      },
+      "Researcher-Output": {
+        "additionalProperties": false,
+        "description": "One coding agent: which agent, which Bedrock model, what it is responsible for, and\nwhat its sessions may spend on models, in USD.",
+        "properties": {
+          "agent": {
+            "enum": [
+              "claude-code",
+              "codex"
+            ],
+            "title": "Agent",
+            "type": "string"
+          },
+          "instructions": {
+            "minLength": 1,
+            "title": "Instructions",
+            "type": "string"
+          },
+          "model": {
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "usd": {
+            "title": "Usd",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent",
+          "model",
+          "instructions",
+          "usd"
+        ],
+        "title": "Researcher",
+        "type": "object"
+      },
+      "ThroughputGoal": {
+        "additionalProperties": false,
+        "description": "Offline or batch serving: serve as many output tokens per second as possible, whatever\nthe latency.\n\nEach turn sweeps `concurrencies` for both sides, and throughput is the highest output\ntokens per second at any level, which a single fixed concurrency could miss.",
+        "properties": {
+          "concurrencies": {
+            "items": {
+              "exclusiveMinimum": 0.0,
+              "type": "integer"
+            },
+            "minItems": 2,
+            "title": "Concurrencies",
+            "type": "array"
+          },
+          "kind": {
+            "const": "throughput",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ThroughputGoal",
+        "type": "object"
+      },
+      "Workload": {
+        "additionalProperties": false,
+        "description": "The shape of every request: fixed input and output lengths, from seeded prompts.\n\nThe load is not part of it: the goal's SLO decides it. Each load point runs\n`warmup_requests`, which no measurement uses, then `requests_per_point`, so latency\npercentiles have the same precision at every load. AIPerf generates the prompts from\n`seed`, so both sides get the same ones.",
+        "properties": {
+          "input_tokens": {
+            "exclusiveMinimum": 0.0,
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "exclusiveMinimum": 0.0,
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "requests_per_point": {
+            "default": 1000,
+            "minimum": 100.0,
+            "title": "Requests Per Point",
+            "type": "integer"
+          },
+          "seed": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Seed",
+            "type": "integer"
+          },
+          "warmup_requests": {
+            "default": 100,
+            "minimum": 0.0,
+            "title": "Warmup Requests",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "input_tokens",
+          "output_tokens"
+        ],
+        "title": "Workload",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "SwiftArena",
+    "version": "0.2.0.dev0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/campaigns": {
+      "get": {
+        "operationId": "list_campaigns_v1_campaigns_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "team",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Team"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "draft",
+                    "baselining",
+                    "running",
+                    "paused",
+                    "stopping",
+                    "stopped",
+                    "finished"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_CampaignSummary_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List the campaigns the caller may read",
+        "tags": [
+          "campaigns"
+        ]
+      },
+      "post": {
+        "operationId": "create_campaign_v1_campaigns_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CampaignCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Campaign"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Create a draft campaign",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/v1/campaigns/{campaign_id}": {
+      "get": {
+        "operationId": "get_campaign_v1_campaigns__campaign_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Campaign"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read a campaign",
+        "tags": [
+          "campaigns"
+        ]
+      },
+      "patch": {
+        "operationId": "update_campaign_v1_campaigns__campaign_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CampaignUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Campaign"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Precondition Failed"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Precondition Required"
+          }
+        },
+        "summary": "Revise a campaign; each field given replaces that field whole",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/v1/campaigns/{campaign_id}/pause": {
+      "post": {
+        "operationId": "pause_campaign_v1_campaigns__campaign_id__pause_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Campaign"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Precondition Failed"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pause a running campaign: no new tasks; running ones finish",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/v1/campaigns/{campaign_id}/resume": {
+      "post": {
+        "operationId": "resume_campaign_v1_campaigns__campaign_id__resume_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Campaign"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Precondition Failed"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume a paused campaign",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/v1/campaigns/{campaign_id}/start": {
+      "post": {
+        "operationId": "start_campaign_v1_campaigns__campaign_id__start_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Campaign"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Precondition Failed"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start a draft campaign: freeze what it registered and measure its baseline",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/v1/campaigns/{campaign_id}/stop": {
+      "post": {
+        "operationId": "stop_campaign_v1_campaigns__campaign_id__stop_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Campaign"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Precondition Failed"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stop a campaign: cancel its open tasks",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/v1/evaluators": {
+      "get": {
+        "operationId": "list_evaluators_v1_evaluators_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_Evaluator_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "List the evaluators",
+        "tags": [
+          "evaluators"
+        ]
+      },
+      "post": {
+        "operationId": "create_evaluator_v1_evaluators_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvaluatorCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Evaluator"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Create an evaluator",
+        "tags": [
+          "evaluators"
+        ]
+      }
+    },
+    "/v1/evaluators/{name}": {
+      "delete": {
+        "operationId": "delete_evaluator_v1_evaluators__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete an evaluator that no campaign names",
+        "tags": [
+          "evaluators"
+        ]
+      },
+      "get": {
+        "operationId": "get_evaluator_v1_evaluators__name__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Evaluator"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read an evaluator",
+        "tags": [
+          "evaluators"
+        ]
+      }
+    }
+  }
+}
